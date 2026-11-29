@@ -133,6 +133,22 @@ await shoot('admin-audit-dark', {theme: 'dark', url: '/admin/audit'});
 await shoot('admin-orphans-dark', {theme: 'dark', url: '/admin/orphans'});
 await shoot('user-settings-light', {url: '/settings?section=watching'});
 await shoot('calendar-light', {url: `${board}/calendar`});
+await shoot('calendar-hover-light', {url: `${board}/calendar`, act: async p => {
+  const chip = p.locator('.cards-cal-chip').first();
+  if (await chip.count()) { await chip.hover(); await p.waitForSelector('#cal-tip:not([hidden])', {timeout: 3000}).catch(() => {}); }
+}});
+await shoot('calendar-day-light', {url: `${board}/calendar?view=day`});
+await shoot('project-calendar-light', {url: `/projects/${S.project}/calendar`});
+await shoot('project-agenda-dark', {theme: 'dark', url: `/projects/${S.project}/calendar?view=agenda`});
+await shoot('public-project-light', {url: `/p/${S.publicSlug}`, anon: true});
+await shoot('public-project-dark', {theme: 'dark', url: `/p/${S.publicSlug}`, anon: true});
+await shoot('public-card-light', {url: `/p/${S.publicSlug}/boards/${S.board}/cards/${S.launch}`, anon: true});
+await shoot('live-tray-dark', {theme: 'dark', url: `/projects/${S.project}`, act: async p => {
+  await api('POST', `/cards/${S.launch}/comments`, {text: 'Pushed the release notes to staging.'}, null, 'jordan');
+  await p.waitForSelector('.plive-card, #toasts .toast', {timeout: 9000}).catch(() => {});
+  await wait(500);
+}});
+await shoot('board-background-light', {url: `/boards/${S.board2}`, w: 1600, h: 900});
 
 // ---- last: the live bell. Jordan comments on cards Avery watches while her board is open; the badge lights up without a
 // reload, then the bell opens the notifications. Leaves unread items behind, hence last.

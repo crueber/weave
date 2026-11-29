@@ -58,7 +58,7 @@
           <source src="demo.webm" type="video/webm">
           <a href="demo.webm">Download the demo video (WebM)</a>
         </video>
-        <figcaption id="video-cap">A one-minute tour: the board and its Inbox, drag and drop, the card sheet, keyboard shortcuts, one card on two boards, column rules, the live notification bell, Pulse cards, applying a template to a board, Connect an agent, agents and webhooks in board settings, then the dark theme and a phone. No sound.</figcaption>
+        <figcaption id="video-cap">A 52-second tour: the board and its Inbox, drag and drop, the card sheet, keyboard shortcuts, one card on two boards, the live notification bell and the project activity tray, the calendar with due-versus-closed deltas, a public read-only project link, Connect an agent, then the dark theme and a phone. No sound.</figcaption>
       </figure>
     </div>
   </section>
@@ -109,7 +109,7 @@
         <div class="case-text">
           <div class="case-intro">
           <h3>Plan a software project timeline</h3>
-          <p>Weave has no Gantt chart, and it does not pretend to. A timeline here is a plain board: one column per phase (Plan, Build, Beta, Launch), a due date on every card, and a <em>Milestone</em> label for the dates that matter. The calendar view lays the cards out by day, and you drag a card to another day to reschedule it.</p>
+          <p>Weave has no Gantt chart, and it does not pretend to. A timeline here is a plain board: one column per phase (Plan, Build, Beta, Launch), a due date on every card, and a <em>Milestone</em> label for the dates that matter. The calendar lays the cards out by day, week or month; hover a card to see its due and closed dates with the delta, or switch to the day view and the completed agenda for the same comparison inline. Drag a card to another day to reschedule it.</p>
           </div>
           <div class="case-detail">
           <ul class="ticks">
@@ -147,6 +147,28 @@
         <div class="case-media stack">
           <img class="shot shot-l" src="img/platform-light-1280.webp" srcset="img/platform-light-640.webp 640w, img/platform-light-1280.webp 1280w" sizes="(min-width: 1100px) 1072px, calc(100vw - 32px)" width="1280" height="588" loading="lazy" decoding="async" alt="The Apollo Platform board: Backlog, Sprint, In progress at its limit of 4, Review at 2 of 3, and Done. A card called Triage new crash reports shows it is claimed by Triage agent.">
           <img class="shot shot-d" src="img/platform-dark-1280.webp" srcset="img/platform-dark-640.webp 640w, img/platform-dark-1280.webp 1280w" sizes="(min-width: 1100px) 1072px, calc(100vw - 32px)" width="1280" height="588" loading="lazy" decoding="async" alt="The Apollo Platform board in the dark theme, with WIP limits and an agent's claim.">
+        </div>
+      </article>
+
+      <article class="case">
+        <div class="case-text">
+          <div class="case-intro">
+          <h3>Show a project to people who have no account</h3>
+          <p>Turn on sharing for a project and it gets a read-only page at <code>/p/your-slug</code>: the pulse, every board and card, and live activity, without a sign-in. Each board can be left out, and you choose whether the public sees card summaries or the whole card, comments and checklists included. People who appear on public pages decide for themselves whether they show a name, an alias or nothing at all.</p>
+          </div>
+          <div class="case-detail">
+          <ul class="ticks">
+            <li>One switch, an optional vanity slug, and a token you can rotate or revoke at any time.</li>
+            <li>Two levels: <strong>summary</strong> (titles, labels, dates) or <strong>full</strong> (the read-only card sheet).</li>
+            <li>The public page streams the same live activity as the project page, so a shared roadmap does not go stale.</li>
+            <li>Nothing is editable, and people who do have access still get the normal project view.</li>
+          </ul>
+          <p class="start">Project settings &gt; <strong>Sharing</strong>. The instance in these screenshots is public at <code>/p/apollo</code>.</p>
+          </div>
+        </div>
+        <div class="case-media">
+          <img class="shot shot-l" src="img/public-light-1280.webp" srcset="img/public-light-640.webp 640w, img/public-light-1280.webp 1280w" sizes="(min-width: 1100px) 1072px, calc(100vw - 32px)" width="1280" height="760" loading="lazy" decoding="async" alt="A public project page with no account: the Apollo project hero and pulse, four board tiles and a live indicator, with a Calendar button and no edit controls.">
+          <img class="shot shot-d" src="img/public-dark-1280.webp" srcset="img/public-dark-640.webp 640w, img/public-dark-1280.webp 1280w" sizes="(min-width: 1100px) 1072px, calc(100vw - 32px)" width="1280" height="760" loading="lazy" decoding="async" alt="The same public project page in the dark theme.">
         </div>
       </article>
 
@@ -251,7 +273,10 @@ weave skill install --target cursor --mcp</code></pre>
         <p class="sec-lede">The full feature set of a mature project management tool, in a board that stays out of your way. Minimal and flat, polished in light and dark.</p>
       </header>
       <ul class="feat-grid">
-        <li class="feat"><h3>Views</h3><p>Board, list, grid, calendar (drag to reschedule) and a map of cards with a location. Number keys switch between them.</p></li>
+        <li class="feat"><h3>Views</h3><p>Board, list, grid, calendar (month, day and a completed agenda; drag to reschedule, hover a card for its due-versus-closed delta) and a map of cards with a location. Number keys switch between them.</p></li>
+        <li class="feat"><h3>Public read-only links</h3><p>Share a whole project at <code>/p/your-slug</code>: no account needed, per-board opt-out, summary or full cards, and a per-person setting for how you appear on public pages.</p></li>
+        <li class="feat"><h3>Live activity</h3><p>A rolling activity tray on the project page and toasts while you watch, so work lands as it happens. Set how long each stays on screen in your settings.</p></li>
+        <li class="feat"><h3>Board backgrounds</h3><p>Colour tints, thirteen flat patterns and uploaded images, in light and dark. No gradients, ever.</p></li>
         <li class="feat"><h3>Templates</h3><p>A gallery of starter boards with previews and sample cards, and your own boards published as templates. Apply one to a board you already have, after a preview of exactly what changes.</p></li>
         <li class="feat"><h3>One card, several boards</h3><p>The same card, not a copy, on the boards of every team that follows it. Each board keeps its own column, labels and column rules.</p></li>
         <li class="feat"><h3>Column rules</h3><p>A soft WIP limit, close cards that land in a column, and keep only the newest cards: older ones go to the archive, ready to restore.</p></li>
@@ -328,6 +353,10 @@ curl -fsSL https://github.com/crueber/weave/releases/latest/download/install.sh 
           <figure><img src="img/gallery-light-1280.webp" srcset="img/gallery-light-640.webp 640w, img/gallery-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="The New board dialog: template categories on the left and a grid of starter boards such as Kanban basics, Sprint (Scrum), Bug tracker and Weekly planner."><figcaption>The template gallery</figcaption></figure>
           <figure><img src="img/platform-light-1280.webp" srcset="img/platform-light-640.webp 640w, img/platform-light-1280.webp 1280w" sizes="(min-width: 800px) 530px, calc(100vw - 32px)" width="1280" height="588" loading="lazy" decoding="async" alt="The Apollo Platform board in the light theme."><figcaption>A sprint board with WIP limits and an agent's claim</figcaption></figure>
           <figure><img src="img/calendar-light-1280.webp" srcset="img/calendar-light-640.webp 640w, img/calendar-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="720" loading="lazy" decoding="async" alt="The calendar view of a project timeline."><figcaption>Calendar view</figcaption></figure>
+          <figure><img src="img/calendar-day-light-1280.webp" srcset="img/calendar-day-light-640.webp 640w, img/calendar-day-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="720" loading="lazy" decoding="async" alt="Day view of the Apollo 2.0 timeline: completed cards with Due and Closed times and a coloured on-time or late delta beside them."><figcaption>Day view, with the due-versus-closed delta</figcaption></figure>
+          <figure><img src="img/calendar-agenda-light-1280.webp" srcset="img/calendar-agenda-light-640.webp 640w, img/calendar-agenda-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="720" loading="lazy" decoding="async" alt="Completed agenda for the Apollo project over the last 14 days: cards completed today, with their board, labels and closing time."><figcaption>The completed agenda</figcaption></figure>
+          <figure><img src="img/project-calendar-light-1280.webp" srcset="img/project-calendar-light-640.webp 640w, img/project-calendar-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="720" loading="lazy" decoding="async" alt="The project-wide calendar: cards from every board of Apollo in one month, each with a board badge, and a filter for the boards."><figcaption>The whole project on one calendar</figcaption></figure>
+          <figure><img src="img/background-light-1280.webp" srcset="img/background-light-640.webp 640w, img/background-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="Board settings, appearance: a grid of thirteen flat background patterns and the colour tints, with Arches selected."><figcaption>Board backgrounds: tints and flat patterns</figcaption></figure>
           <figure><img src="img/claim-light-1280.webp" srcset="img/claim-light-640.webp 640w, img/claim-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="A card sheet with description, checklists, attachments, comments, custom fields and time tracking."><figcaption>The card sheet</figcaption></figure>
           <figure><img src="img/multiboard-light-1280.webp" srcset="img/multiboard-light-640.webp 640w, img/multiboard-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="The card sheet of Apollo 2.0 launch checklist: its Boards row lists Apollo Platform (home) and Release 2.0 checklist, and the Add to board picker offers the other boards."><figcaption>One card on two boards</figcaption></figure>
           <figure><img src="img/rules-light-1280.webp" srcset="img/rules-light-640.webp 640w, img/rules-light-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="The column sheet of Done: Auto-close is on and Auto-archive keeps the newest 20 cards."><figcaption>Column rules: auto-close and keep the newest N</figcaption></figure>
@@ -340,6 +369,8 @@ curl -fsSL https://github.com/crueber/weave/releases/latest/download/install.sh 
           <figure><img src="img/gallery-dark-1280.webp" srcset="img/gallery-dark-640.webp 640w, img/gallery-dark-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="The template gallery in the dark theme."><figcaption>The template gallery</figcaption></figure>
           <figure><img src="img/platform-dark-1280.webp" srcset="img/platform-dark-640.webp 640w, img/platform-dark-1280.webp 1280w" sizes="(min-width: 800px) 530px, calc(100vw - 32px)" width="1280" height="588" loading="lazy" decoding="async" alt="The Apollo Platform board in the dark theme."><figcaption>A sprint board with WIP limits and an agent's claim</figcaption></figure>
           <figure><img src="img/calendar-dark-1280.webp" srcset="img/calendar-dark-640.webp 640w, img/calendar-dark-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="720" loading="lazy" decoding="async" alt="The calendar view in the dark theme."><figcaption>Calendar view</figcaption></figure>
+          <figure><img src="img/calendar-agenda-dark-1280.webp" srcset="img/calendar-agenda-dark-640.webp 640w, img/calendar-agenda-dark-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="720" loading="lazy" decoding="async" alt="The completed agenda in the dark theme."><figcaption>The completed agenda</figcaption></figure>
+          <figure><img src="img/live-dark-1280.webp" srcset="img/live-dark-640.webp 640w, img/live-dark-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="660" loading="lazy" decoding="async" alt="Live project activity in the dark theme: a tray of updates in the corner of the project page."><figcaption>Live activity, as it happens</figcaption></figure>
           <figure><img src="img/claim-dark-1280.webp" srcset="img/claim-dark-640.webp 640w, img/claim-dark-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="The card sheet in the dark theme."><figcaption>The card sheet</figcaption></figure>
           <figure><img src="img/multiboard-dark-1280.webp" srcset="img/multiboard-dark-640.webp 640w, img/multiboard-dark-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="The card sheet of Apollo 2.0 launch checklist in the dark theme: its Boards row lists Apollo Platform (home) and Release 2.0 checklist, and the Add to board picker offers the other boards."><figcaption>One card on two boards</figcaption></figure>
           <figure><img src="img/rules-dark-1280.webp" srcset="img/rules-dark-640.webp 640w, img/rules-dark-1280.webp 1280w" sizes="(min-width: 800px) 500px, calc(100vw - 32px)" width="1280" height="800" loading="lazy" decoding="async" alt="The column sheet of Done in the dark theme: Auto-close is on and Auto-archive keeps the newest 20 cards."><figcaption>Column rules: auto-close and keep the newest N</figcaption></figure>

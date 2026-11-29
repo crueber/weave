@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/demo.webm"><img src="docs/demo.webp" alt="Weave demo (57 seconds): a board with its Inbox, WIP limit and closing column, dragging an idea onto the board, adding cards, the card sheet with a checklist and a comment, keyboard shortcuts, putting a card on a second board, column rules, the notification bell lighting up live, Pulse cards on the project page, applying a template to an existing board, Connect an agent, agents and webhooks in board settings, then the dark theme and a phone view" width="860"></a><br>
-  <a href="docs/demo.webm"><b>&#9654; Watch the 57-second demo</b></a> &middot; light theme to dark, with captions, no sound
+  <a href="docs/demo.webm"><img src="docs/demo.webp" alt="Weave demo (52 seconds): a board with its Inbox and WIP limits, dragging an idea onto the board, Enter to add cards, the card sheet with a checklist and a comment, keyboard shortcuts, one card on a second board, the notification bell and the live project activity tray, the project calendar with the due-versus-closed delta, a public read-only project link, Connect an agent, then the dark theme and a phone view" width="860"></a><br>
+  <a href="docs/demo.webm"><b>&#9654; Watch the 52-second demo</b></a> &middot; light theme to dark, with captions, no sound
 </p>
 
 ## Why Weave
@@ -79,7 +79,15 @@ strict Content-Security-Policy, CSRF protection, rate limits, signed releases an
   <img src="docs/screenshots/board-settings-agents-light.png" alt="Board settings, Agents: an agent account created by the board's owner, and the form to create another" width="49%">
   <img src="docs/screenshots/column-sheet-light.png" alt="Column settings sheet: description, WIP limit 4/4, auto-close, auto-archive, sorting and activity" width="49%">
   <img src="docs/screenshots/gallery-preview-dark.png" alt="Template preview with the columns, labels and the name your board form" width="49%">
-  <img src="docs/screenshots/calendar-light.png" alt="Calendar view with due dates and an unscheduled column" width="49%">
+  <img src="docs/screenshots/calendar-light.png" alt="Calendar month view with due and closed cards, each chip carrying its status, and the unscheduled rail on the right" width="49%">
+  <img src="docs/screenshots/calendar-hover-light.png" alt="Hovering a calendar card shows its due and closed times and the schedule delta (6d overdue) without opening it" width="49%">
+  <img src="docs/screenshots/calendar-day-light.png" alt="Day view: completed cards with Due and Closed times and 3d late / 2d early / On time pills" width="49%">
+  <img src="docs/screenshots/project-calendar-light.png" alt="The project calendar across both boards, colour-dotted per board, with the No due date rail" width="49%">
+  <img src="docs/screenshots/project-agenda-dark.png" alt="Completed agenda for the last week, grouped by day, with each card's due delta" width="49%">
+  <img src="docs/screenshots/public-project-light.png" alt="A public read-only project page without an account: hero, pulse, board tiles and a live indicator" width="49%">
+  <img src="docs/screenshots/public-card-light.png" alt="A card on the public project: description, checklist and comments, read-only" width="49%">
+  <img src="docs/screenshots/live-tray-dark.png" alt="Live activity tray on the project page as a teammate's comment arrives" width="49%">
+  <img src="docs/screenshots/board-background-light.png" alt="A board with the flat Topography background pattern" width="49%">
   <img src="docs/screenshots/project-settings-light.png" alt="Project settings: name, description, project-wide labels and who can create boards" width="49%">
   <img src="docs/screenshots/user-settings-light.png" alt="User settings, Watching: the boards, columns and cards you watch" width="49%">
   <img src="docs/screenshots/admin-dark.png" alt="Admin console overview with storage, backup and statistics" width="49%">

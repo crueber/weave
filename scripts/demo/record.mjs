@@ -84,14 +84,6 @@ let T0 = Date.now(), n = 0; const META = {beats: []};
     await d.sleep(200);
   });
 
-  await beat('column', 'Column rules: WIP limit, auto-close, keep the newest N', async () => {
-    await d.click(`#col-${S.lists['Done']} details.boards-menu > summary`); await d.sleep(300); await d.click(`.boards-menu-pop[data-list="${S.lists['Done']}"] [data-list-sheet]`); await p.waitForSelector('#list-sheet'); await d.sleep(700);
-    await d.hover('[data-prop=closes]'); await d.sleep(250);
-    await d.click('details[data-pop=archive] > summary'); await d.sleep(1050);
-    await p.keyboard.press('Escape'); await d.sleep(150);
-  });
-  await p.keyboard.press('Escape'); await d.sleep(300);
-
   await beat('bell', 'Live: the bell lights up when a teammate comments', async () => {
     await d.hover('#notif-bell'); await d.sleep(200);
     await jordan.request.post(`${BASE}/api/v1/cards/${S.launch}/comments`, {data: {text: 'Release notes look good to me. Ship it!'}});
@@ -105,28 +97,31 @@ let T0 = Date.now(), n = 0; const META = {beats: []};
     await d.hover(p.locator('a, article', {hasText: 'Platform Sprint'}).last()); await d.sleep(900);
   });
 
-  await beat('apply', 'Apply a starter template to a board you already have', async () => {
-    await d.click(p.locator('a, article', {hasText: 'Support Desk'}).last()); await p.waitForSelector('.boards-tile'); await d.sleep(350);
-    await p.goto(`${BASE}/boards/${S.desk}/settings?section=templates`); await p.waitForLoadState('load'); await d.sleep(250);
-    await d.click(p.locator('button, a', {hasText: /^Apply a template/}).first()); await p.waitForSelector('#tg .tg-tile'); await d.sleep(400);
-    await d.click(p.locator('.tg-tile', {hasText: 'Bug tracker'}).first()); await d.sleep(500);
-    await d.click(p.getByText('Preview changes')); await d.sleep(950);
-    await d.click(p.locator('.tg-go', {hasText: 'Apply template'})); await p.waitForURL(/\/boards\/[^/]+$/, {timeout: 10000}).catch(() => {}); await p.waitForSelector('.boards-tile'); await d.sleep(1000);
+  await beat('live', 'Live activity on the project page, as teammates work', async () => {
+    await jordan.request.post(`${BASE}/api/v1/cards/${S.launch}/comments`, {data: {text: 'Pushed the release notes to staging.'}});
+    await p.waitForSelector('.plive-card, #toasts .toast', {timeout: 9000}).catch(() => log('WARN no live card'));
+    await d.move(980, 560); await d.sleep(1400);
+  });
+
+  await beat('calendar', 'Calendar: month, day and the due-vs-closed delta', async () => {
+    await p.goto(`${BASE}/projects/${S.project}/calendar`); await p.waitForLoadState('load'); await d.sleep(500);
+    const chip = p.locator('.cards-cal-chip').first();
+    if (await chip.count()) { await d.hover(chip); await d.sleep(1000); }
+    await p.goto(`${BASE}/projects/${S.project}/calendar?view=day`); await p.waitForLoadState('load'); await d.sleep(1000);
+  });
+
+  await beat('public', 'Share a whole project read-only, with one link', async () => {
+    await p.goto(`${BASE}/p/${S.publicSlug}`); await p.waitForLoadState('load'); await d.sleep(500);
+    await d.move(640, 430); await d.sleep(900);
   });
 
   await beat('agent', 'Connect an agent: a ready-made prompt, never a key', async () => {
+    await p.goto(board); await p.waitForSelector('.boards-tile'); await d.sleep(200);
     await d.click('.boards-agent-btn'); await p.waitForSelector('#ap'); await d.sleep(350);
     await d.click(p.locator('.ap-tab', {hasText: 'Board'}).first()); await p.waitForSelector('#ap'); await d.sleep(300);
     await d.click('.ap-copy'); await d.sleep(600);
   });
   await p.keyboard.press('Escape'); await d.sleep(200);
-
-  await beat('settings', 'Board owners add their own agents and webhooks', async () => {
-    await p.goto(`${board}/settings?section=agents`); await p.waitForLoadState('load'); await d.sleep(300);
-    await p.evaluate(() => { const h = [...document.querySelectorAll('h3,h2,strong,b,div')].find(e => e.textContent.trim() === 'Agent accounts'); if (h) h.scrollIntoView({block: 'start', behavior: 'smooth'}); }); await d.sleep(850);
-    await d.click(p.locator('a[data-section=webhooks]').first()); await d.sleep(150);
-    await p.evaluate(() => window.scrollTo({top: 0, behavior: 'smooth'})); await d.sleep(850);
-  });
 
   await beat('theme', 'Light and dark, from the account menu', async () => {
     await d.click('#user-menu > summary'); await d.sleep(450);

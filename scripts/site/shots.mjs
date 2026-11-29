@@ -24,9 +24,10 @@ if (process.env.WEAVE_CLI) {
 }
 
 const b = await launch();
-async function shoot(name, {w = 1280, h = 800, theme = 'light', url, act, full = false}) {
+async function shoot(name, {w = 1280, h = 800, theme = 'light', url, act, full = false, anon = false}) {
   if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return;
   const ctx = await newCtx(b, {width: w, height: h, theme});
+  if (anon) await ctx.clearCookies();
   const p = await ctx.newPage();
   p.on('pageerror', e => console.log('PAGEERROR', name, e.message));
   await p.goto(BASE + url); await p.waitForLoadState('load'); await wait(1000);
@@ -46,11 +47,26 @@ const blur = p => p.evaluate(() => document.activeElement && document.activeElem
 const multi = async p => { await p.locator('.boards-tile', {hasText: 'Apollo 2.0 launch checklist'}).first().click(); await p.waitForSelector('#card-modal'); await wait(1200); await blur(p); await p.locator('.cm-board-add').first().click(); await p.waitForSelector('.cm-place'); await wait(800); };
 const rules = async p => { const id = S.platformLists['Done']; await p.locator(`#col-${id} details.boards-menu > summary`).click(); await p.locator(`.boards-menu-pop[data-list="${id}"] [data-list-sheet]`).click(); await p.waitForSelector('#list-sheet'); await wait(1000); await blur(p); };
 const sheet = async p => { await p.locator('.boards-tile', {hasText: 'Triage new crash reports'}).first().click(); await p.waitForSelector('#card-modal'); await wait(1200); await p.evaluate(() => document.activeElement && document.activeElement.blur()); };
+const jordan = await newCtx(b, {user: 'jordan'});
+const iso = d => d.toISOString().slice(0, 10);
+const today = iso(new Date()), fortnight = iso(new Date(Date.now() - 13 * 864e5)), timelineDay = `${S.timelineMonth}-15`;
+const calHover = async p => { const chip = p.locator('.cards-cal-chip').first(); if (await chip.count()) { await chip.hover(); await p.waitForSelector('#cal-tip:not([hidden])', {timeout: 4000}).catch(() => {}); await wait(300); } };
+const liveTray = async p => {
+  await jordan.request.post(`${BASE}/api/v1/cards/${S.launch}/comments`, {data: {text: 'Release notes are on staging for review.'}});
+  await p.waitForSelector('.plive-card, #toasts .toast', {timeout: 9000}).catch(() => {});
+  await wait(600);
+};
 
 for (const theme of ['light', 'dark']) {
   await shoot(`week-${theme}`, {theme, w: 1480, h: 440, url: `/boards/${S.week}`});
   await shoot(`platform-${theme}`, {theme, w: 1480, h: 680, url: `/boards/${S.platform}`});
   await shoot(`calendar-${theme}`, {theme, h: 720, url: `/boards/${S.timeline}/calendar?month=${S.timelineMonth}`});
+  await shoot(`calendar-day-${theme}`, {theme, h: 720, url: `/boards/${S.platform}/calendar?view=day&date=${today}`, act: calHover});
+  await shoot(`calendar-agenda-${theme}`, {theme, h: 720, url: `/projects/${S.apollo}/calendar?view=agenda&from=${fortnight}&to=${today}`});
+  await shoot(`project-calendar-${theme}`, {theme, h: 720, url: `/projects/${S.apollo}/calendar?month=${S.timelineMonth}`});
+  await shoot(`public-${theme}`, {theme, h: 760, url: `/p/${S.publicSlug}`, anon: true});
+  await shoot(`live-${theme}`, {theme, h: 660, url: `/projects/${S.apollo}`, act: liveTray});
+  await shoot(`background-${theme}`, {theme, url: `/boards/${S.week}/settings`, act: async p => { await p.locator('.bs-pat').first().scrollIntoViewIfNeeded(); await wait(500); }});
   await shoot(`timeline-list-${theme}`, {theme, h: 720, url: `/boards/${S.timeline}?view=list`});
   await shoot(`pulse-${theme}`, {theme, h: 660, url: `/projects/${S.apollo}`});
   await shoot(`gallery-${theme}`, {theme, url: `/projects/${S.apollo}`, act: gallery});
@@ -59,6 +75,7 @@ for (const theme of ['light', 'dark']) {
   await shoot(`rules-${theme}`, {theme, url: `/boards/${S.platform}`, act: rules});
   await shoot(`phone-${theme}`, {theme, w: 390, h: 800, url: `/boards/${S.platform}`, act: inProgress});
 }
+await jordan.close();
 
 await b.close();
 if (listener) listener.kill('SIGTERM');

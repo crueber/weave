@@ -98,9 +98,9 @@ const triage = await pc('In progress', 'Triage new crash reports', {labels: ['Bu
   desc: 'Group the new crash reports by stack trace, link duplicates and comment a short summary per group.'});
 await pc('Review', 'Export boards to CSV', {labels: ['Feature'], members: ['jordan'], due: day(2)});
 await pc('Review', 'Mobile navigation spacing', {labels: ['Bug'], members: ['riley'], due: day(4)});
-await pc('Done', 'Rotate staging certificates', {labels: ['Chore'], members: ['sam']});
-await pc('Done', 'Upgrade the database driver', {labels: ['Chore'], members: ['jordan']});
-await pc('Done', 'Dark-mode icon pass', {labels: ['Feature'], members: ['riley']});
+await pc('Done', 'Rotate staging certificates', {labels: ['Chore'], members: ['sam'], due: day(-9)});
+await pc('Done', 'Upgrade the database driver', {labels: ['Chore'], members: ['jordan'], due: day(0)});
+await pc('Done', 'Dark-mode icon pass', {labels: ['Feature'], members: ['riley'], due: day(2)});
 
 // Apollo 2.0 timeline: a plain board, phases as columns, dated cards, milestones as a label
 const tl = await A('POST', `/projects/${apollo.id}/boards`, {name: 'Apollo 2.0 timeline'});
@@ -140,6 +140,10 @@ await A('POST', `/cards/${launch.id}/placements`, {listId: relFirst.id});
 // column rules on the platform board's Done column: it closes cards (the template's) and keeps the newest 20
 await A('PATCH', `/lists/${P.lists['Done']}`, {type: 'closed', archiveAfter: 20, description: 'Shipped. Cards close when they land here; the column keeps the newest 20.'});
 
+// a public read-only link for Apollo (level full) and a flat board background on the personal week board
+const pub = await A('POST', `/projects/${apollo.id}/public`, {isPublic: true, publicLevel: 'full', publicLiveActivity: true, publicSlug: 'apollo'});
+await A('PATCH', `/boards/${week.id}`, {backgroundPattern: 'arches'});
+
 // ---------------------------------------------------------------- an agent on the platform board
 const agent = await A('POST', '/agents', {name: 'Triage agent', boardIds: [plat.id]});
 const agentKey = agent.key && (agent.key.key || agent.key.apiKey || agent.key.token);
@@ -155,5 +159,6 @@ for (const u of ['jordan', 'sam', 'riley', 'avery']) await api(u, 'DELETE', `/us
 fs.writeFileSync(DIR + '/state.json', JSON.stringify({
   personal: personal.id, week: week.id, apollo: apollo.id, platform: plat.id, timeline: tl.id, bugs: bugs.id, release: rel.id,
   platformLists: P.lists, timelineMonth, launch: launch.id, triage: triage.id, agent: agent.id,
+  publicSlug: 'apollo', publicToken: pub.publicToken,
 }, null, 1));
 console.log('seeded', DIR + '/state.json');

@@ -77,9 +77,9 @@ await card('In progress', 'Mobile push notifications', {labels: ['Feature'], mem
 const csv = await card('Review', 'Export boards to CSV', {loc: [38.72, -9.14, 'Lisbon'], labels: ['Feature'], members: ['jordan'], due: 2});
 await card('Review', 'Mobile navigation spacing', {labels: ['Design', 'Bug'], members: ['riley'], due: 4});
 
-await card('Done', 'Rotate staging certificates', {loc: [40.71, -74.0, 'New York'], labels: ['Infra'], members: ['sam']});
-await card('Done', 'Upgrade the database driver', {labels: ['Infra'], members: ['jordan']});
-await card('Done', 'Plan the Apollo 2.0 roadmap', {labels: ['Docs'], members: ['avery']});
+await card('Done', 'Rotate staging certificates', {loc: [40.71, -74.0, 'New York'], labels: ['Infra'], members: ['sam'], due: -2});
+await card('Done', 'Upgrade the database driver', {labels: ['Infra'], members: ['jordan'], due: 0});
+await card('Done', 'Plan the Apollo 2.0 roadmap', {labels: ['Docs'], members: ['avery'], due: 2});
 
 // the board Inbox: ideas captured before they go on the board
 for (const [who, n] of [['jordan', 'Offline mode for the mobile app'], ['sam', 'Status page for the API'], ['riley', 'Keyboard shortcuts cheat sheet']])
@@ -122,6 +122,20 @@ await api('morgan', 'POST', `/projects/${old.id}/boards`, {name: 'Moving day'});
 await api('morgan', 'DELETE', `/users/${sess.morgan.id}/api-key?all=true`);
 await A('POST', `/users/${sess.morgan.id}/deactivate`);
 
+// a public read-only link for the Apollo project (project settings > Sharing): the shots and the demo open /p/apollo
+// in a logged-out context. Level full exposes descriptions, comments and checklists, all fictional.
+const pub = await A('POST', `/projects/${prj.id}/public`, {isPublic: true, publicLevel: 'full', publicLiveActivity: true, publicSlug: 'apollo'});
+
+// a board background (colour tint + flat pattern) on the marketing board, for the backgrounds shot
+await J('PATCH', `/boards/${b2.id}`, {backgroundPattern: 'topography'});
+
+// near-term work so the current month has something on every week of the calendar (the later cards land next month)
+await card('Backlog', 'Release notes for Apollo 2.0', {labels: ['Docs'], members: ['avery'], due: -6});
+await card('Backlog', 'Support runbook for the new API', {labels: ['Docs'], members: ['sam'], due: -1});
+await card('Review', 'Accessibility audit pass', {labels: ['Design'], members: ['riley'], due: 1});
+await card('Backlog', 'Beta feedback triage', {labels: ['Feature'], members: ['jordan'], due: 4});
+await card('Done', 'Fix flaky deploy script', {labels: ['Infra'], members: ['sam'], due: -3});
+
 // admin audit log: a group with a self-add and two adds (no key rotation: its log line shows a key prefix)
 const grp = await A('POST', '/user-groups', {name: 'Platform team'});
 for (const u of ['avery', 'jordan', 'sam']) await A('POST', `/user-groups/${grp.id}/members`, {userId: sess[u].id});
@@ -131,5 +145,5 @@ for (const u of ['avery', 'jordan', 'sam', 'riley']) await api(u, 'POST', '/noti
 for (const u of ['jordan', 'sam', 'riley', 'avery']) await api(u, 'DELETE', `/users/${sess[u].id}/api-key?all=true`);
 
 fs.writeFileSync(DIR + '/state.json', JSON.stringify({project: prj.id, project2: prj2.id, board: board.id, board2: b2.id, desk: desk.id, lists: L, lists2: L2, lists3: L3,
-  launch: launch.id, csv: csv.id, labels: lab, agent: agent.id}, null, 1));
+  launch: launch.id, csv: csv.id, labels: lab, agent: agent.id, publicSlug: 'apollo', publicToken: pub.publicToken}, null, 1));
 console.log('seeded', DIR + '/state.json');
