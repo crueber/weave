@@ -110,25 +110,31 @@ func perBoard(e *ops.Env, ev ops.Event, s eventScope, at string) []ops.Event {
 			if _, ok := d["boardId"]; ok {
 				d["boardId"] = b
 			}
-			for _, k := range []string{"fromBoardId", "movedToBoardId"} {
-				if v := str(d, k); v != "" && v != b {
-					delete(d, k)
-				}
+		}
+		// Never carry another board's board or column ids on ANY copy (origin or fan-out).
+		for _, k := range []string{"fromBoardId", "movedToBoardId"} {
+			if v := str(d, k); v != "" && v != b {
+				delete(d, k)
 			}
-			if listBoard == nil {
-				var ids []string
-				for _, k := range []string{"listId", "fromListId", "toListId"} {
-					if v := str(ev.Data, k); v != "" {
-						ids = append(ids, v)
-					}
-				}
-				listBoard = events.ListBoards(e.Ctx, e.DB, ids)
-			}
+		}
+		if listBoard == nil {
+			var ids []string
 			for _, k := range []string{"listId", "fromListId", "toListId"} {
-				if v := str(d, k); v != "" && listBoard[v] != b {
+				if v := str(ev.Data, k); v != "" {
+					ids = append(ids, v)
+				}
+			}
+			listBoard = events.ListBoards(e.Ctx, e.DB, ids)
+		}
+		for _, k := range []string{"listId", "fromListId", "toListId"} {
+			if v := str(d, k); v != "" {
+				lb := listBoard[v]
+				if (i > 0 && lb != b) || (i == 0 && lb != "" && lb != b) {
 					delete(d, k)
 				}
 			}
+		}
+		if i > 0 {
 			// a card-level move names, on each board, that board's own placement move (events.PlacementLists)
 			if pl, ok := ev.Data[events.PlacementLists].(map[string][2]string); ok {
 				if fl, ok := pl[b]; ok {

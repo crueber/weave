@@ -51,7 +51,9 @@ type capWorld struct {
 	// multi: board B3 of project 1 with the standard memberships (a card's second board): twoBoards places a fresh card
 	// of board B on it as well, so every persona that sees the card sees both of its boards
 	multi capTarget
-	n     int
+	// pubProj: a publicly shared project with a board carrying standard memberships (for board-public-exclude).
+	pubProj capTarget
+	n       int
 }
 
 func (w *capWorld) must(key, method, path string, body any) map[string]any {
@@ -181,6 +183,12 @@ func newCapWorld(t *testing.T) *capWorld {
 	w.multi.board = id(w.must(P, "POST", "/projects/"+m.project+"/boards", map[string]any{"name": "Board B3"}))
 	w.multi.list = id(w.must(P, "POST", "/boards/"+w.multi.board+"/lists", map[string]any{"name": "Elsewhere"}))
 	w.members(w.multi.board, true)
+
+	w.pubProj = capTarget{}
+	w.pubProj.project = id(w.must(P, "POST", "/projects", map[string]any{"name": "Public project"}))
+	w.must(P, "POST", "/projects/"+w.pubProj.project+"/public", map[string]any{"isPublic": true})
+	w.pubProj.board = id(w.must(P, "POST", "/projects/"+w.pubProj.project+"/boards", map[string]any{"name": "Board BP"}))
+	w.members(w.pubProj.board, true)
 	return w
 }
 
@@ -256,9 +264,10 @@ type capRow struct {
 	hidden func(c capSet) bool
 }
 
-func mainT(w *capWorld) capTarget  { return w.main }
-func pubT(w *capWorld) capTarget   { return w.pub }
-func memT(w *capWorld) capTarget   { return w.mem }
+func mainT(w *capWorld) capTarget    { return w.main }
+func pubT(w *capWorld) capTarget     { return w.pub }
+func memT(w *capWorld) capTarget     { return w.mem }
+func pubProjT(w *capWorld) capTarget { return w.pubProj }
 func boardPage(t capTarget) string { return "/boards/" + t.board }
 func boardArchive(t capTarget) string {
 	// The board shell lazy-loads #archive-view; request its fragment directly because the matrix does not run htmx.
@@ -315,6 +324,11 @@ var capRows = []capRow{
 		cap: func(c capSet) bool { return c.proj.CanManage }, hidden: projSeen,
 		op: func(w *capWorld, t capTarget) (string, string, any) {
 			return "PATCH", "/projects/" + t.project, map[string]any{}
+		}},
+	{name: "project settings: Sharing", target: func(w *capWorld) capTarget { return w.freshProject() }, page: projectSettings, hook: "project-share",
+		cap: func(c capSet) bool { return c.proj.CanShare }, hidden: projSeen,
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/projects/" + t.project + "/public", map[string]any{"isPublic": false}
 		}},
 	{name: "project settings: Add manager", target: mainT, page: projectSettings, hook: "project-managers-add",
 		cap: func(c capSet) bool { return c.proj.CanManage }, hidden: projSeen,
@@ -393,6 +407,11 @@ var capRows = []capRow{
 		cap: func(c capSet) bool { return c.board.CanShare },
 		op: func(w *capWorld, t capTarget) (string, string, any) {
 			return "POST", "/boards/" + t.board + "/public", map[string]any{"isPublic": false}
+		}},
+	{name: "board settings: Exclude from public project", target: pubProjT, page: boardSettings, hook: "board-public-exclude", hidden: boardSeen,
+		cap: func(c capSet) bool { return c.board.CanTogglePublicExclude },
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "PATCH", "/boards/" + t.board, map[string]any{"publicExcluded": false}
 		}},
 	{name: "board settings: Publish template", target: mainT, page: boardSettings, hook: "board-template-publish", hidden: boardSeen,
 		cap: func(c capSet) bool { return c.board.CanPublishTemplate },

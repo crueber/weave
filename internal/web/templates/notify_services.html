@@ -3,7 +3,8 @@
 {{if not .Data.Items}}<p class="notify-empty">No notification services configured.</p>{{end}}
 {{range .Data.Items}}{{$f := .Format}}<form class="notify-card notify-svc" hx-post="/ui/notification-services/{{.ID}}" hx-target="#notify-svc-list" hx-swap="outerHTML">
   <input type="hidden" name="boardId" value="{{$.Data.BoardID}}">
-  <label>URL <input type="text" name="url" value="{{.URL}}" required class="notify-wide"></label>
+  {{if .URLMasked}}<div class="notify-field"><label for="svc-url-{{.ID}}">Replace URL</label><code>{{.URL}}</code><small>{{if not .CreatedBy}}Legacy service (created before owner tracking): credentials are hidden for everyone. Enter a full URL below to replace it and take ownership, or leave blank to keep the current URL.{{else}}Credentials are hidden from other board managers. Enter a full URL below to replace it, or leave blank to keep the current URL.{{end}}</small><input id="svc-url-{{.ID}}" type="text" name="url" value="" placeholder="Enter full URL to replace (leave blank to keep current)" class="notify-wide"></div>
+  {{else}}<label>URL <input type="text" name="url" value="{{.URL}}" required class="notify-wide"></label>{{end}}
   <label>Format <select name="format"><option{{if eq $f "text"}} selected{{end}}>text</option><option{{if eq $f "markdown"}} selected{{end}}>markdown</option><option{{if eq $f "html"}} selected{{end}}>html</option></select></label>
   <button class="notify-btn">Save</button>
   <button class="notify-btn" type="button" hx-post="/ui/notification-services/{{.ID}}/test" hx-swap="none">Send test</button>

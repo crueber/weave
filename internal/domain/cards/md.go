@@ -22,8 +22,8 @@ var (
 	reStrike      = regexp.MustCompile(`~~([^~\n]+)~~`)
 	reLink        = regexp.MustCompile(`\[([^\]\n]+)\]\((https?://[^\s)]+|mailto:[^\s)]+)\)`)
 	reHead        = regexp.MustCompile(`^(#{1,3})\s+(.*)$`)
-	reUL          = regexp.MustCompile(`^\s*[-*+]\s+(.*)$`)
-	reOL          = regexp.MustCompile(`^\s*\d+[.)]\s+(.*)$`)
+	reUL          = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
+	reOL          = regexp.MustCompile(`^(\s*)(\d+)[.)]\s+(.*)$`)
 	reTask        = regexp.MustCompile(`^\[([ xX])\]\s+(.*)$`)
 )
 
@@ -62,32 +62,106 @@ func inline(s string) string {
 	return s
 }
 
+func indentWidth(s string) int {
+	n := 0
+	for _, r := range s {
+		if r == '\t' {
+			n += 4
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+func renderListItem(text string) string {
+	if t := reTask.FindStringSubmatch(text); t != nil {
+		chk := ""
+		if t[1] != " " {
+			chk = " checked"
+		}
+		return `<li class="cards-task"><input type="checkbox" disabled` + chk + "> " + inline(t[2])
+	}
+	return "<li>" + inline(text)
+}
+
 // RenderMarkdown renders the markdown-lite subset used by card descriptions:
 // headings, bold, italic, strike, inline code, fenced code, links (http/https/mailto),
-// bullet/numbered/task lists and quotes. Input is HTML-escaped first, so the output is safe.
+// bullet/numbered/task lists (including loose lists and nested sub-lists) and quotes.
+// Input is HTML-escaped first, so the output is safe.
 func RenderMarkdown(src string) template.HTML {
 	var b strings.Builder
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	var para []string
-	list := ""
+	list := ""      // active outer list tag: "" | "ul" | "ol"
+	listIndent := 0 // leading indent of the active outer list
+	inLI := false   // whether an outer <li> is currently open
+	subList := ""   // active nested sub-list tag inside the open <li>: "" | "ul" | "ol"
 	flushPara := func() {
 		if len(para) > 0 {
 			b.WriteString("<p>" + strings.Join(para, "<br>") + "</p>")
 			para = nil
 		}
 	}
+	closeSubList := func() {
+		if subList != "" {
+			b.WriteString("</" + subList + ">")
+			subList = ""
+		}
+	}
+	closeLI := func() {
+		closeSubList()
+		if inLI {
+			b.WriteString("</li>")
+			inLI = false
+		}
+	}
 	closeList := func() {
+		closeLI()
 		if list != "" {
 			b.WriteString("</" + list + ">")
 			list = ""
+			listIndent = 0
 		}
 	}
-	openList := func(t string) {
+	openList := func(t string, indent, start int) {
 		if list != t {
 			closeList()
-			b.WriteString("<" + t + ">")
+			if t == "ol" && start > 1 {
+				b.WriteString(`<ol start="` + strconv.Itoa(start) + `">`)
+			} else {
+				b.WriteString("<" + t + ">")
+			}
 			list = t
+			listIndent = indent
+		} else {
+			closeLI()
 		}
+	}
+	openSubList := func(t string, start int) {
+		if subList != t {
+			closeSubList()
+			if t == "ol" && start > 1 {
+				b.WriteString(`<ol start="` + strconv.Itoa(start) + `">`)
+			} else {
+				b.WriteString("<" + t + ">")
+			}
+			subList = t
+		}
+	}
+	// O(n) monotonic cursor for next non-blank line (prevents O(n^2) scans on long blank runs).
+	scanPos := 0
+	nextNonBlank := func(from int) string {
+		if scanPos < from {
+			scanPos = from
+		}
+		for scanPos < len(lines) && strings.TrimSpace(lines[scanPos]) == "" {
+			scanPos++
+		}
+		if scanPos < len(lines) {
+			return lines[scanPos]
+		}
+		return ""
 	}
 	for i := 0; i < len(lines); i++ {
 		ln := lines[i]
@@ -103,7 +177,24 @@ func RenderMarkdown(src string) template.HTML {
 		}
 		if strings.TrimSpace(ln) == "" {
 			flushPara()
-			closeList()
+			if list != "" {
+				// Keep loose ordered/unordered lists open when the next non-blank line continues the same list,
+				// is an indented nested sub-list item, or is an indented continuation of the current item.
+				nxt := nextNonBlank(i + 1)
+				keep := false
+				if m := reOL.FindStringSubmatch(nxt); m != nil {
+					ind := indentWidth(m[1])
+					keep = (list == "ol" && ind <= listIndent+1) || (inLI && ind >= listIndent+2)
+				} else if m := reUL.FindStringSubmatch(nxt); m != nil {
+					ind := indentWidth(m[1])
+					keep = (list == "ul" && ind <= listIndent+1) || (inLI && ind >= listIndent+2)
+				} else if inLI && nxt != "" && indentWidth(nxt[:len(nxt)-len(strings.TrimLeft(nxt, " \t"))]) >= listIndent+2 {
+					keep = true
+				}
+				if !keep {
+					closeList()
+				}
+			}
 			continue
 		}
 		if m := reHead.FindStringSubmatch(ln); m != nil {
@@ -115,28 +206,41 @@ func RenderMarkdown(src string) template.HTML {
 		}
 		if m := reUL.FindStringSubmatch(ln); m != nil {
 			flushPara()
-			openList("ul")
-			if t := reTask.FindStringSubmatch(m[1]); t != nil {
-				chk := ""
-				if t[1] != " " {
-					chk = " checked"
-				}
-				b.WriteString(`<li class="cards-task"><input type="checkbox" disabled` + chk + "> " + inline(t[2]) + "</li>")
+			ind := indentWidth(m[1])
+			if inLI && ind >= listIndent+2 {
+				openSubList("ul", 1)
+				b.WriteString(renderListItem(m[2]) + "</li>")
 			} else {
-				b.WriteString("<li>" + inline(m[1]) + "</li>")
+				openList("ul", ind, 1)
+				b.WriteString(renderListItem(m[2]))
+				inLI = true
 			}
 			continue
 		}
 		if m := reOL.FindStringSubmatch(ln); m != nil {
 			flushPara()
-			openList("ol")
-			b.WriteString("<li>" + inline(m[1]) + "</li>")
+			ind := indentWidth(m[1])
+			start, _ := strconv.Atoi(m[2])
+			if inLI && ind >= listIndent+2 {
+				openSubList("ol", start)
+				b.WriteString("<li>" + inline(m[3]) + "</li>")
+			} else {
+				openList("ol", ind, start)
+				b.WriteString("<li>" + inline(m[3]))
+				inLI = true
+			}
 			continue
 		}
 		if strings.HasPrefix(ln, ">") {
 			flushPara()
 			closeList()
 			b.WriteString("<blockquote>" + inline(strings.TrimSpace(strings.TrimPrefix(ln, ">"))) + "</blockquote>")
+			continue
+		}
+		// Indented continuation line inside an active list item stays inside the <li> (closing any nested sub-list first).
+		if inLI && indentWidth(ln[:len(ln)-len(strings.TrimLeft(ln, " \t"))]) >= listIndent+2 {
+			closeSubList()
+			b.WriteString("<br>" + inline(strings.TrimSpace(ln)))
 			continue
 		}
 		closeList()

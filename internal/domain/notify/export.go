@@ -15,6 +15,7 @@ import (
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/ops"
 )
 
@@ -29,8 +30,9 @@ type ExportCardIn struct {
 
 type exLabel struct{ Name, Color string }
 type exTask struct {
-	Name string
-	Done bool
+	Name         string
+	Done         bool
+	linkedCardID string
 }
 type exTaskList struct {
 	Name  string
@@ -154,10 +156,15 @@ func loadCards(e *ops.Env, boardID, cardID string) ([]*exCard, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := query(`SELECT m.card_id,u.name FROM card_memberships m JOIN users u ON u.id=m.user_id JOIN card_placements p ON p.card_id=m.card_id`+pJoin+` WHERE `+cWhere+` ORDER BY u.name`, func(s func(...any) error) error {
-		var id, n string
-		if err := s(&id, &n); err != nil {
+	publicViewer := !authz.IsBoardMember(e, boardID)
+	if err := query(`SELECT m.card_id,u.name,COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,'') FROM card_memberships m JOIN users u ON u.id=m.user_id JOIN card_placements p ON p.card_id=m.card_id`+pJoin+` WHERE `+cWhere+` ORDER BY u.name`, func(s func(...any) error) error {
+		var id, n, mode, alias string
+		var isAgent bool
+		if err := s(&id, &n, &isAgent, &mode, &alias); err != nil {
 			return err
+		}
+		if publicViewer && !isAgent {
+			n, _ = auth.PublicIdentity(n, mode, alias)
 		}
 		if c := byID[id]; c != nil {
 			c.Members = append(c.Members, n)
@@ -184,24 +191,52 @@ func loadCards(e *ops.Env, boardID, cardID string) ([]*exCard, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := query(`SELECT t.task_list_id,t.name,t.is_completed FROM tasks t JOIN task_lists tl ON tl.id=t.task_list_id JOIN card_placements p ON p.card_id=tl.card_id`+pJoin+` WHERE `+cWhere+` ORDER BY t.position`, func(s func(...any) error) error {
+	var linkedIDs []string
+	seenLinked := map[string]bool{}
+	if err := query(`SELECT t.task_list_id,t.name,t.is_completed,COALESCE(t.linked_card_id,'') FROM tasks t JOIN task_lists tl ON tl.id=t.task_list_id JOIN card_placements p ON p.card_id=tl.card_id`+pJoin+` WHERE `+cWhere+` ORDER BY t.position`, func(s func(...any) error) error {
 		var id string
 		var t exTask
-		if err := s(&id, &t.Name, &t.Done); err != nil {
+		if err := s(&id, &t.Name, &t.Done, &t.linkedCardID); err != nil {
 			return err
 		}
 		if r, ok := tls[id]; ok {
 			r.c.TaskLists[r.i].Tasks = append(r.c.TaskLists[r.i].Tasks, t)
+			if t.linkedCardID != "" && !seenLinked[t.linkedCardID] {
+				seenLinked[t.linkedCardID] = true
+				linkedIDs = append(linkedIDs, t.linkedCardID)
+			}
 		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := query(`SELECT m.card_id,COALESCE(u.name,'Unknown'),m.text,m.created_at FROM comments m LEFT JOIN users u ON u.id=m.user_id JOIN card_placements p ON p.card_id=m.card_id`+pJoin+` WHERE `+cWhere+` ORDER BY m.created_at`, func(s func(...any) error) error {
-		var id string
+	if len(linkedIDs) > 0 {
+		vis := authz.CardAccesses(e, linkedIDs, "")
+		for _, c := range cards {
+			for i := range c.TaskLists {
+				for j := range c.TaskLists[i].Tasks {
+					lid := c.TaskLists[i].Tasks[j].linkedCardID
+					if lid == "" {
+						continue
+					}
+					if a, ok := vis[lid]; !ok || a.Level < authz.View {
+						c.TaskLists[i].Tasks[j].Name = "Linked card"
+					}
+				}
+			}
+		}
+	}
+	if err := query(`SELECT m.card_id,COALESCE(u.name,''),COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,''),m.text,m.created_at FROM comments m LEFT JOIN users u ON u.id=m.user_id JOIN card_placements p ON p.card_id=m.card_id`+pJoin+` WHERE `+cWhere+` ORDER BY m.created_at`, func(s func(...any) error) error {
+		var id, mode, alias string
+		var isAgent bool
 		var cm exComment
-		if err := s(&id, &cm.User, &cm.Text, &cm.At); err != nil {
+		if err := s(&id, &cm.User, &isAgent, &mode, &alias, &cm.Text, &cm.At); err != nil {
 			return err
+		}
+		if cm.User == "" {
+			cm.User = "Unknown"
+		} else if publicViewer && !isAgent {
+			cm.User, _ = auth.PublicIdentity(cm.User, mode, alias)
 		}
 		if c := byID[id]; c != nil {
 			c.Comments = append(c.Comments, cm)

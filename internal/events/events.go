@@ -336,12 +336,27 @@ func Query(ctx context.Context, d *db.DB, f Filter) ([]Row, error) {
 // Quiet per-card events (data.quiet = true: bulk side effects such as a column's auto-archive pass) are left out; each
 // bulk change records its own summary event on the column (list.updated), which is what the feed shows.
 func Recent(ctx context.Context, d *db.DB, boardID, listID string, types []string, before int64, limit int) ([]Row, error) {
+	return recent(ctx, d, boardID, listID, types, before, limit, false)
+}
+
+// RecentVisible is Recent without the events of a board inbox draft or a card template (the stored draft/isTemplate
+// marker, or a card snapshot that says isDraft/isTemplate). A public column feed uses it so hidden cards can never
+// fill a page and push older visible events out of reach.
+func RecentVisible(ctx context.Context, d *db.DB, boardID, listID string, types []string, before int64, limit int) ([]Row, error) {
+	return recent(ctx, d, boardID, listID, types, before, limit, true)
+}
+
+func recent(ctx context.Context, d *db.DB, boardID, listID string, types []string, before int64, limit int, hideHidden bool) ([]Row, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
 	args := []any{boardID, listID, listID, listID}
 	q := `SELECT seq,board_id,etype,envelope FROM actions WHERE board_id=? AND seq IS NOT NULL AND envelope IS NOT NULL AND (list_id=? OR from_list_id=? OR to_list_id=?)
 		AND (card_id IS NULL OR json_extract(envelope,'$.data.quiet') IS NOT 1) `
+	if hideHidden {
+		q += `AND json_extract(envelope,'$.data.draft') IS NOT 1 AND json_extract(envelope,'$.data.isTemplate') IS NOT 1
+			AND json_extract(envelope,'$.data.card.isDraft') IS NOT 1 AND json_extract(envelope,'$.data.card.isTemplate') IS NOT 1 `
+	}
 	if len(types) > 0 {
 		q += `AND ` + in("etype", types, &args) + ` `
 	}

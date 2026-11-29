@@ -133,6 +133,17 @@ func mac(e *ops.Env, s string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+const (
+	oidcStateTTL        = 10 * time.Minute
+	oidcConsumedStateTTL = 15 * time.Minute
+	maxConsumedStates   = 10000
+)
+
+var (
+	consumedStateMu sync.Mutex
+	consumedStates  = map[string]time.Time{}
+)
+
 // newState returns a signed, expiring state value; the nonce is derived from it.
 func newState(e *ops.Env) string {
 	body := base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(time.Now().Unix(), 10) + "." + db.Token(12)))
@@ -150,7 +161,45 @@ func checkState(e *ops.Env, state string) bool {
 	}
 	ts, _, _ := strings.Cut(string(raw), ".")
 	n, err := strconv.ParseInt(ts, 10, 64)
-	return err == nil && time.Since(time.Unix(n, 0)) < 10*time.Minute
+	if err != nil {
+		return false
+	}
+	age := time.Since(time.Unix(n, 0))
+	return age >= -time.Minute && age < oidcStateTTL
+}
+
+// consumeState verifies the signed, non-expired state and marks it single-use so
+// replaying the same state value within its lifetime is rejected.
+func consumeState(e *ops.Env, state string) bool {
+	if !checkState(e, state) {
+		return false
+	}
+	now := time.Now()
+	key := sha(state)
+	consumedStateMu.Lock()
+	defer consumedStateMu.Unlock()
+	for k, exp := range consumedStates {
+		if !now.Before(exp) {
+			delete(consumedStates, k)
+		}
+	}
+	if exp, used := consumedStates[key]; used && now.Before(exp) {
+		return false
+	}
+	if len(consumedStates) >= maxConsumedStates {
+		var oldestK string
+		var oldestT time.Time
+		for k, exp := range consumedStates {
+			if oldestK == "" || exp.Before(oldestT) {
+				oldestK, oldestT = k, exp
+			}
+		}
+		if oldestK != "" {
+			delete(consumedStates, oldestK)
+		}
+	}
+	consumedStates[key] = now.Add(oidcConsumedStateTTL)
+	return true
 }
 
 func claimString(c map[string]any, key string) string {
@@ -421,7 +470,7 @@ func init() {
 			if !oidcEnabled(e) {
 				return LoginOut{}, ops.NotFound("sso")
 			}
-			if !checkState(e, in.State) {
+			if !consumeState(e, in.State) {
 				return LoginOut{}, ops.Invalid("invalid or expired state")
 			}
 			p, err := provider(e.Ctx, GetConfig(e, "oidc.issuer"))
@@ -484,22 +533,80 @@ func init() {
 			if in.ClientSecret != nil && *in.ClientSecret == "" {
 				in.ClientSecret = nil // blank keeps the stored secret
 			}
+			var au *AuditEntry
 			err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+				au = nil
+				prev := map[string]string{}
+				rows, err := tx.QueryContext(e.Ctx, `SELECT key,value FROM config WHERE key LIKE 'oidc.%'`)
+				if err != nil {
+					return err
+				}
+				for rows.Next() {
+					var k, v string
+					if err := rows.Scan(&k, &v); err != nil {
+						rows.Close()
+						return err
+					}
+					prev[k] = v
+				}
+				if err := rows.Err(); err != nil {
+					rows.Close()
+					return err
+				}
+				rows.Close()
+
+				var changed []string
+				changes := map[string]any{}
 				set := func(k string, v *string) error {
 					if v == nil {
 						return nil
 					}
-					_, err := tx.ExecContext(e.Ctx, `INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "oidc."+k, strings.TrimSpace(*v))
-					return err
+					newVal := strings.TrimSpace(*v)
+					oldVal := prev["oidc."+k]
+					if oldVal == newVal {
+						return nil
+					}
+					if _, err := tx.ExecContext(e.Ctx, `INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "oidc."+k, newVal); err != nil {
+						return err
+					}
+					changed = append(changed, k)
+					changes[k] = map[string]any{"old": oldVal, "new": newVal}
+					return nil
+				}
+				// clientSecret is write-only: never record old or new secret values in the audit trail.
+				setSecret := func(v *string) error {
+					if v == nil {
+						return nil
+					}
+					newVal := strings.TrimSpace(*v)
+					if _, err := tx.ExecContext(e.Ctx, `INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "oidc.clientSecret", newVal); err != nil {
+						return err
+					}
+					changed = append(changed, "clientSecret")
+					if newVal == "" {
+						changes["clientSecret"] = "cleared"
+					} else {
+						changes["clientSecret"] = "updated"
+					}
+					return nil
 				}
 				setB := func(k string, v *bool) error {
 					if v == nil {
 						return nil
 					}
-					_, err := tx.ExecContext(e.Ctx, `INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "oidc."+k, fmt.Sprint(*v))
-					return err
+					newVal := fmt.Sprint(*v)
+					oldVal := prev["oidc."+k]
+					if oldVal == newVal {
+						return nil
+					}
+					if _, err := tx.ExecContext(e.Ctx, `INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "oidc."+k, newVal); err != nil {
+						return err
+					}
+					changed = append(changed, k)
+					changes[k] = map[string]any{"old": oldVal, "new": newVal}
+					return nil
 				}
-				for _, err := range []error{set("issuer", in.Issuer), set("clientId", in.ClientID), set("clientSecret", in.ClientSecret), set("scopes", in.Scopes),
+				for _, err := range []error{set("issuer", in.Issuer), set("clientId", in.ClientID), setSecret(in.ClientSecret), set("scopes", in.Scopes),
 					set("emailClaim", in.EmailClaim), set("nameClaim", in.NameClaim), set("usernameClaim", in.UsernameClaim), set("groupsClaim", in.GroupsClaim), set("adminGroup", in.AdminGroup), set("userGroup", in.UserGroup),
 					set("workerGroup", in.WorkerGroup), set("guestGroup", in.GuestGroup), setB("requireGroup", in.RequireGroup), set("teamPrefix", in.TeamPrefix),
 					setB("autoProvision", in.AutoProvision)} {
@@ -507,10 +614,22 @@ func init() {
 						return err
 					}
 				}
+				if len(changed) > 0 {
+					entry := AuditEntry{Action: AuditOIDCSettingsUpdate, TargetKind: "settings", TargetID: "oidc", TargetName: "OIDC settings",
+						Details: map[string]any{"fields": changed, "changes": changes}, Source: auditSource(e)}
+					auditActor(e.Ctx, tx, e.User, &entry)
+					if err := writeAudit(e.Ctx, tx, &entry); err != nil {
+						return err
+					}
+					au = &entry
+				}
 				return nil
 			})
 			if err != nil {
 				return OIDCSettings{}, err
+			}
+			if au != nil {
+				logAudit(*au)
 			}
 			provMu.Lock()
 			providers = map[string]*oidc.Provider{}

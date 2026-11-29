@@ -494,7 +494,7 @@ func registerListOps() {
 		return retire(e, in.ID, "trash")
 	})
 	ops.Register(ops.Op{Name: "list.archive", Summary: "Archive a list: its cards move to the archive list and the list is removed", Method: "POST", Path: "/lists/{id}/archive",
-		UI: ui("POST", "/lists/{id}/archive")}, func(e *ops.Env, in ListRefIn) (Deleted, error) {
+		Destructive: true, UI: ui("POST", "/lists/{id}/archive")}, func(e *ops.Env, in ListRefIn) (Deleted, error) {
 		return retire(e, in.ID, "archive")
 	})
 	ops.Register(ops.Op{Name: "list.sort", Summary: "Sort a list's cards by name, due date or creation time", Method: "POST", Path: "/lists/{id}/sort",
@@ -730,39 +730,41 @@ func retire(e *ops.Env, id, sysType string) (Deleted, error) {
 			return err
 		}
 		// Drafts and card templates parked on this column are hidden from columns and never moved to archive/trash;
-		// re-park them onto another finite column (if one exists) so deleting the list does not cascade-delete them.
-		var parkID string
-		_ = tx.QueryRowContext(e.Ctx, `SELECT id FROM lists WHERE board_id=? AND type IN ('active','closed') AND id<>? ORDER BY position, id LIMIT 1`, l.BoardID, l.ID).Scan(&parkID)
-		if parkID != "" {
-			rows, err := tx.QueryContext(e.Ctx, `SELECT c.id FROM card_placements p JOIN cards c ON c.id=p.card_id WHERE p.list_id=? AND (c.is_draft=1 OR c.is_template=1) ORDER BY p.position, c.id`, l.ID)
-			if err != nil {
+		// re-park them onto another finite column so deleting the list does not cascade-delete them, or refuse if
+		// this is the board's last column and drafts or templates still depend on it.
+		rows, err := tx.QueryContext(e.Ctx, `SELECT c.id FROM card_placements p JOIN cards c ON c.id=p.card_id WHERE p.list_id=? AND (c.is_draft=1 OR c.is_template=1) ORDER BY p.position, c.id`, l.ID)
+		if err != nil {
+			return err
+		}
+		var parked []string
+		for rows.Next() {
+			var cid string
+			if err := rows.Scan(&cid); err != nil {
+				rows.Close()
 				return err
 			}
-			var parked []string
-			for rows.Next() {
-				var cid string
-				if err := rows.Scan(&cid); err != nil {
-					rows.Close()
+			parked = append(parked, cid)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(parked) > 0 {
+			var parkID string
+			_ = tx.QueryRowContext(e.Ctx, `SELECT id FROM lists WHERE board_id=? AND type IN ('active','closed') AND id<>? ORDER BY position, id LIMIT 1`, l.BoardID, l.ID).Scan(&parkID)
+			if parkID == "" {
+				return ops.Conflict("cannot remove the board's last column while drafts or card templates exist on it")
+			}
+			base := maxPos(e.Ctx, tx, "card_placements", "list_id=?", parkID)
+			now := db.Now()
+			for i, cid := range parked {
+				if _, err := tx.ExecContext(e.Ctx, `UPDATE card_placements SET list_id=?,position=? WHERE card_id=? AND is_home=1`, parkID, base+float64(i+1)*db.PositionGap, cid); err != nil {
 					return err
 				}
-				parked = append(parked, cid)
-			}
-			if err := rows.Close(); err != nil {
-				return err
-			}
-			if err := rows.Err(); err != nil {
-				return err
-			}
-			if len(parked) > 0 {
-				base := maxPos(e.Ctx, tx, "card_placements", "list_id=?", parkID)
-				now := db.Now()
-				for i, cid := range parked {
-					if _, err := tx.ExecContext(e.Ctx, `UPDATE card_placements SET list_id=?,position=? WHERE card_id=? AND is_home=1`, parkID, base+float64(i+1)*db.PositionGap, cid); err != nil {
-						return err
-					}
-					if _, err := tx.ExecContext(e.Ctx, `UPDATE cards SET updated_at=? WHERE id=?`, now, cid); err != nil {
-						return err
-					}
+				if _, err := tx.ExecContext(e.Ctx, `UPDATE cards SET updated_at=? WHERE id=?`, now, cid); err != nil {
+					return err
 				}
 			}
 		}

@@ -107,11 +107,14 @@ Reproduce: `printf '1700000000.{"event":"ping"}' | openssl dgst -sha256 -hmac wh
 |---|---|---|
 | global (no project, no board) | admins | every event it subscribes to |
 | project (`projectId`) | admins | events inside the project |
-| board (`boardId`) | anyone who manages the board (board owner, project manager; admins too) | only that board's events, and only board events (`webhook.events scope=board`): cards, columns, labels, comments, tasks, attachments, custom fields, board memberships, board updates. Never `notificationCreate` (that belongs to one user), user, project, configuration, notification-service or webhook events |
+| board (`boardId`) | anyone who manages the board (board owner or project manager; admins only when they manage the board) | only that board's events, and only board events (`webhook.events scope=board`): cards, columns, labels, comments, tasks, attachments, custom fields, board memberships, board updates. Never `notificationCreate` (that belongs to one user), user, project, configuration, notification-service or webhook events |
 
-Board managers see and manage the board webhooks that non-admins created on their boards (a board webhook an admin created stays
-admin-managed), including the delivery log (response bodies are cut to 512 bytes for them; the test ping returns the status and a
-256-byte snippet). The access token and signing secret are write-only everywhere. `WEAVE_WEBHOOKS_PER_BOARD` (default 20) caps webhooks per board.
+Board managers see and manage every board-scoped webhook on boards they manage (whoever created it, including one created by an
+admin who manages the board, so no webhook delivers a board's events out of sight of its managers). Any edit by a non-admin moves
+an admin-created board webhook under the strict destination policy. Global and project-scoped webhooks stay admin-only and are
+never visible to board managers. For non-admins, delivery response bodies are cut to 512 bytes (the test ping returns the status
+and a 256-byte snippet), and transport errors without an HTTP status are replaced with the generic delivery error. The access token
+and signing secret are write-only everywhere. `WEAVE_WEBHOOKS_PER_BOARD` (default 20) caps webhooks per board.
 
 ## Cards on several boards
 

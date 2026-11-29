@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -146,22 +147,32 @@ func strictDial(p destPolicy) func(ctx context.Context, network, addr string) (n
 
 var errRedirect = errors.New("redirect not followed")
 
-// strictClient is the HTTP client for one delivery of a strict webhook.
-func strictClient(p destPolicy) *http.Client {
-	tr := &http.Transport{
+func strictCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 3 || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+		return errRedirect
+	}
+	return nil
+}
+
+func strictTransport(p destPolicy, tlsCfg *tls.Config) *http.Transport {
+	return &http.Transport{
 		Proxy:                  nil,
 		DialContext:            strictDial(p),
+		TLSClientConfig:        tlsCfg,
 		TLSHandshakeTimeout:    10 * time.Second,
 		ResponseHeaderTimeout:  15 * time.Second,
 		MaxResponseHeaderBytes: 64 << 10,
 		DisableKeepAlives:      true,
 	}
-	return &http.Client{Timeout: 15 * time.Second, Transport: tr, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 3 || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
-			return errRedirect
-		}
-		return nil
-	}}
+}
+
+// strictClient is the HTTP client for one delivery under the strict destination policy.
+func strictClient(p destPolicy) *http.Client {
+	return &http.Client{
+		Timeout:       15 * time.Second,
+		Transport:     strictTransport(p, nil),
+		CheckRedirect: strictCheckRedirect,
+	}
 }
 
 // checkStrictURL is the save-time check of a strict webhook URL (the authoritative check runs on every connection).

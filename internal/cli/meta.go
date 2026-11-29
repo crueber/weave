@@ -134,7 +134,9 @@ func cmdWhoami(a *App, args []string) int {
 }
 
 func cmdLogin(a *App, args []string) int {
+	a.allowHostMismatch = true
 	p, err := a.parse(args, []FlagSpec{{Name: "no-verify", Bool: true}, {Name: "use", Bool: true}})
+	a.allowHostMismatch = false
 	if err != nil {
 		return a.fail(err)
 	}
@@ -145,6 +147,12 @@ func cmdLogin(a *App, args []string) int {
 			return a.fail(err)
 		}
 		token = strings.TrimSpace(tk)
+	}
+	if token == "" && a.Cfg.HostMismatch && !a.stdinTTY() {
+		if a.Cfg.ProfileURL == "" {
+			return a.failUsage(fmt.Sprintf("refusing to reuse saved API key from unpinned profile %q on %s; pass --token KEY (or --allow-host-change)", a.Cfg.Profile, a.Cfg.URL))
+		}
+		return a.failUsage(fmt.Sprintf("refusing to reuse saved API key for %s on new host %s; pass --token KEY (or --allow-host-change)", a.Cfg.ProfileURL, a.Cfg.URL))
 	}
 	if token == "" && a.stdinTTY() {
 		fmt.Fprint(a.Stderr, "API key: ")
@@ -169,7 +177,8 @@ func cmdLogin(a *App, args []string) int {
 		item = me.Raw
 	}
 	cf := loadConfigFile()
-	name := firstNonEmpty(p.Str("profile"), a.pre.profile)
+	explicitProfile := firstNonEmpty(p.Str("profile"), a.pre.profile)
+	name := explicitProfile
 	if name == "" {
 		if len(cf.Profiles) == 0 {
 			name = "default"
@@ -178,7 +187,7 @@ func cmdLogin(a *App, args []string) int {
 		}
 	}
 	cf.Profiles[name] = Profile{URL: u, Token: token}
-	if cf.Current == "" || p.Bool("use") || len(cf.Profiles) == 1 {
+	if cf.Current == "" || p.Bool("use") || len(cf.Profiles) == 1 || explicitProfile == "" || cf.Profiles[cf.Current].Token == "" {
 		cf.Current = name
 	}
 	if err := saveConfigFile(cf); err != nil {
@@ -212,7 +221,9 @@ func cmdLogout(a *App, args []string) int {
 }
 
 func cmdConfig(a *App, args []string) int {
+	a.allowHostMismatch = true
 	p, err := a.parse(args, []FlagSpec{{Name: "show", Bool: true}})
+	a.allowHostMismatch = false
 	if err != nil {
 		return a.fail(err)
 	}
@@ -271,7 +282,14 @@ func cmdConfig(a *App, args []string) int {
 		pr := cf.Profiles[prof]
 		switch p.Pos[1] {
 		case "url":
-			pr.URL = strings.TrimRight(p.Pos[2], "/")
+			newURL := strings.TrimRight(p.Pos[2], "/")
+			if pr.Token != "" && !a.AllowHostChange && (pr.URL == "" || originOf(newURL) != originOf(pr.URL)) {
+				if pr.URL == "" {
+					return a.failUsage(fmt.Sprintf("refusing to bind unpinned saved API key in profile %q to %s; run `weave login --url %s --token KEY` or pass --allow-host-change", prof, newURL, newURL))
+				}
+				return a.failUsage(fmt.Sprintf("refusing to change profile %q URL from %s to %s while a saved API key is attached; run `weave login --url %s --token KEY` or pass --allow-host-change", prof, pr.URL, newURL, newURL))
+			}
+			pr.URL = newURL
 		case "token":
 			pr.Token = p.Pos[2]
 		default:

@@ -203,6 +203,7 @@
   });
   document.addEventListener('click', function (e) {
     var m = document.getElementById('modal');
+    if (m && m.open && e.target.closest && e.target.closest('#modal [data-close]')) { m.close(); return; }
     var ok = modalBgDown; modalBgDown = false;
     if (ok && m && m.open && e.target === m && outsideBox(m, e)) m.close();
   });

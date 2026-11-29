@@ -131,6 +131,9 @@ func registerMemberOps() {
 		if err := authz.RequireBoard(e, in.BoardID, authz.View); err != nil {
 			return nil, err
 		}
+		if !authz.IsBoardMember(e, in.BoardID) {
+			return []Member{}, nil
+		}
 		return membersOf(e, in.BoardID)
 	})
 	ops.Register(ops.Op{Name: "board.member.add", Summary: "Add a user or user group to a board (project manager or board owner)", Method: "POST", Path: "/boards/{boardId}/members",

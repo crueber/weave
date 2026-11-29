@@ -1,17 +1,25 @@
-{{define "title"}}{{.Data.Board.Name}} (public board) - Weave{{end}}
+{{define "title"}}{{.Data.Board.Name}}{{if .Data.PublicProjectName}} · {{.Data.PublicProjectName}}{{end}} - Weave{{end}}
+{{define "topbar-page"}}{{with .Data}}{{if .PublicProjectPrefix}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
+  <li class="crumb-proj"><a href="{{.PublicProjectPrefix}}" title="{{.PublicProjectName}}">{{.PublicProjectName}}</a></li>
+  <li class="crumb-cur"><span aria-current="page">{{.Board.Name}}</span></li>
+</ol></nav><span class="boards-badge pub-ro-badge">Public &middot; Read-only</span>{{end}}{{end}}{{end}}
 {{define "page"}}{{with .Data}}<link rel="stylesheet" href="/static/boards_board.css">
 <link rel="stylesheet" href="/static/boards_colors.css">
+{{if .PublicProjectPrefix}}<link rel="stylesheet" href="/static/cards_modal.css">{{end}}
 <div class="boards-shell boards-public" id="board-shell"{{boardsBoardAttr .Board}}>
   {{template "boards_bg" .}}
   <header class="boards-head">
+    {{if .PublicProjectPrefix}}<a class="boards-btn" href="{{.PublicProjectPrefix}}">&larr; {{.PublicProjectName}}</a>{{end}}
     <h1>{{.Board.Name}}</h1>
     <nav class="boards-views" aria-label="Board views">
       <a href="{{boardsHref .PageURL "kanban" .Query}}"{{if eq .View "kanban"}} class="active"{{end}}>Board</a>
       <a href="{{boardsHref .PageURL "list" .Query}}"{{if eq .View "list"}} class="active"{{end}}>List</a>
       <a href="{{boardsHref .PageURL "grid" .Query}}"{{if eq .View "grid"}} class="active"{{end}}>Grid</a>
+      {{if .PublicProjectPrefix}}<a href="{{.PublicProjectPrefix}}/calendar?board={{.Board.ID}}">Calendar</a>{{end}}
     </nav>
+    {{if gt (len .PublicBoardLinks) 1}}{{$prefix := .PublicProjectPrefix}}<nav class="pub-board-tabs" aria-label="Project boards">{{range .PublicBoardLinks}}<a href="{{$prefix}}/boards/{{.ID}}"{{if .Active}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav>{{end}}
     <span class="spacer"></span>
-    <span class="boards-badge">Read-only public view</span>
+    <span class="boards-badge">{{if .PublicProjectPrefix}}{{if eq .PublicProjectLevel "full"}}Public &middot; Full read-only{{else}}Public &middot; Summary view{{end}}{{else}}Read-only public view{{end}}</span>
   </header>
   {{template "boards_filterbar" .}}
   {{template "boards_body_in" .}}

@@ -661,6 +661,7 @@ Update board name and settings
 | `--backgroundPattern` | body | string |  | board background pattern slug (fill, dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo); empty string clears it |
 | `--backgroundImageId` | body | string |  | uploaded board background image id; empty string clears it |
 | `--cardColorMode` | body | string |  | fill (default; the card's first label by label order colours the whole card; colours are never mixed) \| pill (label pills) |
+| `--publicExcluded` | body | bool |  | board managers only: exclude this board when its project is publicly shared |
 | `--agentPrompt` | body | string |  | board managers only: this board's text for the board agent prompt, plain text with {tokens} such as {board_name} {columns} {connect} {questionnaire} (weave agent prompt tokens; max 20000 characters); empty string, or text equal to the default, goes back to the admin default |
 
 ## card
@@ -2017,7 +2018,7 @@ Change a notification service
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--id` | path | string | yes |  |
-| `--url` | body | string |  | new shoutrrr URL |
+| `--url` | body | string |  | new shoutrrr URL (leave empty to keep existing) |
 | `--format` | body | string |  | text \| markdown \| html |
 
 ## presence
@@ -2037,6 +2038,18 @@ Report your presence (heartbeat; call at least every minute while active)
 | `--state` | body | string | yes | online\|idle\|away\|offline |
 
 ## project
+
+### `weave project agenda`
+
+Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first  
+`GET /projects/{projectId}/agenda` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--projectId` | path | string | yes | project id |
+| `--from` | query | string |  | start date YYYY-MM-DD (inclusive, default 7 days ago) |
+| `--to` | query | string |  | end date YYYY-MM-DD (inclusive, default today) |
+| `--boardId` | query | string |  | optional comma-separated board ids to filter |
 
 ### `weave project background.delete`
 
@@ -2078,6 +2091,17 @@ Upload a background image (thumbnail generated)
 | `--id` | path | string | yes | Project id |
 | `--file` | file | file | yes | Image file (png, jpeg, gif, webp; max 20MB) |
 | `--apply` | body | bool |  | Also set it as the project's background |
+
+### `weave project calendar`
+
+Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date, archived cards included)  
+`GET /projects/{projectId}/calendar` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--projectId` | path | string | yes | project id |
+| `--month` | query | string |  | YYYY-MM, default current month |
+| `--boardId` | query | string |  | optional comma-separated board ids to filter |
 
 ### `weave project create`
 
@@ -2235,6 +2259,25 @@ Remove a project manager (the last manager cannot be removed; the project's owni
 List ownerless projects: no active manager left (admin recovery; ids, names, counts and former managers only, no content)  
 `GET /projects/orphans` (auth: admin)
 
+### `weave project public.board.get`
+
+Anonymous read-only view of a board inside a publicly shared project  
+`GET /public/projects/{token}/boards/{boardId}` (auth: public)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--token` | path | string | yes | Public project token |
+| `--boardId` | path | string | yes | Board id within the public project |
+
+### `weave project public.get`
+
+Anonymous read-only overview of a publicly shared project and its non-excluded boards  
+`GET /public/projects/{token}` (auth: public)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--token` | path | string | yes | Public project token |
+
 ### `weave project reassign`
 
 Give an ownerless project a new manager (admin recovery; refused while the project has an active manager; audited)  
@@ -2254,6 +2297,29 @@ Audit trail of project recoveries: who gave which ownerless project to whom, and
 |---|---|---|---|---|
 | `--projectId` | query | string |  | Only entries of this project |
 | `--limit` | query | number |  | Most recent entries to return (default 50, max 500) |
+
+### `weave project setPublic`
+
+Enable/disable public read-only project sharing, rotate the public token, set sharing level (summary|full), toggle live activity, or set an optional vanity slug (project managers only)  
+`POST /projects/{id}/public` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes | Project id |
+| `--isPublic` | body | bool |  | Enable or disable public read-only sharing (disabling clears the token permanently) |
+| `--rotate` | body | bool |  | Generate a fresh 256-bit public token (revokes the previous link immediately) |
+| `--publicLevel` | body | string |  | Sharing detail level: summary (card titles, labels, due/closed, covers) \| full (complete read-only cards) |
+| `--publicLiveActivity` | body | bool |  | Show real-time rolling activity updates on the public project page (default true) |
+| `--publicSlug` | body | string |  | Optional vanity URL slug served at /p/{slug} while the project is public (3-48 lowercase letters, digits, hyphens; empty clears) |
+
+### `weave project stats`
+
+Rolled-up, deduplicated project pulse across every viewable board of a project (distinct open/done/overdue/dueSoon/claimed cards, weekly closures, 7-day activity sparkline, members, live listeners). Counts only, never card names  
+`GET /projects/{projectId}/stats` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--projectId` | path | string | yes | project id |
 
 ### `weave project unfavorite`
 
@@ -2566,7 +2632,7 @@ Upload a new avatar (resized to 256px PNG)
 
 ### `weave user deactivate`
 
-Deactivate a user (blocks login, revokes sessions and API key access)  
+Deactivate a user (reversible pause: ends sessions and blocks login and API key auth while deactivated; keys are preserved for user.activate — use apikey.revoke or user.relink to permanently revoke keys)  
 `POST /users/{id}/deactivate` (auth: admin)
 
 | flag | in | type | required | description |
@@ -2621,10 +2687,12 @@ Update language, theme, density, colour-blind mode, auto-logout, editor mode, ho
 | `--subscribeToCardWhenCommenting` | body | bool |  |  |
 | `--turnOffRecentCardHighlighting` | body | bool |  |  |
 | `--enableFavoritesByDefault` | body | bool |  |  |
+| `--timezone` | body | string |  | IANA timezone name (e.g. America/Chicago); empty uses server default |
+| `--liveToastSeconds` | body | number |  | project live notification display seconds (0 = default 6s, or 3-60) |
 
 ### `weave user relink`
 
-Unlink a user's SSO identity so the next SSO login with their e-mail binds a (new) identity; ends their sessions  
+Unlink a user's SSO identity so the next SSO login with their e-mail binds a (new) identity; ends their sessions and revokes their API keys  
 `POST /users/{id}/relink` (auth: admin)
 
 | flag | in | type | required | description |
@@ -2642,7 +2710,7 @@ Sign a user out everywhere: revoke all of their sessions
 
 ### `weave user update`
 
-Update profile fields (phone, organization); name, email and role are managed by the identity provider  
+Update profile fields (phone, organization, public display privacy); name, email and role are managed by the identity provider  
 `PATCH /users/{id}` (auth: user)
 
 | flag | in | type | required | description |
@@ -2650,6 +2718,8 @@ Update profile fields (phone, organization); name, email and role are managed by
 | `--id` | path | string | yes | user id, or "me" |
 | `--phone` | body | string |  |  |
 | `--organization` | body | string |  |  |
+| `--publicNameMode` | body | string |  | default \| alias \| anonymous |
+| `--publicDisplayName` | body | string |  | custom name shown on public projects and boards when publicNameMode is alias (max 80) |
 
 ## webhook
 

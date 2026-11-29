@@ -2,8 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Profile is one saved server + credential pair.
@@ -70,6 +72,30 @@ func (cf ConfigFile) names() []string {
 // Resolved is the effective connection: flags > env > profile > default.
 type Resolved struct {
 	URL, Token, Profile string
+	// ProfileURL and ProfileToken record the saved profile when URL was overridden to a
+	// different host without an explicit token; HostMismatch is true in that case and
+	// Token is withheld so a saved credential is never leaked to another host.
+	ProfileURL   string
+	ProfileToken string
+	HostMismatch bool
+}
+
+// originOf returns normalized "scheme://host[:port]" (default ports stripped) for host pinning.
+func originOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + host + ":" + port
+	}
+	return scheme + "://" + host
 }
 
 func resolveConfig(flagURL, flagToken, flagProfile string) Resolved {
@@ -89,17 +115,28 @@ func resolveConfig(flagURL, flagToken, flagProfile string) Resolved {
 	if v := os.Getenv("WEAVE_URL"); v != "" {
 		r.URL = v
 	}
+	explicitToken := false
 	if v := os.Getenv("WEAVE_TOKEN"); v != "" {
 		r.Token = v
+		explicitToken = true
 	}
 	if flagURL != "" {
 		r.URL = flagURL
 	}
 	if flagToken != "" {
 		r.Token = flagToken
+		explicitToken = true
 	}
 	if r.URL == "" {
 		r.URL = "http://localhost:8080"
+	}
+	// Never silently reuse a saved profile token when targeting a different host or when the
+	// profile has a token without a pinned URL (e.g. `weave config set token` without url).
+	if !explicitToken && p.Token != "" && (p.URL == "" || originOf(r.URL) != originOf(p.URL)) {
+		r.Token = ""
+		r.HostMismatch = true
+		r.ProfileURL = p.URL
+		r.ProfileToken = p.Token
 	}
 	return r
 }

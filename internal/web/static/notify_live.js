@@ -22,7 +22,7 @@
   var POLL_MS = 60000, SAFETY_MS = 5 * 60000, PARK_AFTER_MS = 2 * 60000;
   var RETRY_MIN_MS = 5000, RETRY_MAX_MS = 10 * 60000, MAX_SOFT_ERRORS = 3, PULSE_MS = 1600, WATCHDOG_MS = 12000;
 
-  var handlers = {}, roomsBy = {}, es = null, started = false, healthy = false, dropped = false;
+  var handlers = {}, roomsBy = {}, projectId = '', es = null, started = false, healthy = false, dropped = false;
   var failures = 0, softErrors = 0, parked = false;
   var watchdogTimer = null, retryTimer = null, pollTimer = null, parkTimer = null, refetchTimer = null, pulseTimer = null, announceTimer = null;
   var badge = null, bell = null, live = null, last = null;
@@ -34,7 +34,16 @@
   }
   function streamURL() {
     var r = rooms();
-    return '/events' + (r.length ? '?rooms=' + r.map(encodeURIComponent).join(',') : '');
+    var params = [];
+    if (projectId) {
+      params.push('project=' + encodeURIComponent(projectId));
+      params.push('notify=1');
+      params.push('view=project');
+    }
+    if (r.length) {
+      params.push('rooms=' + r.map(encodeURIComponent).join(','));
+    }
+    return '/events' + (params.length ? '?' + params.join('&') : '');
   }
 
   function dispatch(name, ev) {
@@ -43,7 +52,7 @@
     });
   }
   function attach(src, name) {
-    if (name === 'reconnect' || src.__names[name]) return;
+    if (name === 'reconnect' || name === 'disconnect' || name === 'open' || src.__names[name]) return;
     src.__names[name] = 1;
     var cb = function (ev) { if (src === es) dispatch(name, ev); };
     if (name === 'message') src.onmessage = cb; else src.addEventListener(name, cb);
@@ -66,11 +75,14 @@
       clearTimeout(watchdogTimer);
       healthy = true; failures = 0; softErrors = 0;
       stopPolling();
+      dispatch('open');
       if (dropped) { dropped = false; refreshBadge(); dispatch('reconnect'); }
     };
     src.onerror = function () {
       if (src !== es) return;
+      var wasHealthy = healthy;
       healthy = false; dropped = true;
+      if (wasHealthy) dispatch('disconnect');
       // The browser may go quiet in CONNECTING (no further errors, no open) after the network flaps or the machine
       // sleeps: if it has not reopened within WATCHDOG_MS we take over ourselves.
       clearTimeout(watchdogTimer);
@@ -227,6 +239,12 @@
         if (!parked) connect();
       }
     },
+    setProject: function (id) {
+      var before = streamURL();
+      projectId = id ? String(id) : '';
+      if (started && streamURL() !== before && !parked) connect();
+    },
+    isHealthy: function () { return healthy; },
     refresh: refreshBadge
   };
   WeaveLive.on('notification', onNotification);

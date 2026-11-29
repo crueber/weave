@@ -257,6 +257,9 @@ func (a *App) call(ctx context.Context, o *Op, params Params, opts callOpts) (*R
 	if a.Cfg.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+a.Cfg.Token)
 	}
+	if a.Debug {
+		a.stderrf("debug: %s %s%s (auth=%v)", o.Method, req.URL.Host, req.URL.Path, a.Cfg.Token != "")
+	}
 	req.Header.Set("User-Agent", "weave-cli/"+version.Version)
 	req.Header.Set("Accept", "application/json")
 	a.warnInsecure()

@@ -244,7 +244,12 @@ func oidcStart(c *web.Ctx) error {
 }
 
 func oidcCallback(c *web.Ctx) error {
+	clearOIDCCookies := func() {
+		http.SetCookie(c.W, &http.Cookie{Name: oidcStateCk, Value: "", Path: "/auth/oidc", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
+		http.SetCookie(c.W, &http.Cookie{Name: oidcVerifierCk, Value: "", Path: "/auth/oidc", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
+	}
 	fail := func(m string) error {
+		clearOIDCCookies()
 		http.Redirect(c.W, c.R, "/login?error="+url.QueryEscape(m), http.StatusSeeOther)
 		return nil
 	}
@@ -255,8 +260,7 @@ func oidcCallback(c *web.Ctx) error {
 	if err != nil || ck.Value != c.R.URL.Query().Get("state") {
 		return fail("Single sign-on session expired; try again.")
 	}
-	http.SetCookie(c.W, &http.Cookie{Name: oidcStateCk, Value: "", Path: "/auth/oidc", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
-	http.SetCookie(c.W, &http.Cookie{Name: oidcVerifierCk, Value: "", Path: "/auth/oidc", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
+	clearOIDCCookies()
 	// PKCE: the verifier only ever comes from the browser's own cookie, never from the URL
 	q := c.R.URL.Query()
 	q.Del("code_verifier")
@@ -328,9 +332,59 @@ type settingsData struct {
 	Themes      []string
 	Densities   []string
 	ColourModes []string
-	Editors     []string
-	HomeViews   []string
-	Orders      []string
+	Editors          []string
+	HomeViews        []string
+	Orders           []string
+	Timezones        []string
+	LiveToastOptions []toastOpt
+}
+
+type toastOpt struct {
+	Sec   int
+	Label string
+}
+
+var commonTimezones = []string{
+	"UTC",
+	"America/New_York",
+	"America/Chicago",
+	"America/Denver",
+	"America/Phoenix",
+	"America/Los_Angeles",
+	"America/Anchorage",
+	"Pacific/Honolulu",
+	"America/Toronto",
+	"America/Vancouver",
+	"America/Sao_Paulo",
+	"Europe/London",
+	"Europe/Dublin",
+	"Europe/Berlin",
+	"Europe/Paris",
+	"Europe/Amsterdam",
+	"Europe/Zurich",
+	"Europe/Stockholm",
+	"Europe/Warsaw",
+	"Europe/Athens",
+	"Asia/Dubai",
+	"Asia/Kolkata",
+	"Asia/Singapore",
+	"Asia/Shanghai",
+	"Asia/Tokyo",
+	"Asia/Seoul",
+	"Australia/Sydney",
+	"Australia/Melbourne",
+	"Pacific/Auckland",
+}
+
+var liveToastOptions = []toastOpt{
+	{0, "Default (6 seconds)"},
+	{8, "8 seconds"},
+	{10, "10 seconds"},
+	{15, "15 seconds"},
+	{20, "20 seconds"},
+	{30, "30 seconds"},
+	{45, "45 seconds"},
+	{60, "60 seconds"},
 }
 
 type settingsSection struct{ ID, Title string }
@@ -360,6 +414,34 @@ func renderSettings(c *web.Ctx, d *settingsData) error {
 		d.Active = settingsSections[0].ID
 	}
 	d.Themes, d.Densities, d.ColourModes, d.Editors, d.HomeViews, d.Orders = themes, densities, colourMode, editors, homeViews, orders
+	tzs := append([]string(nil), commonTimezones...)
+	if u.Timezone != "" {
+		found := false
+		for _, z := range tzs {
+			if z == u.Timezone {
+				found = true
+				break
+			}
+		}
+		if !found {
+			tzs = append([]string{u.Timezone}, tzs...)
+		}
+	}
+	d.Timezones = tzs
+	opts := append([]toastOpt(nil), liveToastOptions...)
+	if u.LiveToastSeconds > 0 {
+		found := false
+		for _, o := range opts {
+			if o.Sec == u.LiveToastSeconds {
+				found = true
+				break
+			}
+		}
+		if !found {
+			opts = append(opts, toastOpt{u.LiveToastSeconds, strconv.Itoa(u.LiveToastSeconds) + " seconds"})
+		}
+	}
+	d.LiveToastOptions = opts
 	if partial {
 		return c.RenderBlock("auth_settings.html", "auth_set_"+d.Section, d)
 	}

@@ -35,7 +35,7 @@ html:not(.js) .boards-col-collapse,html:not(.js) .boards-tile-edit{display:none}
 /* filter bar + chips */
 /* ONE row: filters on the left (they wrap on narrow desktops), "?" and Settings pinned at the right end */
 .boards-filterbar{display:flex;gap:.5rem;align-items:center}
-.boards-filterscroll{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;flex:1 1 auto;min-width:0}
+.boards-filterscroll{position:relative;display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;flex:1 1 auto;min-width:0}
 .boards-filter{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
 .boards-actions{display:flex;gap:.5rem;align-items:center;flex:none;margin-left:auto}
 .boards-filterbar .view-pick{display:none}
@@ -81,6 +81,9 @@ html:not(.js) .boards-col-collapse,html:not(.js) .boards-tile-edit{display:none}
   .boards-filterscroll{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .boards-filterscroll::-webkit-scrollbar{display:none}
   .boards-filterscroll>*,.boards-filter>*{flex:none}
+  /* phones: Show starts the scroll row so Active | Archived | Trash are reachable without panning right (the row
+     itself stays one line and 1280px keeps its order). Archive/Trash wrap instead, so they need no reordering. */
+  #board-shell:not(:is([data-show="archived"],[data-show="trash"])) .boards-filterscroll>.boards-show{order:-1}
   .boards-filter input[type=search]{min-width:10rem}
   .boards-filterbar .view-pick{display:block}
   .boards-actions .boards-btn{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:0 .5rem;box-sizing:border-box}
@@ -149,7 +152,7 @@ html:not(.js) .boards-col-collapse,html:not(.js) .boards-tile-edit{display:none}
 
 /* tiles */
 .boards-tile{position:relative;background:var(--tile-bg,var(--surface,#fff));border:1px solid var(--tile-border,var(--border,#d4d4d8));border-radius:var(--radius,6px);box-shadow:var(--tile-shadow,0 1px 1px rgba(0,0,0,.08));padding:.5rem .6rem;cursor:pointer;display:flex;flex-direction:column;gap:.35rem;transition:box-shadow var(--dur-fast,.12s) var(--ease,ease),border-color var(--dur-fast,.12s) var(--ease,ease);-webkit-touch-callout:none}
-.boards-tile:hover{box-shadow:var(--tile-shadow-hover,0 3px 8px rgba(0,0,0,.18));border-color:var(--border-strong,#a1a1aa)}
+.boards-tile:not(.is-pending):hover{border-color:var(--accent,#4f46e5);box-shadow:0 0 0 2px var(--focus-ring,#6366f1),var(--tile-shadow-hover,0 3px 8px rgba(0,0,0,.18))}
 .boards-tile:focus-within{border-color:var(--accent,#4f46e5);box-shadow:0 0 0 2px var(--focus-ring,#6366f1)}
 /* a closed card: the round check before the title (_closed_mark.html) and a secondary title colour; no opacity fade
    (it would lower contrast where check-contrast.py cannot measure it) and no strike-through (titles stay readable) */
@@ -469,7 +472,7 @@ label.chk{flex-direction:row;display:inline-flex;gap:.4rem;align-items:center}
 .boards-also-home{margin-left:auto;padding:0 .45rem;border:1px solid var(--border-strong,#a1a1aa);border-radius:var(--radius-pill,999px);color:var(--fg-2,#3f3f46);font-size:var(--text-xs,.75rem);line-height:1.5}
 
 /* ---- Archive / Trash: a quiet list view, with the shared board filters kept outside the fragment ---- */
-.boards-show{display:inline-flex;align-items:center;gap:2px;flex:none;padding:2px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.boards-show{position:relative;display:inline-flex;align-items:center;gap:2px;flex:none;padding:2px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm)}
 .boards-show a{display:inline-flex;align-items:center;gap:var(--space-1);align-self:stretch;flex:none;min-height:0;padding:0 .5rem;border-radius:calc(var(--radius-sm) - 1px);color:var(--muted);font-size:var(--text-xs);font-weight:600;line-height:1;white-space:nowrap;text-decoration:none}
 .boards-show a:hover{color:var(--fg)}
 .boards-show a[aria-current=page]{background:var(--surface);color:var(--fg)}

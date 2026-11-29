@@ -81,6 +81,7 @@ func emitScoped(e *ops.Env, typ, boardID, cardID, name string, data map[string]a
 	}
 	if cardID != "" {
 		data["cardId"] = cardID
+		tagHiddenCard(e, cardID, data)
 	}
 	ev := ops.Event{Type: typ, BoardID: boardID, CardID: cardID, Name: name, Data: data, Boards: boards}
 	if ops.EmitHook != nil {
@@ -90,6 +91,25 @@ func emitScoped(e *ops.Env, typ, boardID, cardID, name string, data map[string]a
 	_, _ = RecordAction(e, ev)
 	if e.Hub != nil && boardID != "" {
 		e.Hub.Publish(realtime.Event{Name: name, Room: "board:" + boardID, Data: data})
+	}
+}
+
+// tagHiddenCard marks an event about a board inbox draft or a card template. Readers that may not see the card drop
+// these events; the tag has to be stored with the event because the read side cannot tell after a hard delete (the
+// card row the old filters consulted is gone). One indexed row read; a missing card just leaves the event untagged.
+func tagHiddenCard(e *ops.Env, cardID string, data map[string]any) {
+	if e.DB == nil || cardID == "" {
+		return
+	}
+	var draft, template bool
+	if err := e.DB.QueryRowContext(e.Ctx, `SELECT is_draft,is_template FROM cards WHERE id=?`, cardID).Scan(&draft, &template); err != nil {
+		return
+	}
+	if draft {
+		data["draft"] = true
+	}
+	if template {
+		data["isTemplate"] = true
 	}
 }
 

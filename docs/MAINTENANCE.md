@@ -119,6 +119,14 @@ Migration `0801_action_origin.sql` only adds `actions.origin_id` (and a partial 
 Nothing to undo; to make a later upgrade re-run it you would also `DROP INDEX actions_origin`, `ALTER TABLE actions DROP COLUMN
 origin_id` and delete its `schema_migrations` row, which is never needed.
 
+## Testing and CI
+
+`go test -race ./internal/server` takes ~10+ minutes because it exercises the full authorization sweep across every op and route alongside rate-limit bucket tests. Any `-race` run on `./internal/server` (locally or in CI) must pass `-timeout 20m` so Go's default 10-minute test timeout does not abort it mid-run:
+
+```sh
+go test -race -timeout 20m ./internal/server
+```
+
 ## Pinned base images
 
 Every base image is pinned by digest, so a build is reproducible and a compromised or re-tagged

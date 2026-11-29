@@ -48,11 +48,11 @@
 </section>{{end}}
 
 {{define "boards_tile"}}{{$t := .T}}{{$p := .P}}<article class="boards-tile{{if $t.Closed}} is-closed{{end}}" id="tile-{{$t.ID}}" data-id="{{$t.ID}}"{{if $t.AlsoOn}} data-also="{{$t.AlsoOn}}"{{end}} role="listitem"{{boardsTileFill $t $p}}{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>
-  {{if $t.CoverID}}<div class="boards-tile-cover"><img src="/attachments/{{$t.CoverID}}/thumbnail" alt="" loading="lazy" draggable="false"></div>{{end}}
+  {{if $t.CoverID}}<div class="boards-tile-cover"><img src="{{if $p.CoverURLPrefix}}{{$p.CoverURLPrefix}}/{{$t.ID}}/cover{{else}}/attachments/{{$t.CoverID}}/thumbnail{{end}}" alt="" loading="lazy" draggable="false"></div>{{end}}
   {{if boardsTileFilled $t $p}}{{/* fill mode: the first label is the card colour (shown by the fill itself); only the other labels get neutral text chips */}}
   {{$rest := boardsChipLabels $t $p}}{{if $rest}}<div class="boards-tile-labels boards-lchips">{{range $rest}}<span class="boards-lchip" title="{{.Name}}">{{.Name}}</span>{{end}}</div>{{end}}
   {{else if $t.Labels}}<div class="boards-tile-labels">{{range $t.Labels}}<button type="button" class="boards-label" data-label-toggle style="background:{{boardsColor .Color}}" title="{{.Name}}" aria-label="Label {{.Name}}"><span class="boards-label-text">{{.Name}}</span></button>{{end}}</div>{{end}}
-  <div class="boards-tile-name">{{if boardsTileFilled $t $p}}{{with index $t.Labels 0}}{{if .Name}}<span class="boards-sr">Label {{.Name}}. </span>{{end}}{{end}}{{end}}{{if $t.Closed}}{{template "closed_mark" true}}{{end}}{{if $p.ReadOnly}}<span class="boards-tile-link">{{$t.Name}}</span>{{else}}<a class="boards-tile-link" href="/cards/{{$t.ID}}{{if $t.AlsoOn}}?board={{$p.Board.ID}}{{end}}" data-open-card="{{$t.ID}}">{{$t.Name}}</a>{{end}}</div>
+  <div class="boards-tile-name">{{if boardsTileFilled $t $p}}{{with index $t.Labels 0}}{{if .Name}}<span class="boards-sr">Label {{.Name}}. </span>{{end}}{{end}}{{end}}{{if $t.Closed}}{{template "closed_mark" true}}{{end}}{{if $p.PublicCardURLPrefix}}<a class="boards-tile-link" href="{{$p.PublicCardURLPrefix}}{{$t.ID}}" hx-get="{{$p.PublicCardURLPrefix}}{{$t.ID}}" hx-target="#modal" hx-swap="innerHTML">{{$t.Name}}</a>{{else if $p.ReadOnly}}<span class="boards-tile-link">{{$t.Name}}</span>{{else}}<a class="boards-tile-link" href="/cards/{{$t.ID}}{{if $t.AlsoOn}}?board={{$p.Board.ID}}{{end}}" data-open-card="{{$t.ID}}">{{$t.Name}}</a>{{end}}</div>
   {{if or $t.Due $t.TasksTotal $t.HasDescription $t.Comments $t.Attachments $t.Members $t.ClaimedBy $t.Running $t.Place (and $p.Board.ShowCardAges (gt $t.AgeDays 0)) (and $t.AlsoOn (not $p.ReadOnly))}}<div class="boards-tile-meta">
     {{if $t.Running}}<span class="boards-meta boards-timer" title="Time tracking is running (Shift+S stops)"><span class="boards-timer-dot" aria-hidden="true"></span>Tracking<span class="boards-sr">: time tracking is running</span></span>{{end}}
     {{if $t.Due}}<span class="boards-due boards-due-{{$t.DueState}}" title="Due {{$t.DueRaw}}{{if eq $t.DueState "overdue"}} (overdue){{end}}"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg> {{$t.Due}}</span>{{end}}
@@ -64,7 +64,7 @@
     {{if and $p.Board.ShowCardAges (gt $t.AgeDays 0)}}<span class="boards-meta boards-age" title="Days since last change">{{$t.AgeDays}}d</span>{{end}}
     {{if $t.ClaimedBy}}<span class="boards-meta boards-claim" title="Claimed by {{$t.ClaimedBy}} until {{$t.ClaimedUntil}}"><svg class="ico" aria-hidden="true"><use href="#i-robot"/></svg> {{$t.ClaimedBy}} <small>until {{$t.ClaimedUntil}}</small></span>{{end}}
     {{if and $t.AlsoOn (not $p.ReadOnly)}}{{template "boards_also_btn" $t}}{{end}}
-    {{if $t.Members}}<span class="boards-avatars">{{range $t.Members}}<span class="boards-avatar avatar{{if .IsAgent}} is-agent{{end}}" title="{{.Name}}{{if .IsAgent}} (agent){{end}}">{{if .IsAgent}}<svg class="ico" aria-hidden="true"><use href="#i-robot"/></svg>{{else}}{{boardsInitials .Name}}{{end}}</span>{{end}}</span>{{end}}
+    {{if $t.Members}}<span class="boards-avatars">{{range $t.Members}}{{if .IsAgent}}<span class="boards-avatar avatar is-agent" title="{{.Name}} (agent)"><svg class="ico" aria-hidden="true"><use href="#i-robot"/></svg></span>{{else if .Anon}}<span class="boards-avatar avatar" title="Anonymous">?</span>{{else if and $p.AvatarURLPrefix .ID}}<img class="boards-avatar avatar" src="{{$p.AvatarURLPrefix}}{{.ID}}" alt="" title="{{.Name}}" width="22" height="22" loading="lazy" decoding="async">{{else}}<span class="boards-avatar avatar" title="{{.Name}}">{{boardsInitials .Name}}</span>{{end}}{{end}}</span>{{end}}
   </div>{{end}}
   {{if or $p.CanEdit $t.CanEdit}}<button type="button" class="boards-tile-edit" data-quick aria-label="Quick edit {{$t.Name}}" aria-keyshortcuts="E" title="Quick edit (e) &middot; press ? for all card keys"><svg class="ico" aria-hidden="true"><use href="#i-pencil"/></svg></button>{{end}}
 </article>{{end}}
@@ -78,10 +78,10 @@
 {{define "boards_table"}}<table class="boards-table">
   <thead><tr><th>Card</th><th>List</th><th>Labels</th><th>Members</th><th>Due</th><th>Tasks</th></tr></thead>
   <tbody>
-  {{$p := .}}{{range .Columns}}{{range .Cards}}<tr data-id="{{.ID}}"{{if .Closed}} class="is-closed"{{end}}{{if not $p.ReadOnly}} hx-get="/ui/cards/{{.ID}}{{if .AlsoOn}}?board={{$p.Board.ID}}{{end}}" hx-target="#modal" hx-swap="innerHTML" tabindex="0"{{end}}>
+  {{$p := .}}{{range .Columns}}{{range .Cards}}<tr data-id="{{.ID}}"{{if .Closed}} class="is-closed"{{end}}{{if $p.PublicCardURLPrefix}} hx-get="{{$p.PublicCardURLPrefix}}{{.ID}}" hx-target="#modal" hx-swap="innerHTML" tabindex="0"{{else if not $p.ReadOnly}} hx-get="/ui/cards/{{.ID}}{{if .AlsoOn}}?board={{$p.Board.ID}}{{end}}" hx-target="#modal" hx-swap="innerHTML" tabindex="0"{{end}}>
     <td>{{if .Closed}}{{template "closed_mark" true}}{{end}}{{.Name}}{{if and .AlsoOn (not $p.ReadOnly)}} {{template "boards_also_btn" .}}{{end}}</td><td>{{.ListName}}</td>
     <td>{{range .Labels}}<span class="boards-label" style="background:{{boardsColor .Color}}"><span class="boards-label-text">{{.Name}}</span></span> {{end}}</td>
-    <td>{{range .Members}}<span class="boards-avatar avatar" title="{{.Name}}">{{boardsInitials .Name}}</span>{{end}}</td>
+    <td>{{range .Members}}{{if .Anon}}<span class="boards-avatar avatar" title="Anonymous">?</span>{{else if and $p.AvatarURLPrefix .ID (not .IsAgent)}}<img class="boards-avatar avatar" src="{{$p.AvatarURLPrefix}}{{.ID}}" alt="" title="{{.Name}}" width="22" height="22" loading="lazy" decoding="async">{{else}}<span class="boards-avatar avatar" title="{{.Name}}">{{boardsInitials .Name}}</span>{{end}}{{end}}</td>
     <td>{{if .Due}}<span class="boards-due boards-due-{{.DueState}}">{{.Due}}</span>{{end}}</td>
     <td>{{if .TasksTotal}}{{.TasksDone}}/{{.TasksTotal}}{{end}}</td></tr>{{end}}{{end}}
   </tbody>
@@ -120,7 +120,7 @@
     {{range .Labels}}<label><input type="checkbox" name="label" value="{{.ID}}"{{if $.Filter.HasLabel .ID}} checked{{end}}> <span class="boards-label" style="background:{{boardsColor .Color}}"><span class="boards-label-text" style="display:inline">{{deref .Name}}{{if not .Name}}&nbsp;{{end}}</span></span></label>{{else}}<em>No labels</em>{{end}}
   </div></details>
   <details class="boards-dd"><summary>Members{{if .Filter.Members}} ({{len .Filter.Members}}){{end}}</summary><div class="boards-dd-pop">
-    {{if not .Public}}<label><input type="checkbox" name="member" value="me"{{if .Filter.HasMember "me"}} checked{{end}}> Me</label>{{end}}
+    {{if not .ReadOnly}}<label><input type="checkbox" name="member" value="me"{{if .Filter.HasMember "me"}} checked{{end}}> Me</label>{{end}}
     <label><input type="checkbox" name="member" value="none"{{if .Filter.HasMember "none"}} checked{{end}}> Unassigned</label>
     {{range .Members}}{{if .UserID}}<label><input type="checkbox" name="member" value="{{deref .UserID}}"{{if $.Filter.HasMember (deref .UserID)}} checked{{end}}> {{.Name}}</label>{{end}}{{end}}
   </div></details>

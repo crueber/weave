@@ -18,6 +18,7 @@ import (
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/config"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/events"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/realtime"
 	"github.com/crueber/weave/internal/web"
@@ -29,8 +30,10 @@ type Server struct {
 	Hub *realtime.Hub
 	Svc map[string]any // shared services; domain init hooks may add (see Hooks)
 
-	limOnce sync.Once
-	limits  *limits
+	limOnce    sync.Once
+	limits     *limits
+	pubOnce    sync.Once
+	pubStreams *publicProjectRegistry
 }
 
 // Hooks run at startup after the Server is built (seed admin, start workers…).
@@ -67,6 +70,8 @@ func (s *Server) Handler() (http.Handler, error) {
 		_, _ = w.Write(opsJSON)
 	})
 	mux.HandleFunc("GET /events", s.sse)
+	mux.HandleFunc("GET /public/projects/{token}/events", func(w http.ResponseWriter, r *http.Request) { s.ssePublicProject(w, r, false) })
+	mux.HandleFunc("GET /p/{slug}/events", func(w http.ResponseWriter, r *http.Request) { s.ssePublicProject(w, r, true) })
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(web.Static())))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
 	web.Mount(mux, s.env)
@@ -120,9 +125,12 @@ func securityHeaders(csp string, next http.Handler) http.Handler {
 			h.Set("Content-Security-Policy", pagePolicy)
 		}
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-		public := strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, "/public/")
+		public := strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, "/public/") || strings.HasPrefix(r.URL.Path, "/p/")
 		if public {
 			h.Set("Referrer-Policy", "no-referrer")
+			if strings.HasPrefix(r.URL.Path, "/public/projects/") || strings.HasPrefix(r.URL.Path, "/p/") {
+				h.Set("X-Robots-Tag", "noindex, nofollow")
+			}
 		} else {
 			h.Set("Referrer-Policy", "same-origin")
 		}
@@ -181,10 +189,21 @@ func (s *Server) serveOp(o *ops.Op, w http.ResponseWriter, r *http.Request) {
 				if st.Reader != nil {
 					defer st.Reader.Close()
 				}
-				w.Header().Set("Content-Type", st.ContentType)
 				if w.Header().Get("Cache-Control") == "" {
-					w.Header().Set("Cache-Control", "no-store")
+					cc := st.CacheControl
+					if cc == "" {
+						cc = "no-store"
+					}
+					w.Header().Set("Cache-Control", cc)
 				}
+				if st.ETag != "" {
+					w.Header().Set("ETag", st.ETag)
+					if (r.Method == http.MethodGet || r.Method == http.MethodHead) && etagMatches(r.Header.Get("If-None-Match"), st.ETag) {
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+				}
+				w.Header().Set("Content-Type", st.ContentType)
 				cd := mime.FormatMediaType("attachment", map[string]string{"filename": st.Name})
 				if cd == "" {
 					cd = "attachment"
@@ -223,6 +242,24 @@ func writeJSON(w http.ResponseWriter, st int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(st)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// etagMatches reports whether an If-None-Match header value matches etag (RFC 9110 weak comparison).
+func etagMatches(inm, etag string) bool {
+	if inm == "" || etag == "" {
+		return false
+	}
+	norm := func(s string) string {
+		return strings.TrimPrefix(strings.TrimSpace(s), "W/")
+	}
+	want := norm(etag)
+	for _, part := range strings.Split(inm, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || norm(p) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // reauth re-validates an open stream's credentials without touching session activity.
@@ -278,6 +315,7 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 	// Every signed-in tab holds one of these streams, so credentials are re-checked while it is
 	// open: signing out, idle auto-logout (the stream itself never counts as activity, see
 	// auth.isBackground), deactivation or a rotated key end it instead of delivering to a dead session.
+	ac := &accessCache{e: e, ttl: 10 * time.Second, m: map[string]accessEntry{}}
 	recheck := time.NewTicker(legacyRecheck)
 	defer recheck.Stop()
 	for {
@@ -295,8 +333,21 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		case ev := <-ch:
 			b, _ := json.Marshal(ev)
+			payload := string(b)
+			if strings.HasPrefix(ev.Room, "board:") {
+				bid := strings.TrimPrefix(ev.Room, "board:")
+				if !ac.can(bid) {
+					continue
+				}
+				if !ac.isMember(bid) {
+					if s.isPublicHiddenDraftEvent(r.Context(), events.Row{}, payload) {
+						continue
+					}
+					payload = s.redactPublicSSEBatch(r.Context(), []string{payload})[0]
+				}
+			}
 			// event name enables htmx sse extension triggers (sse:<name>)
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Name, b); err != nil {
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Name, payload); err != nil {
 				return
 			}
 			fl.Flush()

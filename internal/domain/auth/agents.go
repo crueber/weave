@@ -392,6 +392,7 @@ func init() {
 		}
 		id := db.NewID()
 		var key APIKeyOut
+		au := AuditEntry{Action: AuditAgentCreate, TargetKind: "agent", TargetID: id, TargetName: name, Source: auditSource(e)}
 		err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 			if limit := agentsPerUser(); !admin && limit > 0 {
 				var n int
@@ -407,8 +408,27 @@ func init() {
 				return err
 			}
 			var err error
-			key, err = replaceAPIKey(e.Ctx, tx, id, in.ExpiresInDays)
-			return err
+			if key, err = replaceAPIKey(e.Ctx, tx, id, in.ExpiresInDays); err != nil {
+				return err
+			}
+			// snapshot non-secret creation facts in the same transaction (never the minted API key or its hash)
+			au.Details = map[string]any{
+				"role":      role,
+				"boardIds":  boards,
+				"keyPrefix": key.Prefix,
+			}
+			if len(boards) > 0 {
+				br := in.BoardRole
+				if br == "" {
+					br = "editor"
+				}
+				au.Details["boardRole"] = br
+			}
+			if key.ExpiresAt != nil {
+				au.Details["expiresAt"] = *key.ExpiresAt
+			}
+			auditActor(e.Ctx, tx, e.User, &au)
+			return writeAudit(e.Ctx, tx, &au)
 		})
 		if err != nil {
 			return AgentOut{}, err
@@ -419,6 +439,7 @@ func init() {
 				return AgentOut{}, err
 			}
 		}
+		logAudit(au)
 		a, err := loadAgent(e, id)
 		a.Key = &key
 		publish(e, "user.created", id)

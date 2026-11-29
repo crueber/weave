@@ -320,6 +320,10 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 		}
 		rows.Close()
 	}
+	isMember := isCardMember(e, a)
+	if !isMember {
+		o.CardMembers = redactPublicUserOpts(e, o.CardMembers)
+	}
 	if rows, err := e.DB.QueryContext(e.Ctx, `SELECT l.id,COALESCE(l.name,''),l.color,COALESCE(l.group_id,''),'',0 FROM card_labels cl JOIN labels l ON l.id=cl.label_id
 		WHERE cl.card_id=?1 AND `+db.LabelOnBoard("l", "?2")+` ORDER BY l.position`, in.ID, boardID); err == nil {
 		for rows.Next() {
@@ -336,7 +340,11 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 	// only when the caller may change it here). Another board the card is already on is left out: moving this
 	// placement there would be a conflict (the board switcher shows the card on that board instead).
 	if !o.CanEditHere {
-		return optionsPeople(e, o, boardID)
+		o, err = optionsPeople(e, o, boardID)
+		if err == nil && !isMember {
+			o.Members = redactPublicUserOpts(e, o.Members)
+		}
+		return o, err
 	}
 	rows, err := e.DB.QueryContext(e.Ctx, `SELECT l.id,b.id,b.name,COALESCE(l.name,l.type),l.type FROM lists l JOIN boards b ON b.id=l.board_id
 		WHERE b.project_id=? AND l.type IN ('active','closed') AND b.is_template=0 ORDER BY (b.id=?) DESC, b.position, l.position`, o.ProjectID, boardID)
@@ -355,7 +363,11 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 		}
 		rows.Close()
 	}
-	return optionsPeople(e, o, boardID)
+	o, err = optionsPeople(e, o, boardID)
+	if err == nil && !isMember {
+		o.Members = redactPublicUserOpts(e, o.Members)
+	}
+	return o, err
 }
 
 // optionsPeople adds the board members and the board's labels a card editor picks from (card.options).

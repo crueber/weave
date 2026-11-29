@@ -1,34 +1,52 @@
 {{define "title"}}{{.Data.P.Name}} - Weave{{end}}
 {{define "page"}}<link rel="stylesheet" href="/static/projects_ui.css">
-<section class="projects-page">
+<section class="projects-page" data-project-id="{{.Data.P.ID}}" data-live-mode="auth" data-tiles-url="/ui/projects/{{.Data.P.ID}}/tiles" data-card-href="/cards/{cardId}?board={boardId}" data-board-href="/boards/{boardId}" data-avatar-href="/avatars/{userId}"{{if .Data.LiveDwellMs}} data-dwell-ms="{{.Data.LiveDwellMs}}"{{end}}>
   <header class="projects-hero{{if .Data.P.BackgroundType}} has-bg{{end}}{{if eq .Data.P.BackgroundType "image"}} has-image{{end}}">
     <div class="projects-hero-band" style="{{projects_hero .Data.P}}" aria-hidden="true"></div>
     <div class="projects-hero-tools">
       {{template "projects-star" dict "P" .Data.P "Ctx" "page"}}
+      <a class="projects-hero-btn" href="/projects/{{.Data.P.ID}}/calendar">Calendar</a>
       {{if .Data.Caps.CanConnectAgent}}<button type="button" class="projects-hero-btn" data-cap="project-connect-agent" hx-get="/ui/agent-prompt?scope=project&amp;id={{.Data.P.ID}}" hx-target="#modal" hx-swap="innerHTML">Connect an agent</button>{{end}}
       {{if .Data.Caps.CanManage}}<a class="projects-hero-btn" data-cap="project-settings" href="/projects/{{.Data.P.ID}}/settings">Project settings</a>{{end}}
     </div>
-    <div class="projects-hero-inner">
-      <a class="projects-back" href="/">&larr; Projects</a>
-      <h1 title="{{.Data.P.Name}}"><span class="projects-hero-title">{{.Data.P.Name}}</span>{{if .Data.P.IsHidden}} <small>(hidden)</small>{{end}}</h1>
-      {{if .Data.P.Description}}<p class="projects-desc">{{.Data.P.Description}}</p>{{end}}
+    <div class="projects-hero-body">
+      <div class="projects-hero-inner">
+        <a class="projects-back" href="/">&larr; Projects</a>
+        <h1 title="{{.Data.P.Name}}"><span class="projects-hero-title">{{.Data.P.Name}}</span>{{if .Data.P.IsHidden}} <small>(hidden)</small>{{end}}</h1>
+        {{if .Data.P.Description}}<p class="projects-desc">{{.Data.P.Description}}</p>{{end}}
+      </div>
+      <div id="projects-pulse-wrap" class="projects-pulse-wrap">{{if .Data.Pulse}}{{template "projects-pulse" .Data.Pulse}}{{end}}</div>
     </div>
   </header>
   <div class="projects-boards">
-    <h2>Boards</h2>
-    <div class="projects-grid">
-      {{range .Data.Boards}}{{template "projects-board-tile" .}}{{end}}
-      {{if .Data.CanCreateBoard}}<button class="projects-board projects-board-new" data-cap="project-create-board" hx-get="/ui/projects/{{.Data.P.ID}}/boards/new" hx-target="#modal">+ Create board</button>{{end}}
+    <div class="projects-boards-head">
+      <h2>Boards</h2>
+      <div class="plive-bar" role="group" aria-label="Live activity controls">
+        <button type="button" class="plive-pill" id="plive-pause-btn" data-plive-pause aria-pressed="false" title="Pause or resume live activity updates"><span class="plive-dot is-live" id="plive-status-dot" aria-hidden="true"></span><span id="plive-pause-lbl">Live</span></button>
+        <button type="button" class="plive-pill" id="plive-agents-btn" data-plive-agents aria-pressed="false" title="Mute or show agent activity updates">Agents: On</button>
+        <button type="button" class="plive-pill plive-refresh" id="plive-refresh-btn" data-plive-refresh hidden>Refresh stats</button>
+      </div>
     </div>
+    {{template "projects-boards-grid" .Data}}
     {{if and (not .Data.Boards) .Data.CanCreateBoard}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards here yet</h3><p>Create a blank board above, or pick a ready-made one for sprints, bugs, hiring, meal planning and more.</p>
       <div class="projects-empty-actions"><button type="button" class="primary" hx-get="/ui/projects/{{.Data.P.ID}}/boards/new" hx-target="#modal">Start from a template</button></div></div>{{end}}
     {{if and (not .Data.Boards) (not .Data.CanCreateBoard)}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards for you here yet</h3><p>{{if eq .Data.P.BoardCreation "members"}}Boards you are added to show up here.{{else}}Project managers create the boards of this project; the ones you are added to show up here.{{end}}</p></div>{{end}}
   </div>
-</section>{{end}}
+</section>
+<div id="plive-root" class="plive" role="region" aria-label="Live project activity" hidden></div>
+<div id="plive-sr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<script src="/static/projects_live.js" defer></script>{{end}}
+
+{{define "projects-boards-grid"}}<div class="projects-grid" id="projects-boards-grid">
+      {{range .Boards}}{{template "projects-board-tile" .}}{{end}}
+      {{if .CanCreateBoard}}<button class="projects-board projects-board-new" data-cap="project-create-board" hx-get="/ui/projects/{{.P.ID}}/boards/new" hx-target="#modal">+ Create board</button>{{end}}
+    </div>{{end}}
+
+{{define "projects-tiles-refresh"}}{{template "projects-boards-grid" .Data}}<div id="projects-pulse-wrap" class="projects-pulse-wrap" hx-swap-oob="outerHTML">{{if .Data.Pulse}}{{template "projects-pulse" .Data.Pulse}}{{end}}</div>{{end}}
 
 {{/* One board tile ("Pulse card"): a single link; the visual parts are aria-hidden and the sr-only sentence carries
      the same facts. Chips, sparkline and members render only when they have something to say. */}}
-{{define "projects-board-tile"}}{{$t := .Tile}}<a class="projects-board pb" href="/boards/{{.ID}}"{{if .Style}} style="{{.Style}}"{{end}}>
+{{define "projects-board-tile"}}{{$t := .Tile}}<a class="projects-board pb" data-board-id="{{.ID}}" href="/boards/{{.ID}}"{{if .Style}} style="{{.Style}}"{{end}}>
   <span class="pb-head"><span class="pb-name" title="{{.Name}}">{{.Name}}</span>{{if and $t $t.Listening}}<span class="pb-listen" aria-hidden="true" title="{{$t.Listening}} {{if eq $t.Listening 1}}agent{{else}}agents{{end}} listening">{{template "auth_robot"}}{{$t.Listening}} listening</span>{{end}}</span>
   {{- if $t}}{{if $t.Empty}}
   <span class="pb-empty">No cards yet</span>
@@ -53,3 +71,36 @@
 </a>{{end}}
 
 {{define "projects-star-block"}}{{template "projects-star" .Data}}{{end}}
+
+{{/* Overall project pulse across all viewable boards (embedded in the project hero, zero gradients). */}}
+{{define "projects-pulse"}}<section class="projects-pulse" aria-label="Project pulse">
+  <span class="sr-only">Project pulse: {{.Summary}}</span>
+  <div class="pp-head" aria-hidden="true">
+    <span class="pp-eyebrow">Project pulse</span>
+    <span class="pp-boards">{{.Boards}} {{if eq .Boards 1}}board{{else}}boards{{end}}</span>
+    {{- if .Listening}}<span class="pb-listen" title="{{.Listening}} {{if eq .Listening 1}}agent{{else}}agents{{end}} listening">{{template "auth_robot"}}{{.Listening}} listening</span>{{end}}
+    {{- if .Spark}}<span class="pp-activity" title="{{.SparkTitle}}"><span class="pb-spark pp-spark">{{range .Spark}}{{if .Zero}}<i class="z"></i>{{else}}<i style="{{.H}}"></i>{{end}}{{end}}</span><span class="pp-act-lbl">{{.SparkTotal}} (7d)</span></span>{{end}}
+  </div>
+  <div class="pp-metrics" aria-hidden="true">
+    {{- if .Open}}<span class="pp-stat"><b>{{.Open}}</b><small>open</small></span>{{end}}
+    {{- if .Done}}<span class="pp-stat pp-stat-done"><b>{{.Done}}</b><small>done ({{.CompletePct}}%)</small></span>{{end}}
+    {{- if .Closed7d}}<span class="pp-stat pp-stat-vel"><b>{{.Closed7d}}</b><small>closed (7d)</small></span>{{end}}
+  </div>
+  {{- if .Total}}
+  <div class="pp-progress" aria-hidden="true" title="{{.Done}} done of {{.Total}} total cards ({{.CompletePct}}%)">
+    {{- if .Done}}<i class="pp-seg-done" style="{{.DoneWidth}}"></i>{{end}}
+    {{- if .Open}}<i class="pp-seg-open" style="{{.OpenWidth}}"></i>{{end}}
+  </div>{{end}}
+  {{- if or .Overdue .DueSoon .Claimed .Avatars .Ago}}
+  <div class="pp-foot" aria-hidden="true">
+    {{- if or .Overdue .DueSoon .Claimed}}<div class="pb-chips">
+      {{- if .Overdue}}<span class="chip chip-danger"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1.5 15 14H1L8 1.5zm-.75 4.5v4h1.5V6h-1.5zm0 5v1.5h1.5V11h-1.5z"/></svg>{{.Overdue}} overdue</span>{{end}}
+      {{- if .DueSoon}}<span class="chip chip-warn"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1zm0 1.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM7.25 4h1.5v3.7l2.4 1.4-.75 1.3-3.15-1.85V4z"/></svg>{{.DueSoon}} due this week</span>{{end}}
+      {{- if .Claimed}}<span class="chip">{{template "auth_robot"}}{{.Claimed}} claimed</span>{{end}}
+    </div>{{end}}
+    <div class="pp-meta">
+      {{- if .Avatars}}<span class="pb-people">{{range .Avatars}}<img class="avatar avatar-sm" src="/avatars/{{.ID}}" alt="" title="{{.Name}}" width="22" height="22" loading="lazy" decoding="async">{{end}}{{if .MoreMembers}}<span class="pb-plus">+{{.MoreMembers}}</span>{{end}}</span>{{end}}
+      {{- if .Ago}}<time class="pb-ago" datetime="{{.At}}">active {{.Ago}}</time>{{end}}
+    </div>
+  </div>{{end}}
+</section>{{end}}

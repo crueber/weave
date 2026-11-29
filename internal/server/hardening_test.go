@@ -91,8 +91,12 @@ func TestCrossBoardMoveDoesNotLeakDestinationCard(t *testing.T) {
 	s := e.open(viewer, "lists="+src.a, nil)
 	e.must(e.admin, "POST", "/cards/"+c+"/move", map[string]any{"listId": dst.a})
 	ev := s.events(1)[0]
-	if str(ev, "type") != "card.deleted" || ev["data"].(map[string]any)["movedToBoardId"] != dst.id || str(ev, "listId") != src.a {
+	data := ev["data"].(map[string]any)
+	if str(ev, "type") != "card.deleted" || data["relocated"] != true || str(ev, "listId") != src.a {
 		t.Fatalf("source-side event %v", ev)
+	}
+	if _, leaked := data["movedToBoardId"]; leaked {
+		t.Fatalf("source viewer received foreign destination board id: %v", data)
 	}
 	if ev["card"] != nil {
 		t.Fatalf("source viewer received the destination board's card: %v", ev["card"])

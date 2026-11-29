@@ -53,6 +53,12 @@ func TestProjectPageBoardTiles(t *testing.T) {
 	if !strings.Contains(body, "No cards yet") || !strings.Contains(body, `class="sr-only">: 1 open card, `) {
 		t.Fatalf("empty state / sentence missing:\n%s", body)
 	}
+	if !strings.Contains(body, `class="projects-pulse"`) || !strings.Contains(body, `Project pulse: 3 boards, 2 open cards`) {
+		t.Fatalf("project pulse banner missing:\n%s", body)
+	}
+	if !strings.Contains(body, `/projects/`+p.ID+`/calendar`) {
+		t.Fatal("project page missing Calendar link")
+	}
 	for _, no := range []string{"overdue", "due this week", "claimed", "listening", "0 open", "Hidden card title"} {
 		if strings.Contains(body, no) {
 			t.Errorf("page must not contain %q when the count is 0 (or card names ever)", no)
@@ -64,5 +70,49 @@ func TestProjectPageBoardTiles(t *testing.T) {
 	// an outsider gets no tiles (project not found)
 	if w := get(plain); w.Code == 200 && strings.Contains(w.Body.String(), "Busy board") {
 		t.Fatal("outsider sees board tiles")
+	}
+}
+
+func TestProjectPageLiveDwellMs(t *testing.T) {
+	e, _, owner, _ := setup(t)
+	p := call[projects.Project](t, e, "project.create", projects.CreateIn{Name: "Dwell"})
+	get := func() string {
+		mux := http.NewServeMux()
+		web.Mount(mux, func(r *http.Request) *ops.Env { c := *testutil.As(e, owner); c.Req = r; c.Ctx = r.Context(); return &c })
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/projects/"+p.ID, nil))
+		if w.Code != 200 {
+			t.Fatalf("code %d: %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	// Default (0): no data-dwell-ms attribute emitted.
+	if body := get(); strings.Contains(body, `data-dwell-ms=`) {
+		t.Fatalf("expected no data-dwell-ms for default preference, got:\n%s", body)
+	}
+
+	// Configured (15s): emits data-dwell-ms="15000".
+	if _, err := e.DB.Exec(`UPDATE users SET live_toast_seconds=15 WHERE id=?`, owner.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(); !strings.Contains(body, `data-dwell-ms="15000"`) {
+		t.Fatalf("expected data-dwell-ms=\"15000\", got:\n%s", body)
+	}
+
+	// Above max (90s): clamped to 60s -> data-dwell-ms="60000".
+	if _, err := e.DB.Exec(`UPDATE users SET live_toast_seconds=90 WHERE id=?`, owner.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(); !strings.Contains(body, `data-dwell-ms="60000"`) {
+		t.Fatalf("expected clamped data-dwell-ms=\"60000\", got:\n%s", body)
+	}
+
+	// Below minimum (2s): treated as default (attribute omitted).
+	if _, err := e.DB.Exec(`UPDATE users SET live_toast_seconds=2 WHERE id=?`, owner.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(); strings.Contains(body, `data-dwell-ms=`) {
+		t.Fatalf("expected no data-dwell-ms for sub-min value, got:\n%s", body)
 	}
 }

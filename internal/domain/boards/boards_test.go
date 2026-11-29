@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/domain/boards"
@@ -478,6 +479,63 @@ func TestImportExport(t *testing.T) {
 	mustFail(t, e, "board.import", &boards.ImportIn{ProjectID: "p1", Format: "csv", Data: "nope"}, "validation")
 	mustFail(t, e, "board.import", &boards.ImportIn{ProjectID: "p1", Format: "xml", Data: "<a/>"}, "validation")
 	mustFail(t, testutil.As(e, editor), "board.import", &boards.ImportIn{ProjectID: "p1", Format: "csv", Data: csvIn}, "not_found")
+}
+
+func TestImportClosedAtValidation(t *testing.T) {
+	e := fixture(t)
+	raw := `{
+		"format": "weave-board",
+		"version": 1,
+		"board": {"name": "ClosedAt Hygiene"},
+		"lists": [{"id": "l1", "name": "Todo", "type": "active", "position": 65536}],
+		"cards": [
+			{"id": "c1", "listId": "l1", "name": "ValidTZ", "isClosed": true, "closedAt": "2025-05-01T12:30:00+02:00", "position": 1},
+			{"id": "c2", "listId": "l1", "name": "MalformedClosed", "isClosed": true, "closedAt": "not-a-timestamp; DROP TABLE cards", "position": 2},
+			{"id": "c3", "listId": "l1", "name": "EmptyClosed", "isClosed": true, "closedAt": "", "position": 3},
+			{"id": "c4", "listId": "l1", "name": "OpenWithGarbage", "isClosed": false, "closedAt": "garbage-value", "position": 4}
+		]
+	}`
+	b := call[boards.Board](t, e, "board.import", &boards.ImportIn{ProjectID: "p1", Format: "planka", Data: raw})
+
+	rows, err := e.DB.Query(`SELECT name, is_closed, closed_at FROM cards WHERE board_id=?`, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]struct {
+		closed   bool
+		closedAt *string
+	}{}
+	for rows.Next() {
+		var name string
+		var closed bool
+		var closedAt *string
+		if err := rows.Scan(&name, &closed, &closedAt); err != nil {
+			t.Fatal(err)
+		}
+		got[name] = struct {
+			closed   bool
+			closedAt *string
+		}{closed, closedAt}
+	}
+	if c := got["ValidTZ"]; !c.closed || c.closedAt == nil || *c.closedAt != "2025-05-01T10:30:00Z" {
+		t.Fatalf("ValidTZ: closed=%v closedAt=%v, want 2025-05-01T10:30:00Z", c.closed, c.closedAt)
+	}
+	for _, nm := range []string{"MalformedClosed", "EmptyClosed"} {
+		c := got[nm]
+		if !c.closed || c.closedAt == nil {
+			t.Fatalf("%s: expected closed with fallback timestamp, got closed=%v closedAt=%v", nm, c.closed, c.closedAt)
+		}
+		if strings.Contains(*c.closedAt, "DROP") || strings.Contains(*c.closedAt, "not-a-timestamp") {
+			t.Fatalf("%s: garbage reached cards.closed_at: %q", nm, *c.closedAt)
+		}
+		if _, err := time.Parse(time.RFC3339, *c.closedAt); err != nil {
+			t.Fatalf("%s: fallback closed_at %q is not valid RFC3339: %v", nm, *c.closedAt, err)
+		}
+	}
+	if c := got["OpenWithGarbage"]; c.closed || c.closedAt != nil {
+		t.Fatalf("OpenWithGarbage: expected open with NULL closed_at, got closed=%v closedAt=%v", c.closed, c.closedAt)
+	}
 }
 
 // ---- pages ----

@@ -128,6 +128,7 @@ func ParseFlags(args []string, specs []FlagSpec) (*Parsed, error) {
 func globalSpecs() []FlagSpec {
 	return []FlagSpec{
 		{Name: "url"}, {Name: "token"}, {Name: "profile"},
+		{Name: "allow-host-change", Bool: true}, {Name: "debug", Bool: true},
 		{Name: "json", Bool: true}, {Name: "output"}, {Name: "fields"}, {Name: "jq"},
 		{Name: "output-file", Aliases: []string{"out"}, Short: "o"},
 		{Name: "limit"}, {Name: "cursor"}, {Name: "all", Bool: true},

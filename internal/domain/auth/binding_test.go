@@ -98,6 +98,65 @@ func TestOIDCRelinkThenLogin(t *testing.T) {
 	}
 }
 
+func TestRelinkRevokesAPIKeys(t *testing.T) {
+	e := newEnv(t)
+	admin := mkUser(t, e, "root@x.io", "admin")
+	asAdmin := testutil.As(e, admin)
+
+	if _, err := OIDCLogin(e, "https://idp|old-bob", claimsFor("bob@x.io", "weave-users")); err != nil {
+		t.Fatal(err)
+	}
+	var bobID string
+	_ = e.DB.QueryRow(`SELECT id FROM users WHERE email='bob@x.io'`).Scan(&bobID)
+	asBob := testutil.As(e, &ops.Principal{UserID: bobID, Role: "boardUser", Name: "bob"})
+
+	k1 := call[APIKeyOut](t, asBob, "apikey.generate", APIKeyGenIn{ID: "me", Name: "laptop"})
+	k2 := call[APIKeyOut](t, asBob, "apikey.generate", APIKeyGenIn{ID: "me", Name: "desktop"})
+	for _, key := range []string{k1.Key, k2.Key} {
+		if reqEnv(e, func(r *http.Request) { r.Header.Set("X-API-Key", key) }).User == nil {
+			t.Fatal("api key should authenticate before relink")
+		}
+	}
+
+	got := call[*User](t, asAdmin, "user.relink", IDIn{ID: bobID})
+	if got.HasAPIKey || got.APIKeyCount != 0 {
+		t.Fatalf("user still reports api keys after relink: %+v", got)
+	}
+	var left int
+	_ = e.DB.QueryRow(`SELECT COUNT(*) FROM api_keys WHERE user_id=?`, bobID).Scan(&left)
+	if left != 0 {
+		t.Fatalf("api_keys rows left after relink: %d", left)
+	}
+	for _, key := range []string{k1.Key, k2.Key} {
+		if reqEnv(e, func(r *http.Request) { r.Header.Set("X-API-Key", key) }).User != nil {
+			t.Fatal("revoked api key still authenticates via X-API-Key after relink")
+		}
+		if reqEnv(e, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+key) }).User != nil {
+			t.Fatal("revoked api key still authenticates via Bearer after relink")
+		}
+	}
+	aud := call[AuditPage](t, asAdmin, "audit.list", AuditListIn{Action: AuditUserRelink}).Items
+	if len(aud) != 1 || aud[0].Details["apiKeysRevoked"] != float64(2) || aud[0].Details["sessionsEnded"] != float64(1) {
+		t.Fatalf("relink audit details: %+v", aud)
+	}
+
+	// Host break-glass RelinkByEmail must also revoke API keys and audit the count.
+	k3 := call[APIKeyOut](t, asBob, "apikey.generate", APIKeyGenIn{ID: "me", Name: "ci"})
+	if reqEnv(e, func(r *http.Request) { r.Header.Set("X-API-Key", k3.Key) }).User == nil {
+		t.Fatal("k3 should work before host relink")
+	}
+	if err := RelinkByEmail(e.Ctx, e.DB, "bob@x.io"); err != nil {
+		t.Fatal(err)
+	}
+	if reqEnv(e, func(r *http.Request) { r.Header.Set("X-API-Key", k3.Key) }).User != nil {
+		t.Fatal("k3 still works after host relink")
+	}
+	aud = call[AuditPage](t, asAdmin, "audit.list", AuditListIn{Action: AuditUserRelink}).Items
+	if len(aud) != 2 || aud[0].Source != "host" || aud[0].Details["apiKeysRevoked"] != float64(1) {
+		t.Fatalf("host relink audit details: %+v", aud[0])
+	}
+}
+
 func TestBreakGlassRelinkByEmail(t *testing.T) {
 	e := newEnv(t)
 	if _, err := OIDCLogin(e, "https://idp|old", claimsFor("carol@x.io", "weave-users")); err != nil {

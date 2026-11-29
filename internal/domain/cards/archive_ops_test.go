@@ -1470,3 +1470,53 @@ func TestArchiveBulkSummaryOnlyWhenSomethingChanged(t *testing.T) {
 		}
 	})
 }
+
+func TestArchiveBulkNoHiddenPlacementOracle(t *testing.T) {
+	m := seedMB(t)
+	// b1OnlyEditor can edit b1, has NO access to b3.
+	b1Ed := m.user(t, "u-b1-ed", map[string]string{"b1": "editor"})
+
+	// Card that exists ONLY on hidden board b3 (archived and trashed cases).
+	hiddenOnlyArch := m.card(t, m.b3Todo, "hidden only arch")
+	call[Card](t, m.e, "card.archive", ArchiveIn{ID: hiddenOnlyArch.ID})
+	hiddenOnlyTrash := m.card(t, m.b3Todo, "hidden only trash")
+	call[Card](t, m.e, "card.archive", ArchiveIn{ID: hiddenOnlyTrash.ID, Trash: true})
+
+	// Bulk restore: nonexistent ID and hidden-only ID must return identical results (no error, skipped=1).
+	rMiss, errMiss := ops.Typed[RestoreBulkOut](b1Ed, "card.restore.bulk", RestoreBulkIn{BoardID: m.board, CardIDs: []string{"no-such-card"}})
+	rHid, errHid := ops.Typed[RestoreBulkOut](b1Ed, "card.restore.bulk", RestoreBulkIn{BoardID: m.board, CardIDs: []string{hiddenOnlyArch.ID}})
+	if errMiss != nil || errHid != nil || rMiss != rHid || rMiss.Skipped != 1 {
+		t.Fatalf("bulk restore oracle: miss=(%+v,%v) hid=(%+v,%v)", rMiss, errMiss, rHid, errHid)
+	}
+
+	// Bulk delete: nonexistent ID and hidden-only ID must return identical results (no error, skipped=1).
+	dMiss, errDMiss := ops.Typed[DeleteBulkOut](b1Ed, "card.delete.bulk", DeleteBulkIn{BoardID: m.board, CardIDs: []string{"no-such-card"}})
+	dHid, errDHid := ops.Typed[DeleteBulkOut](b1Ed, "card.delete.bulk", DeleteBulkIn{BoardID: m.board, CardIDs: []string{hiddenOnlyTrash.ID}})
+	if errDMiss != nil || errDHid != nil || dMiss != dHid || dMiss.Skipped != 1 {
+		t.Fatalf("bulk delete oracle: miss=(%+v,%v) hid=(%+v,%v)", dMiss, errDMiss, dHid, errDHid)
+	}
+
+	// Draft/template forced into archive must also skip uniformly instead of throwing a distinct error.
+	call[InboxOut](t, m.admin, "card.inbox.set", InboxSetIn{BoardID: m.board, Enabled: true})
+	draft := call[Card](t, m.e, "card.draft.create", DraftCreateIn{BoardID: m.board, Name: "draft in arch"})
+	mustExec(t, m.e, `UPDATE card_placements SET list_id=?,prev_list_id=? WHERE card_id=? AND board_id=?`, m.arch, m.todo, draft.ID, m.board)
+	rDraft, errDraft := ops.Typed[RestoreBulkOut](b1Ed, "card.restore.bulk", RestoreBulkIn{BoardID: m.board, CardIDs: []string{draft.ID}})
+	if errDraft != nil || rDraft != rMiss {
+		t.Fatalf("draft bulk restore differed from missing: (%+v,%v) vs (%+v,%v)", rDraft, errDraft, rMiss, errMiss)
+	}
+
+	// Card archived on b1 AND archived on hidden b3 whose active list was deleted: error message must be unified
+	// ("board has no active list to restore into"), never naming another board!
+	shared := m.card(t, m.todo, "shared arch")
+	m.place(t, m.e, shared.ID, m.b3Todo)
+	call[Card](t, m.e, "card.archive", ArchiveIn{ID: shared.ID})
+	mustExec(t, m.e, `DELETE FROM lists WHERE board_id='b3' AND type='active'`)
+	_, errHiddenNoList := ops.Typed[RestoreBulkOut](b1Ed, "card.restore.bulk", RestoreBulkIn{BoardID: m.board, CardIDs: []string{shared.ID}})
+	wantCode(t, errHiddenNoList, "validation")
+	if strings.Contains(errHiddenNoList.Error(), "a board the card is on") {
+		t.Fatalf("bulk restore error disclosed hidden placement: %v", errHiddenNoList)
+	}
+	if errHiddenNoList.Error() != "board has no active list to restore into" {
+		t.Fatalf("unexpected error message: %v", errHiddenNoList)
+	}
+}

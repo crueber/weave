@@ -38,27 +38,64 @@ type TaskListItem struct {
 }
 
 const taskSelect = `SELECT t.id,t.task_list_id,tl.card_id,t.name,t.is_completed,t.position,t.assignee_user_id,u.name,
+	COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,''),
 	t.linked_card_id,lc.name,COALESCE(lc.is_closed,0),t.created_at
 	FROM tasks t JOIN task_lists tl ON tl.id=t.task_list_id LEFT JOIN users u ON u.id=t.assignee_user_id LEFT JOIN cards lc ON lc.id=t.linked_card_id`
 
-func scanTask(r *sql.Rows) (TaskItem, error) {
-	var t TaskItem
-	var as, an, lc, ln sql.NullString
-	var done, closed int
-	err := r.Scan(&t.ID, &t.TaskListID, &t.CardID, &t.Name, &done, &t.Position, &as, &an, &lc, &ln, &closed, &t.CreatedAt)
-	t.IsCompleted, t.LinkedCardClosed = done != 0, closed != 0
-	t.AssigneeUserID, t.AssigneeName, t.LinkedCardID, t.LinkedCardName = strp(as), strp(an), strp(lc), strp(ln)
-	return t, err
+func taskScanner(redactPublic bool) func(*sql.Rows) (TaskItem, error) {
+	return func(r *sql.Rows) (TaskItem, error) {
+		var t TaskItem
+		var as, an, lc, ln sql.NullString
+		var done, closed, isAgent int
+		var mode, alias string
+		err := r.Scan(&t.ID, &t.TaskListID, &t.CardID, &t.Name, &done, &t.Position, &as, &an, &isAgent, &mode, &alias, &lc, &ln, &closed, &t.CreatedAt)
+		t.IsCompleted, t.LinkedCardClosed = done != 0, closed != 0
+		t.AssigneeUserID, t.AssigneeName = publicUserIdentity(redactPublic, as, an, isAgent, mode, alias)
+		t.LinkedCardID, t.LinkedCardName = strp(lc), strp(ln)
+		return t, err
+	}
+}
+
+const opaqueLinkedCardLabel = "Linked card"
+
+func redactLinkedTasks(e *ops.Env, tasks []TaskItem) {
+	seen := map[string]bool{}
+	var ids []string
+	for _, t := range tasks {
+		if t.LinkedCardID != nil && *t.LinkedCardID != "" && !seen[*t.LinkedCardID] {
+			seen[*t.LinkedCardID] = true
+			ids = append(ids, *t.LinkedCardID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	vis := authz.CardAccesses(e, ids, "")
+	for i := range tasks {
+		if tasks[i].LinkedCardID == nil || *tasks[i].LinkedCardID == "" {
+			continue
+		}
+		if a, ok := vis[*tasks[i].LinkedCardID]; ok && a.Level >= authz.View {
+			continue
+		}
+		// Decide redaction solely from linked_card_id + viewer placement access (no title-equality heuristic),
+		// so unplacing and renaming a previously-linked card can never re-expose its old title snapshot.
+		tasks[i].Name = opaqueLinkedCardLabel
+		lbl := opaqueLinkedCardLabel
+		tasks[i].LinkedCardName = &lbl
+		tasks[i].LinkedCardClosed = false
+	}
 }
 
 func getTask(e *ops.Env, q querier, id string) (TaskItem, error) {
-	ts, err := query(e.Ctx, q, scanTask, taskSelect+` WHERE t.id=?`, id)
+	ts, err := query(e.Ctx, q, taskScanner(false), taskSelect+` WHERE t.id=?`, id)
 	if err != nil {
 		return TaskItem{}, err
 	}
 	if len(ts) == 0 {
 		return TaskItem{}, ops.NotFound("task")
 	}
+	redactLinkedTasks(e, ts)
 	return ts[0], nil
 }
 
@@ -87,10 +124,11 @@ func getTaskList(e *ops.Env, q querier, id string) (TaskListItem, error) {
 		return l, ops.NotFound("task list")
 	}
 	l.ShowOnFrontOfCard, l.HideCompletedTasks = front != 0, hide != 0
-	ts, err := query(e.Ctx, q, scanTask, taskSelect+` WHERE t.task_list_id=? ORDER BY t.position`, id)
+	ts, err := query(e.Ctx, q, taskScanner(false), taskSelect+` WHERE t.task_list_id=? ORDER BY t.position`, id)
 	if err != nil {
 		return l, err
 	}
+	redactLinkedTasks(e, ts)
 	l.Tasks = ts
 	for _, t := range ts {
 		l.TasksTotal++
@@ -101,21 +139,25 @@ func getTaskList(e *ops.Env, q querier, id string) (TaskListItem, error) {
 	return l, nil
 }
 
-func checkAssignee(e *ops.Env, userID string) error {
-	var n int
-	_ = e.DB.QueryRowContext(e.Ctx, `SELECT COUNT(*) FROM users WHERE id=? AND is_deactivated=0 AND deleted_at IS NULL`, userID).Scan(&n)
-	if n == 0 {
+func checkAssignee(e *ops.Env, cardID, userID string) error {
+	a, err := authz.CardAccessFor(e, cardID, "")
+	if err != nil {
 		return ops.Invalid("assignee not found")
 	}
-	return nil
+	for _, b := range authz.CardViewers(e, cardID, []string{userID})[userID] {
+		if a.Boards[b] >= authz.View {
+			return nil
+		}
+	}
+	return ops.Invalid("assignee does not have access to this card")
 }
 
 func checkLinkedCard(e *ops.Env, linkedID, ownCardID string) error {
 	if linkedID == ownCardID {
 		return ops.Invalid("a task cannot link to its own card")
 	}
-	if _, err := authz.RequireCard(e, linkedID, authz.View); err != nil {
-		return ops.Invalid("linked card not found")
+	if a, err := authz.CardAccessFor(e, linkedID, ""); err != nil || a.Level < authz.View {
+		return ops.NotFound("linked card")
 	}
 	return nil
 }
@@ -165,8 +207,12 @@ type TaskUpdateIn struct {
 func init() {
 	ops.Register(ops.Op{Name: "tasklist.list", Summary: "List a card's task lists with their tasks", Method: "GET", Path: "/cards/{cardId}/task-lists",
 		Auth: ops.AuthPublic, UI: "GET /ui/cards/{id}/tasks"}, func(e *ops.Env, in TaskListsIn) ([]TaskListItem, error) {
-		if _, err := authz.RequireCard(e, in.CardID, authz.View); err != nil {
+		boardID, err := authz.RequireCard(e, in.CardID, authz.View)
+		if err != nil {
 			return nil, err
+		}
+		if hiddenToViewer(e, in.CardID, boardID) {
+			return nil, ops.NotFound("card")
 		}
 		out, err := query(e.Ctx, e.DB, func(r *sql.Rows) (TaskListItem, error) {
 			var l TaskListItem
@@ -183,10 +229,11 @@ func init() {
 		for i := range out {
 			idx[out[i].ID] = i
 		}
-		tasks, err := query(e.Ctx, e.DB, scanTask, taskSelect+` WHERE tl.card_id=? ORDER BY t.position,t.id`, in.CardID)
+		tasks, err := query(e.Ctx, e.DB, taskScanner(!isCardMemberID(e, in.CardID, boardID)), taskSelect+` WHERE tl.card_id=? ORDER BY t.position,t.id`, in.CardID)
 		if err != nil {
 			return nil, err
 		}
+		redactLinkedTasks(e, tasks)
 		for _, t := range tasks {
 			i, ok := idx[t.TaskListID]
 			if !ok {
@@ -295,12 +342,14 @@ func init() {
 		if err != nil {
 			return TaskItem{}, err
 		}
-		name := strings.TrimSpace(in.Name)
+		explicitName := strings.TrimSpace(in.Name)
+		name := explicitName
 		if name != "" {
 			if err := ops.CheckLen("name", name, ops.MaxNameLen); err != nil {
 				return TaskItem{}, err
 			}
 		}
+		eventName := explicitName
 		var linked any
 		if in.LinkedCardID != nil && *in.LinkedCardID != "" {
 			if err := checkLinkedCard(e, *in.LinkedCardID, cardID); err != nil {
@@ -308,16 +357,24 @@ func init() {
 			}
 			linked = *in.LinkedCardID
 			if name == "" {
-				_ = e.DB.QueryRowContext(e.Ctx, `SELECT name FROM cards WHERE id=?`, *in.LinkedCardID).Scan(&name)
-				name = clip(strings.TrimSpace(name), ops.MaxNameLen)
+				var shared int
+				_ = e.DB.QueryRowContext(e.Ctx, `SELECT EXISTS(SELECT 1 FROM card_placements p1 JOIN card_placements p2 ON p2.board_id=p1.board_id WHERE p1.card_id=? AND p2.card_id=?)`, cardID, *in.LinkedCardID).Scan(&shared)
+				if shared != 0 {
+					_ = e.DB.QueryRowContext(e.Ctx, `SELECT name FROM cards WHERE id=?`, *in.LinkedCardID).Scan(&name)
+					name = clip(strings.TrimSpace(name), ops.MaxNameLen)
+				}
+				if name == "" {
+					name = opaqueLinkedCardLabel
+				}
 			}
+			eventName = opaqueLinkedCardLabel
 		}
 		if name == "" {
 			return TaskItem{}, ops.Invalid("name or linkedCardId is required")
 		}
 		var assignee any
 		if in.AssigneeUserID != nil && *in.AssigneeUserID != "" {
-			if err := checkAssignee(e, *in.AssigneeUserID); err != nil {
+			if err := checkAssignee(e, cardID, *in.AssigneeUserID); err != nil {
 				return TaskItem{}, err
 			}
 			assignee = *in.AssigneeUserID
@@ -331,7 +388,7 @@ func init() {
 		if err != nil {
 			return TaskItem{}, err
 		}
-		emit(e, "taskCreate", board, cardID, "task.created", map[string]any{"taskId": id, "taskListId": in.TaskListID, "name": name})
+		emit(e, "taskCreate", board, cardID, "task.created", map[string]any{"taskId": id, "taskListId": in.TaskListID, "name": eventName})
 		return getTask(e, e.DB, id)
 	})
 
@@ -342,7 +399,7 @@ func init() {
 			return TaskItem{}, err
 		}
 		if in.AssigneeUserID != nil && *in.AssigneeUserID != "" {
-			if err := checkAssignee(e, *in.AssigneeUserID); err != nil {
+			if err := checkAssignee(e, cardID, *in.AssigneeUserID); err != nil {
 				return TaskItem{}, err
 			}
 		}
@@ -418,7 +475,11 @@ func init() {
 				typ = "taskReopen"
 			}
 		}
-		emit(e, typ, board, cardID, "task.updated", map[string]any{"taskId": in.ID, "name": t.Name, "isCompleted": t.IsCompleted})
+		eventName := t.Name
+		if t.LinkedCardID != nil && *t.LinkedCardID != "" {
+			eventName = opaqueLinkedCardLabel
+		}
+		emit(e, typ, board, cardID, "task.updated", map[string]any{"taskId": in.ID, "name": eventName, "isCompleted": t.IsCompleted})
 		return t, nil
 	})
 

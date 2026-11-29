@@ -234,3 +234,107 @@ func newTile(s boards.BoardStats, now time.Time) *boardTile {
 	t.Summary = strings.Join(parts, ", ")
 	return t
 }
+
+// projectPulse is the rolled-up view model of the overall project pulse banner across all viewable boards.
+type projectPulse struct {
+	Boards      int
+	Open, Done  int
+	Total       int
+	Closed7d    int
+	CompletePct int
+	DoneWidth   template.CSS // --w:NN% (server-generated integer)
+	OpenWidth   template.CSS // --w:NN% (server-generated integer)
+	Overdue     int
+	DueSoon     int
+	Claimed     int
+	Listening   int
+	Avatars     []boards.StatMember
+	MoreMembers int
+	Members     int
+	Spark       []sparkBar
+	SparkTotal  int
+	SparkTitle  string
+	Ago         string
+	AgoLong     string
+	At          string
+	Summary     string
+}
+
+// newProjectPulse builds the overall project pulse banner from deduplicated project-wide stats.
+// Returns nil when the project has no cards across its viewable boards (and nothing closed in the last 7 days).
+func newProjectPulse(p boards.ProjectPulse, now time.Time) *projectPulse {
+	total := p.Open + p.Done
+	if total == 0 && p.Closed7d == 0 {
+		return nil
+	}
+	pp := &projectPulse{
+		Boards:      p.Boards,
+		Open:        p.Open,
+		Done:        p.Done,
+		Total:       total,
+		Closed7d:    p.Closed7d,
+		Overdue:     p.Overdue,
+		DueSoon:     p.DueSoon,
+		Claimed:     p.Claimed,
+		Listening:   p.Listening,
+		Avatars:     p.MemberSample,
+		MoreMembers: max(p.Members-len(p.MemberSample), 0),
+		Members:     p.Members,
+		At:          p.LastActivityAt,
+	}
+	pp.Ago, pp.AgoLong = ago(p.LastActivityAt, now)
+	if total > 0 {
+		donePct := (p.Done*100 + total/2) / total
+		pp.CompletePct = donePct
+		pp.DoneWidth = template.CSS(fmt.Sprintf("--w:%d%%", donePct))
+		pp.OpenWidth = template.CSS(fmt.Sprintf("--w:%d%%", 100-donePct))
+	}
+	top, sum := 0, 0
+	for _, n := range p.Activity7d {
+		top, sum = max(top, n), sum+n
+	}
+	if sum > 0 {
+		pp.SparkTotal = sum
+		for _, n := range p.Activity7d {
+			if n == 0 {
+				pp.Spark = append(pp.Spark, sparkBar{Zero: true})
+				continue
+			}
+			pp.Spark = append(pp.Spark, sparkBar{H: template.CSS(fmt.Sprintf("--h:%d%%", max(n*100/top, 15)))})
+		}
+		pp.SparkTitle = plural(sum, "change", "changes") + " in the last 7 days"
+	}
+	parts := []string{plural(p.Boards, "board", "boards")}
+	if p.Open > 0 {
+		parts = append(parts, plural(p.Open, "open card", "open cards"))
+	}
+	if p.Done > 0 {
+		parts = append(parts, fmt.Sprintf("%d done (%d%%)", p.Done, pp.CompletePct))
+	}
+	if p.Closed7d > 0 {
+		parts = append(parts, fmt.Sprintf("%d closed in the last 7 days", p.Closed7d))
+	}
+	if p.Overdue > 0 {
+		parts = append(parts, fmt.Sprintf("%d overdue", p.Overdue))
+	}
+	if p.DueSoon > 0 {
+		parts = append(parts, fmt.Sprintf("%d due this week", p.DueSoon))
+	}
+	if p.Claimed > 0 {
+		parts = append(parts, plural(p.Claimed, "card claimed", "cards claimed"))
+	}
+	if p.Listening > 0 {
+		parts = append(parts, plural(p.Listening, "agent listening", "agents listening"))
+	}
+	if p.Members > 0 {
+		parts = append(parts, plural(p.Members, "member", "members"))
+	}
+	if pp.SparkTitle != "" {
+		parts = append(parts, pp.SparkTitle)
+	}
+	if pp.AgoLong != "" {
+		parts = append(parts, "active "+pp.AgoLong)
+	}
+	pp.Summary = strings.Join(parts, ", ")
+	return pp
+}

@@ -4,6 +4,7 @@
   <div class="bs-sec-head"><h2 id="adm-overview-h">Overview</h2></div>
   <div class="bs-row"><span class="bs-text"><b>{{t "en" "admin.version"}}</b><small>The running Weave build.</small></span><span class="bs-value"><span class="boards-badge">{{.Version}}</span></span></div>
   <div class="bs-row"><span class="bs-text"><b>{{t "en" "admin.storage"}}</b><small>Database {{adminBytes .Storage.DBBytes}} &middot; files {{adminBytes .Storage.FilesBytes}}</small></span><span class="bs-value"><b>{{adminBytes .Storage.TotalBytes}}</b></span></div>
+  <div class="bs-row"><span class="bs-text"><b>Webhook queue</b><small>Pending retries {{.WebhookQueue.PendingRetries}} &middot; dropped {{.WebhookQueue.Dropped}}</small></span><span class="bs-value"><b>{{.WebhookQueue.Queued}} queued</b></span></div>
   <div class="bs-row"><span class="bs-text"><b>Backup</b><small>A consistent SQLite snapshot (VACUUM INTO). Copy <code>data/files</code> separately.</small></span>
     <span class="bs-btns"><a class="boards-btn" href="/admin/backup" download>Download backup</a></span></div>
   <h3 class="bs-sub">{{t "en" "admin.stats"}}</h3>

@@ -48,8 +48,15 @@ func init() {
 			if _, err := e.DB.ExecContext(e.Ctx, `UPDATE users SET presence=?,last_seen_at=? WHERE id=?`, in.State, db.Now(), e.User.UserID); err != nil {
 				return OKOut{}, err
 			}
-			if effectivePresence(prev, seen) != in.State {
-				e.Hub.Publish(realtime.Event{Name: "presence.updated", Room: "global", Data: map[string]any{"userId": e.User.UserID, "state": in.State}})
+			if effectivePresence(prev, seen) != in.State && e.Hub != nil && e.Hub.HasAnySubscribers() {
+				data := map[string]any{"userId": e.User.UserID, "state": in.State}
+				for _, viewerID := range presenceViewerIDs(e, e.User.UserID) {
+					room := "user:" + viewerID
+					if !e.Hub.HasSubscribers(room) {
+						continue
+					}
+					e.Hub.Publish(realtime.Event{Name: "presence.updated", Room: room, Data: data})
+				}
 			}
 			return OKOut{true}, nil
 		})

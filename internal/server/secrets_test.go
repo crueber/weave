@@ -21,7 +21,7 @@ func TestSecretsNeverInEventsOrOutputs(t *testing.T) {
 	if strings.Contains(string(lb), "SEKRET123") || strings.Contains(string(lb), "ACCTOK456") || !strings.Contains(string(lb), `"hasSecret":true`) {
 		t.Fatalf("webhook.list leaks or lacks flag: %s", lb)
 	}
-	e.must(e.admin, "POST", "/notification-services", map[string]any{"boardId": bd.id, "url": "generic://example.com/hook?token=SVCTOKEN789", "format": "text"})
+	svc := e.must(e.admin, "POST", "/notification-services", map[string]any{"boardId": bd.id, "url": "generic://example.com/hook?token=SVCTOKEN789", "format": "text"})
 	e.must(e.admin, "DELETE", "/webhooks/"+id(wh), nil)
 	var all strings.Builder
 	for done := false; !done; {
@@ -41,10 +41,29 @@ func TestSecretsNeverInEventsOrOutputs(t *testing.T) {
 	if !strings.Contains(all.String(), "webhook.created") {
 		t.Fatalf("expected webhook events to be published: %s", all.String())
 	}
-	// the Manage-only REST list still shows the service URL to the board manager
-	_, sl := e.api(e.admin, "GET", "/notification-services?boardId="+bd.id, nil)
+	// The creator of a board notification service sees their own URL unmasked with hasCredentials=true.
+	_, creatorList := e.api(e.admin, "GET", "/notification-services?boardId="+bd.id, nil)
+	cb, _ := json.Marshal(creatorList)
+	if !strings.Contains(string(cb), "generic://example.com/hook?token=SVCTOKEN789") || !strings.Contains(string(cb), `"hasCredentials":true`) || strings.Contains(string(cb), `"urlMasked":true`) {
+		t.Fatalf("creator must see own board service URL unmasked: %s", cb)
+	}
+	// A second board manager (non-creator) sees credentials masked with urlMasked=true.
+	mgr := e.newUser("mgr@x.io", "boardUser")
+	_, me := e.api(mgr, "GET", "/auth/me", nil)
+	mgrID := id(me["item"].(map[string]any))
+	e.must(e.admin, "POST", "/boards/"+bd.id+"/members", map[string]any{"userId": mgrID, "role": "owner"})
+	_, sl := e.api(mgr, "GET", "/notification-services?boardId="+bd.id, nil)
 	sb, _ := json.Marshal(sl)
-	if !strings.Contains(string(sb), "SVCTOKEN789") {
-		t.Fatalf("managers must still see the service URL: %s", sb)
+	if strings.Contains(string(sb), "SVCTOKEN789") || !strings.Contains(string(sb), "generic://example.com/hook?token=***") || !strings.Contains(string(sb), `"hasCredentials":true`) || !strings.Contains(string(sb), `"urlMasked":true`) {
+		t.Fatalf("second board manager must see masked board service URL: %s", sb)
+	}
+	// Editing a masked URL containing '***' must be rejected and leave the stored credential intact.
+	if st, _ := e.api(mgr, "PATCH", "/notification-services/"+id(svc), map[string]any{"url": "generic://example.com/other?token=***"}); st != 422 {
+		t.Fatalf("patching with masked URL status = %d, want 422", st)
+	}
+	_, afterList := e.api(e.admin, "GET", "/notification-services?boardId="+bd.id, nil)
+	ab, _ := json.Marshal(afterList)
+	if !strings.Contains(string(ab), "generic://example.com/hook?token=SVCTOKEN789") {
+		t.Fatalf("rejected masked URL edit corrupted stored service URL: %s", ab)
 	}
 }

@@ -98,7 +98,7 @@ func syncTotal(e *ops.Env, q querier, cardID string) error {
 	return err
 }
 
-func timeSummary(e *ops.Env, cardID string) (TimeSummary, error) {
+func timeSummary(e *ops.Env, cardID string, redactPublic bool) (TimeSummary, error) {
 	s := TimeSummary{CardID: cardID}
 	var started sql.NullString
 	if err := e.DB.QueryRowContext(e.Ctx, `SELECT stopwatch_total_seconds,stopwatch_started_at FROM cards WHERE id=?`, cardID).Scan(&s.RecordedSeconds, &started); err != nil {
@@ -113,16 +113,21 @@ func timeSummary(e *ops.Env, cardID string) (TimeSummary, error) {
 			}
 		}
 		var ru, rn sql.NullString
-		_ = e.DB.QueryRowContext(e.Ctx, `SELECT w.user_id,u.name FROM stopwatch_state w LEFT JOIN users u ON u.id=w.user_id WHERE w.card_id=?`, cardID).Scan(&ru, &rn)
-		s.RunningUserID, s.RunningUserName = strp(ru), strp(rn)
+		var isAgent int
+		var mode, alias string
+		_ = e.DB.QueryRowContext(e.Ctx, `SELECT w.user_id,u.name,COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,'') FROM stopwatch_state w LEFT JOIN users u ON u.id=w.user_id WHERE w.card_id=?`, cardID).Scan(&ru, &rn, &isAgent, &mode, &alias)
+		s.RunningUserID, s.RunningUserName = publicUserIdentity(redactPublic, ru, rn, isAgent, mode, alias)
 	}
 	entries, err := query(e.Ctx, e.DB, func(r *sql.Rows) (TimeEntryItem, error) {
 		var t TimeEntryItem
 		var u, n, note sql.NullString
-		err := r.Scan(&t.ID, &t.CardID, &u, &n, &t.StartedAt, &t.Seconds, &note)
-		t.UserID, t.UserName, t.Note = strp(u), strp(n), strp(note)
+		var isAgent int
+		var mode, alias string
+		err := r.Scan(&t.ID, &t.CardID, &u, &n, &isAgent, &mode, &alias, &t.StartedAt, &t.Seconds, &note)
+		t.UserID, t.UserName = publicUserIdentity(redactPublic, u, n, isAgent, mode, alias)
+		t.Note = strp(note)
 		return t, err
-	}, `SELECT t.id,t.card_id,t.user_id,u.name,t.started_at,t.seconds,t.note FROM time_entries t LEFT JOIN users u ON u.id=t.user_id WHERE t.card_id=? ORDER BY t.started_at DESC,t.id DESC`, cardID)
+	}, `SELECT t.id,t.card_id,t.user_id,u.name,COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,''),t.started_at,t.seconds,t.note FROM time_entries t LEFT JOIN users u ON u.id=t.user_id WHERE t.card_id=? ORDER BY t.started_at DESC,t.id DESC`, cardID)
 	s.Entries = entries
 	return s, err
 }
@@ -138,10 +143,14 @@ func entryCard(e *ops.Env, id string, min authz.Level) (cardID, board string, er
 func init() {
 	ops.Register(ops.Op{Name: "time.list", Summary: "Time tracking summary and entries for a card", Method: "GET", Path: "/cards/{cardId}/time",
 		Auth: ops.AuthPublic, UI: "GET /ui/cards/{id}/time"}, func(e *ops.Env, in CardIDIn) (TimeSummary, error) {
-		if _, err := authz.RequireCard(e, in.CardID, authz.View); err != nil {
+		boardID, err := authz.RequireCard(e, in.CardID, authz.View)
+		if err != nil {
 			return TimeSummary{}, err
 		}
-		return timeSummary(e, in.CardID)
+		if hiddenToViewer(e, in.CardID, boardID) {
+			return TimeSummary{}, ops.NotFound("card")
+		}
+		return timeSummary(e, in.CardID, !isCardMemberID(e, in.CardID, boardID))
 	})
 
 	ops.Register(ops.Op{Name: "time.start", Summary: "Start the card stopwatch", Method: "POST", Path: "/cards/{cardId}/time/start",
@@ -168,7 +177,7 @@ func init() {
 			return TimeSummary{}, err
 		}
 		emit(e, "stopwatchStart", board, in.CardID, "time.updated", nil)
-		return timeSummary(e, in.CardID)
+		return timeSummary(e, in.CardID, false)
 	})
 
 	ops.Register(ops.Op{Name: "time.stop", Summary: "Stop the stopwatch and record the elapsed time as an entry", Method: "POST", Path: "/cards/{cardId}/time/stop",
@@ -214,7 +223,7 @@ func init() {
 			return TimeSummary{}, err
 		}
 		emit(e, "stopwatchStop", board, in.CardID, "time.updated", map[string]any{"seconds": elapsed})
-		return timeSummary(e, in.CardID)
+		return timeSummary(e, in.CardID, false)
 	})
 
 	ops.Register(ops.Op{Name: "time.add", Summary: "Add a manual time entry", Method: "POST", Path: "/cards/{cardId}/time-entries",
@@ -245,7 +254,7 @@ func init() {
 			return TimeSummary{}, err
 		}
 		emit(e, "timeEntryCreate", board, in.CardID, "time.updated", map[string]any{"seconds": d})
-		return timeSummary(e, in.CardID)
+		return timeSummary(e, in.CardID, false)
 	})
 
 	ops.Register(ops.Op{Name: "time.update", Summary: "Edit a time entry", Method: "PATCH", Path: "/time-entries/{id}",
@@ -289,7 +298,7 @@ func init() {
 			}
 		}
 		emit(e, "timeEntryUpdate", board, cardID, "time.updated", map[string]any{"entryId": in.ID})
-		return timeSummary(e, cardID)
+		return timeSummary(e, cardID, false)
 	})
 
 	ops.Register(ops.Op{Name: "time.delete", Summary: "Delete a time entry", Method: "DELETE", Path: "/time-entries/{id}",
@@ -331,6 +340,6 @@ func init() {
 			return TimeSummary{}, err
 		}
 		emit(e, "stopwatchReset", board, in.CardID, "time.updated", nil)
-		return timeSummary(e, in.CardID)
+		return timeSummary(e, in.CardID, false)
 	})
 }

@@ -25,6 +25,7 @@ type Board struct {
 	ShowCardAges             bool    `json:"showCardAges"`
 	IsPublic                 bool    `json:"isPublic"`
 	PublicToken              string  `json:"publicToken,omitempty"`
+	PublicExcluded           bool    `json:"publicExcluded,omitempty" desc:"when true, exclude this board from its project's public link"`
 	IsTemplate               bool    `json:"isTemplate"`
 	HasInbox                 bool    `json:"hasInbox"`
 	Color                    *string `json:"color,omitempty" desc:"custom board colour, #rrggbb"`
@@ -39,12 +40,12 @@ type Board struct {
 }
 
 const boardCols = `id,project_id,position,name,default_view,always_display_card_creator,
-	expand_task_lists_by_default,show_card_counter,show_card_ages,is_public,COALESCE(public_token,''),is_template,has_inbox,color,background_pattern,background_image_id,card_color_mode,template_visibility,template_group_id,COALESCE(agent_prompt,''),created_at,updated_at`
+	expand_task_lists_by_default,show_card_counter,show_card_ages,is_public,COALESCE(public_token,''),public_excluded,is_template,has_inbox,color,background_pattern,background_image_id,card_color_mode,template_visibility,template_group_id,COALESCE(agent_prompt,''),created_at,updated_at`
 
 func scanBoard(r interface{ Scan(...any) error }) (Board, error) {
 	var b Board
 	err := r.Scan(&b.ID, &b.ProjectID, &b.Position, &b.Name, &b.DefaultView,
-		&b.AlwaysDisplayCardCreator, &b.ExpandTaskListsByDefault, &b.ShowCardCounter, &b.ShowCardAges, &b.IsPublic, &b.PublicToken,
+		&b.AlwaysDisplayCardCreator, &b.ExpandTaskListsByDefault, &b.ShowCardCounter, &b.ShowCardAges, &b.IsPublic, &b.PublicToken, &b.PublicExcluded,
 		&b.IsTemplate, &b.HasInbox, &b.Color, &b.BackgroundPattern, &b.BackgroundImageID, &b.CardColorMode, &b.TemplateVisibility, &b.TemplateGroupID, &b.AgentPrompt, &b.CreatedAt, &b.UpdatedAt)
 	if !b.IsTemplate {
 		b.TemplateVisibility, b.TemplateGroupID = "", nil // only published templates have a visibility
@@ -154,6 +155,7 @@ type BoardUpdateIn struct {
 	BackgroundPattern        *string  `json:"backgroundPattern" desc:"board background pattern slug (fill, dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo); empty string clears it"`
 	BackgroundImageID        *string  `json:"backgroundImageId" desc:"uploaded board background image id; empty string clears it"`
 	CardColorMode            *string  `json:"cardColorMode" desc:"fill (default; the card's first label by label order colours the whole card; colours are never mixed) | pill (label pills)"`
+	PublicExcluded           *bool    `json:"publicExcluded" desc:"board managers only: exclude this board when its project is publicly shared"`
 	AgentPrompt              *string  `json:"agentPrompt" desc:"board managers only: this board's text for the board agent prompt, plain text with {tokens} such as {board_name} {columns} {connect} {questionnaire} (weave agent prompt tokens; max 20000 characters); empty string, or text equal to the default, goes back to the admin default"`
 }
 type BoardMoveIn struct {
@@ -187,7 +189,7 @@ func registerBoardOps() {
 		if lvl < authz.Manage {
 			b.PublicToken = ""
 		}
-		d, err := loadDetail(e, b, lvl, e.User != nil)
+		d, err := loadDetail(e, b, lvl, authz.IsBoardMember(e, b.ID))
 		if err != nil {
 			return d, err
 		}
@@ -428,6 +430,14 @@ func boardUpdate(e *ops.Env, in BoardUpdateIn) (Board, error) {
 			return Board{}, ops.Invalid("cardColorMode must be pill or fill")
 		}
 		add("card_color_mode", *in.CardColorMode)
+	}
+	if in.PublicExcluded != nil {
+		// Only project managers decide which boards appear on the project's public link;
+		// a board owner cannot re-publish a board a project manager excluded.
+		if !canOrderBoards(e, in.ID) {
+			return Board{}, ops.Forbidden()
+		}
+		add("public_excluded", boolInt(*in.PublicExcluded))
 	}
 	if in.AgentPrompt != nil {
 		// The prompt is instructions an agent follows with the reader's key: managers only (like sharing and templates).

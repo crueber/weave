@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crueber/weave/internal/domain/notify"
@@ -171,5 +174,167 @@ func TestNotificationSendTimeRecheckAndGenericError(t *testing.T) {
 	bad := "generic://127.0.0.1/x"
 	if _, err := ops.Call(w.bob, "notification_service.update", &notify.ServiceUpdateIn{ID: svc.ID, URL: &bad}); err == nil {
 		t.Fatal("update to loopback accepted")
+	}
+}
+
+func TestNotificationServiceTestStrictSSRFAndGenericErrors(t *testing.T) {
+	var mu sync.Mutex
+	var hits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits = append(hits, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/ok", "/topic":
+			rw.WriteHeader(200)
+		case "/err500":
+			rw.WriteHeader(500)
+			_, _ = rw.Write([]byte("SECRET_UPSTREAM_BODY 10.99.88.77"))
+		case "/redir-meta":
+			http.Redirect(rw, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+		case "/redir-loop":
+			http.Redirect(rw, r, "http://127.0.0.1:"+strings.Split(r.Host, ":")[1]+"/stolen", http.StatusFound)
+		case "/redir-priv":
+			http.Redirect(rw, r, "http://evil.test/stolen", http.StatusFound)
+		default:
+			rw.WriteHeader(200)
+		}
+	}))
+	defer srv.Close()
+	n := fakeNet(t, srv)
+	port := strings.Split(strings.TrimPrefix(srv.URL, "http://"), ":")[1]
+	w := seed(t)
+
+	// Extra blocked ranges (0.0.0.0/8, broadcast, NAT64, 6to4) are refused at create time too.
+	for _, u := range []string{
+		"generic://0.1.2.3/x",
+		"generic://255.255.255.255/x",
+		"generic://[64:ff9b::7f00:1]/x",
+		"generic://[2002:7f00:1::]/x",
+	} {
+		if err := create(w, u); err == nil {
+			t.Errorf("%s: accepted, want refused", u)
+		}
+	}
+
+	// Happy path through strict checked-IP dialer (dials pubIP, not loopback directly).
+	okSvc, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+		URL: "generic://good.test:" + port + "/ok?disabletls=yes", Format: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops.Call(w.bob, "notification_service.test", &notify.IDIn{ID: okSvc.ID}); err != nil {
+		t.Fatalf("generic test send: %v", err)
+	}
+	if !n.dialedAny(pubIP + ":") {
+		t.Fatal("generic notification did not dial through strict checked-IP dialer")
+	}
+
+	// ntfy also goes through strict checked-IP dialer.
+	ntfySvc, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+		URL: "ntfy://good.test:" + port + "/topic?scheme=http", Format: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops.Call(w.bob, "notification_service.test", &notify.IDIn{ID: ntfySvc.ID}); err != nil {
+		t.Fatalf("ntfy test send: %v", err)
+	}
+
+	// Upstream 500 error body / status details must NOT leak to caller.
+	errSvc, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+		URL: "generic://good.test:" + port + "/err500?disabletls=yes", Format: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ops.Call(w.bob, "notification_service.test", &notify.IDIn{ID: errSvc.ID})
+	if err == nil || !strings.Contains(err.Error(), notify.GenericDeliveryError) ||
+		strings.Contains(err.Error(), "500") || strings.Contains(err.Error(), "SECRET_UPSTREAM_BODY") || strings.Contains(err.Error(), "10.99.88.77") {
+		t.Fatalf("500 error leaked detail: %v", err)
+	}
+
+	// Dial failure ("connection refused" / internal IP) must NOT leak to caller.
+	n.set("closed.test", "198.51.100.7") // WebhookDialer refuses everything except pubIP
+	closedSvc, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+		URL: "generic://closed.test:9/x?disabletls=yes", Format: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ops.Call(w.bob, "notification_service.test", &notify.IDIn{ID: closedSvc.ID})
+	if err == nil || !strings.Contains(err.Error(), notify.GenericDeliveryError) ||
+		strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "198.51.100.7") {
+		t.Fatalf("dial error leaked detail: %v", err)
+	}
+
+	// HTTP redirects to cloud metadata or loopback are blocked by strictDial on the redirect hop.
+	for _, p := range []string{"/redir-meta", "/redir-loop"} {
+		rSvc, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+			URL: "generic://good.test:" + port + p + "?disabletls=yes", Format: "text",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ops.Call(w.bob, "notification_service.test", &notify.IDIn{ID: rSvc.ID})
+		if err == nil || !strings.Contains(err.Error(), notify.GenericDeliveryError) {
+			t.Fatalf("redirect %s: err = %v, want GenericDeliveryError", p, err)
+		}
+	}
+	// With WEAVE_NOTIFY_BLOCK_PRIVATE=true, redirect to RFC 1918 private host is blocked too.
+	t.Setenv("WEAVE_NOTIFY_BLOCK_PRIVATE", "true")
+	rpSvc, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+		URL: "generic://good.test:" + port + "/redir-priv?disabletls=yes", Format: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ops.Call(w.bob, "notification_service.test", &notify.IDIn{ID: rpSvc.ID})
+	if err == nil || !strings.Contains(err.Error(), notify.GenericDeliveryError) {
+		t.Fatalf("redirect to private with WEAVE_NOTIFY_BLOCK_PRIVATE=true: %v", err)
+	}
+
+	mu.Lock()
+	for _, h := range hits {
+		if h == "/stolen" {
+			t.Fatal("redirect to blocked destination was followed")
+		}
+	}
+	mu.Unlock()
+	if n.dialedAny("127.") || n.dialedAny("169.254.") || n.dialedAny("10.") {
+		t.Fatal("strict notification dialer connected to a blocked address")
+	}
+
+	// DNS rebinding TOCTOU: checkDestination sees pubIP (passes), then strictDial's fresh lookup
+	// sees 127.0.0.1 -> must be refused at dial time without dialing loopback.
+	rebindCalls := 0
+	prevLookup := notify.LookupIP
+	notify.LookupIP = func(ctx context.Context, host string) ([]net.IP, error) {
+		if host == "rebind.test" {
+			rebindCalls++
+			if rebindCalls <= 2 { // 1: create checkDestination, 2: test checkDestination
+				return []net.IP{net.ParseIP(pubIP)}, nil
+			}
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil // 3: strictDial re-resolves -> rebind!
+		}
+		return prevLookup(ctx, host)
+	}
+	defer func() { notify.LookupIP = prevLookup }()
+	rebindSvc, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+		URL: "generic://rebind.test:" + port + "/ok?disabletls=yes", Format: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ops.Call(w.bob, "notification_service.test", &notify.IDIn{ID: rebindSvc.ID})
+	if err == nil || !strings.Contains(err.Error(), notify.GenericDeliveryError) {
+		t.Fatalf("DNS rebind test err = %v, want GenericDeliveryError", err)
+	}
+	if rebindCalls < 3 {
+		t.Fatalf("expected >= 3 DNS lookups (create + pre-check + dial), got %d", rebindCalls)
+	}
+	if n.dialedAny("127.") {
+		t.Fatal("strict notification dialer connected to loopback after DNS rebinding")
 	}
 }

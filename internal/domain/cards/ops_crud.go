@@ -156,8 +156,16 @@ func cardGet(e *ops.Env, in GetIn) (Card, error) {
 	if err != nil {
 		return Card{}, err
 	}
+	if (c.IsDraft || c.IsTemplate) && !isCardMember(e, a) {
+		return Card{}, ops.NotFound("card")
+	}
 	if a.HomeBoardID == "" || a.Boards[a.HomeBoardID] < authz.Edit { // a share link is the home board's decision
 		c.ShareToken = nil
+	}
+	if !isCardMember(e, a) {
+		cs := []Card{c}
+		redactPublicCards(e, cs)
+		c = cs[0]
 	}
 	c.HomeBoardID, c.Placements = a.HomeBoardID, placementsFor(e, a)
 	c.AlsoOnBoards = len(c.Placements) - 1
@@ -185,6 +193,7 @@ func cardList(e *ops.Env, in ListCardsIn) (ListOut, error) {
 	if err := authz.RequireBoard(e, in.BoardID, authz.View); err != nil {
 		return ListOut{}, err
 	}
+	isMember := authz.IsBoardMember(e, in.BoardID)
 	// the cards placed on this board, each once, with this board's column and position
 	q := `SELECT c.id FROM card_placements p JOIN cards c ON c.id=p.card_id WHERE p.board_id=?1 AND c.is_draft=0 AND c.is_template=0`
 	args := []any{in.BoardID}
@@ -197,6 +206,9 @@ func cardList(e *ops.Env, in ListCardsIn) (ListOut, error) {
 		args = append(args, in.LabelID)
 	}
 	if in.MemberID != "" {
+		if !isMember && isAnonymousPublicUser(e, in.MemberID) {
+			return ListOut{Items: []Card{}}, nil
+		}
 		q += ` AND c.id IN (SELECT card_id FROM card_memberships WHERE user_id=?)`
 		args = append(args, in.MemberID)
 	}
@@ -252,6 +264,9 @@ func cardList(e *ops.Env, in ListCardsIn) (ListOut, error) {
 	cards, err := loadCardsOn(e, e.DB, in.BoardID, ids)
 	if err != nil {
 		return ListOut{}, err
+	}
+	if !isMember {
+		redactPublicCards(e, cards)
 	}
 	for i := range cards {
 		cards[i].ShareToken = nil
@@ -450,7 +465,14 @@ func cardDelete(e *ops.Env, in IDIn) (Deleted, error) {
 		return Deleted{}, err
 	}
 	// a card-level event: it concerns every board the card was on (named, as the placements are gone)
-	emitScoped(e, "", "cardDelete", "card.deleted", boardID, in.ID, map[string]any{"name": gone.Name, "listId": gone.ListID}, gone.Boards)
+	evData := map[string]any{"name": gone.Name, "listId": gone.ListID}
+	if state.Draft {
+		evData["draft"] = true
+	}
+	if state.Template {
+		evData["isTemplate"] = true
+	}
+	emitScoped(e, "", "cardDelete", "card.deleted", boardID, in.ID, evData, gone.Boards)
 	return Deleted{in.ID}, nil
 }
 
@@ -590,8 +612,9 @@ func doMove(e *ops.Env, id, boardHint, listID string, explicit *float64, afterID
 		return c, err
 	}
 	if dstBoard != srcBoard {
-		// the source half of a relocation concerns the source board only (the card's other boards keep it)
-		emitScoped(e, "", "cardDelete", "card.deleted", srcBoard, id, map[string]any{"movedToBoardId": dstBoard, "listId": old.ListID}, []string{srcBoard})
+		// the source half of a relocation concerns the source board only (the card's other boards keep it);
+		// never put the destination board's id in srcBoard's event data
+		emitScoped(e, "", "cardDelete", "card.deleted", srcBoard, id, map[string]any{"relocated": true, "listId": old.ListID}, []string{srcBoard})
 	}
 	kind := ""
 	switch {
@@ -603,8 +626,21 @@ func doMove(e *ops.Env, id, boardHint, listID string, explicit *float64, afterID
 	}
 	// one placement moved: a placement event (events.PlacementScoped), recorded on its board only (an archive kind
 	// here is that board's placement only); the card's other boards get the card.placement.changed nudge, and a close
-	// or re-open it causes still notifies everyone following the card (closed is per card)
-	emitKind(e, kind, "cardMove", "card.moved", dstBoard, id, map[string]any{"card": c, "fromListId": old.ListID, "toListId": listID, "fromBoardId": srcBoard, "trash": dtype == "trash"})
+	// or re-open it causes still notifies everyone following the card (closed is per card).
+	// On a cross-board relocation, omit the source board and source column ids so another board's ids never enter Data.
+	moveData := map[string]any{"card": c, "toListId": listID, "trash": dtype == "trash"}
+	if dstBoard == srcBoard {
+		moveData["fromListId"] = old.ListID
+		moveData["fromBoardId"] = srcBoard
+	} else {
+		moveData["relocated"] = true
+		if ops.EmitHook != nil {
+			// notify's planner reads fromListId to distinguish a move from a reorder and detect reopenCard,
+			// while perBoard strips foreign list ids from every persisted, published, and webhook copy.
+			moveData["fromListId"] = old.ListID
+		}
+	}
+	emitKind(e, kind, "cardMove", "card.moved", dstBoard, id, moveData)
 	boards.EmitClosedElsewhere(e, dstBoard, landed)
 	boards.EmitAutoArchived(e, landed)
 	return c, nil
@@ -856,10 +892,7 @@ func restoreTarget(ctx context.Context, q querier, boardID, contextBoard string,
 	if err != nil || target != "" {
 		return target, err
 	}
-	if boardID == contextBoard {
-		return "", ops.Invalid("board has no active list to restore into")
-	}
-	return "", ops.Invalid("a board the card is on has no active list to restore into")
+	return "", ops.Invalid("board has no active list to restore into")
 }
 
 // cardClose closes (or re-opens) the CARD (closed is per card: it shows closed on every board). On the context board

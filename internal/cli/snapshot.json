@@ -1779,6 +1779,13 @@
     "desc": "fill (default; the card's first label by label order colours the whole card; colours are never mixed) | pill (label pills)"
    },
    {
+    "name": "publicExcluded",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "board managers only: exclude this board when its project is publicly shared"
+   },
+   {
     "name": "agentPrompt",
     "in": "body",
     "type": "string",
@@ -5538,7 +5545,7 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "new shoutrrr URL"
+    "desc": "new shoutrrr URL (leave empty to keep existing)"
    },
    {
     "name": "format",
@@ -5574,6 +5581,45 @@
     "type": "string",
     "required": true,
     "desc": "online|idle|away|offline"
+   }
+  ]
+ },
+ {
+  "name": "project.agenda",
+  "tag": "project",
+  "summary": "Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first",
+  "method": "GET",
+  "path": "/projects/{projectId}/agenda",
+  "auth": "user",
+  "ui": "GET /projects/{id}/calendar",
+  "fields": [
+   {
+    "name": "projectId",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "project id"
+   },
+   {
+    "name": "from",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "start date YYYY-MM-DD (inclusive, default 7 days ago)"
+   },
+   {
+    "name": "to",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "end date YYYY-MM-DD (inclusive, default today)"
+   },
+   {
+    "name": "boardId",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "optional comma-separated board ids to filter"
    }
   ]
  },
@@ -5685,6 +5731,38 @@
    }
   ],
   "maxBytes": 22020096
+ },
+ {
+  "name": "project.calendar",
+  "tag": "project",
+  "summary": "Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date, archived cards included)",
+  "method": "GET",
+  "path": "/projects/{projectId}/calendar",
+  "auth": "user",
+  "ui": "GET /projects/{id}/calendar",
+  "fields": [
+   {
+    "name": "projectId",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "project id"
+   },
+   {
+    "name": "month",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "YYYY-MM, default current month"
+   },
+   {
+    "name": "boardId",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "optional comma-separated board ids to filter"
+   }
+  ]
  },
  {
   "name": "project.create",
@@ -6079,6 +6157,49 @@
   "fields": null
  },
  {
+  "name": "project.public.board.get",
+  "tag": "project",
+  "summary": "Anonymous read-only view of a board inside a publicly shared project",
+  "method": "GET",
+  "path": "/public/projects/{token}/boards/{boardId}",
+  "auth": "public",
+  "ui": "GET /public/projects/{token}/boards/{boardId}",
+  "fields": [
+   {
+    "name": "token",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Public project token"
+   },
+   {
+    "name": "boardId",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Board id within the public project"
+   }
+  ]
+ },
+ {
+  "name": "project.public.get",
+  "tag": "project",
+  "summary": "Anonymous read-only overview of a publicly shared project and its non-excluded boards",
+  "method": "GET",
+  "path": "/public/projects/{token}",
+  "auth": "public",
+  "ui": "GET /public/projects/{token}",
+  "fields": [
+   {
+    "name": "token",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Public project token"
+   }
+  ]
+ },
+ {
   "name": "project.reassign",
   "tag": "project",
   "summary": "Give an ownerless project a new manager (admin recovery; refused while the project has an active manager; audited)",
@@ -6125,6 +6246,77 @@
     "type": "number",
     "required": false,
     "desc": "Most recent entries to return (default 50, max 500)"
+   }
+  ]
+ },
+ {
+  "name": "project.setPublic",
+  "tag": "project",
+  "summary": "Enable/disable public read-only project sharing, rotate the public token, set sharing level (summary|full), toggle live activity, or set an optional vanity slug (project managers only)",
+  "method": "POST",
+  "path": "/projects/{id}/public",
+  "auth": "user",
+  "ui": "POST /ui/projects/{id}/public",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Project id"
+   },
+   {
+    "name": "isPublic",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Enable or disable public read-only sharing (disabling clears the token permanently)"
+   },
+   {
+    "name": "rotate",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Generate a fresh 256-bit public token (revokes the previous link immediately)"
+   },
+   {
+    "name": "publicLevel",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Sharing detail level: summary (card titles, labels, due/closed, covers) | full (complete read-only cards)"
+   },
+   {
+    "name": "publicLiveActivity",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Show real-time rolling activity updates on the public project page (default true)"
+   },
+   {
+    "name": "publicSlug",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Optional vanity URL slug served at /p/{slug} while the project is public (3-48 lowercase letters, digits, hyphens; empty clears)"
+   }
+  ]
+ },
+ {
+  "name": "project.stats",
+  "tag": "project",
+  "summary": "Rolled-up, deduplicated project pulse across every viewable board of a project (distinct open/done/overdue/dueSoon/claimed cards, weekly closures, 7-day activity sparkline, members, live listeners). Counts only, never card names",
+  "method": "GET",
+  "path": "/projects/{projectId}/stats",
+  "auth": "user",
+  "ui": "GET /projects/{id}",
+  "fields": [
+   {
+    "name": "projectId",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "project id"
    }
   ]
  },
@@ -6913,7 +7105,7 @@
  {
   "name": "user.deactivate",
   "tag": "user",
-  "summary": "Deactivate a user (blocks login, revokes sessions and API key access)",
+  "summary": "Deactivate a user (reversible pause: ends sessions and blocks login and API key auth while deactivated; keys are preserved for user.activate — use apikey.revoke or user.relink to permanently revoke keys)",
   "method": "POST",
   "path": "/users/{id}/deactivate",
   "auth": "admin",
@@ -7084,13 +7276,27 @@
     "in": "body",
     "type": "bool",
     "required": false
+   },
+   {
+    "name": "timezone",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "IANA timezone name (e.g. America/Chicago); empty uses server default"
+   },
+   {
+    "name": "liveToastSeconds",
+    "in": "body",
+    "type": "number",
+    "required": false,
+    "desc": "project live notification display seconds (0 = default 6s, or 3-60)"
    }
   ]
  },
  {
   "name": "user.relink",
   "tag": "user",
-  "summary": "Unlink a user's SSO identity so the next SSO login with their e-mail binds a (new) identity; ends their sessions",
+  "summary": "Unlink a user's SSO identity so the next SSO login with their e-mail binds a (new) identity; ends their sessions and revokes their API keys",
   "method": "POST",
   "path": "/users/{id}/relink",
   "auth": "admin",
@@ -7126,7 +7332,7 @@
  {
   "name": "user.update",
   "tag": "user",
-  "summary": "Update profile fields (phone, organization); name, email and role are managed by the identity provider",
+  "summary": "Update profile fields (phone, organization, public display privacy); name, email and role are managed by the identity provider",
   "method": "PATCH",
   "path": "/users/{id}",
   "auth": "user",
@@ -7150,6 +7356,20 @@
     "in": "body",
     "type": "string",
     "required": false
+   },
+   {
+    "name": "publicNameMode",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "default | alias | anonymous"
+   },
+   {
+    "name": "publicDisplayName",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "custom name shown on public projects and boards when publicNameMode is alias (max 80)"
    }
   ]
  },

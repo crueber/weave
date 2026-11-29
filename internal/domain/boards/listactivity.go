@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crueber/weave/internal/authz"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/events"
 	"github.com/crueber/weave/internal/ops"
 )
@@ -53,10 +54,6 @@ func init() {
 				return nil, ops.Invalid("before must be an event id")
 			}
 		}
-		rows, err := events.Recent(e.Ctx, e.DB, l.BoardID, l.ID, listActivityTypes, before, limit)
-		if err != nil {
-			return nil, err
-		}
 		names := map[string]string{}
 		if all, err := listsOf(e, l.BoardID, false); err == nil {
 			for _, x := range all {
@@ -65,13 +62,119 @@ func init() {
 				}
 			}
 		}
-		out := make([]ListActivityItem, 0, len(rows))
-		for _, r := range rows {
-			var env events.Envelope
-			if json.Unmarshal([]byte(r.Raw), &env) != nil {
-				continue
+		publicViewer := !authz.IsBoardMember(e, l.BoardID)
+		type parsedAct struct {
+			seq int64
+			env events.Envelope
+		}
+		parsed := make([]parsedAct, 0, limit)
+		actorSet := map[string]bool{}
+		var actorIDs []string
+		hiddenCards := map[string]bool{}
+		checkedCards := map[string]bool{}
+
+		cursor := before
+		batch := limit
+		maxPages := 1
+		if publicViewer {
+			batch = limit * 2
+			if batch < 20 {
+				batch = 20
 			}
-			it := ListActivityItem{ID: events.FormatID(r.Seq), Type: env.Type, Actor: env.Actor.Name, ActorIsAgent: env.Actor.IsAgent, CardID: env.CardID, At: env.At}
+			if batch > 100 {
+				batch = 100
+			}
+			maxPages = 5
+		}
+		for page := 0; page < maxPages && len(parsed) < limit; page++ {
+			var rows []events.Row
+			var err error
+			if publicViewer {
+				rows, err = events.RecentVisible(e.Ctx, e.DB, l.BoardID, l.ID, listActivityTypes, cursor, batch)
+			} else {
+				rows, err = events.Recent(e.Ctx, e.DB, l.BoardID, l.ID, listActivityTypes, cursor, batch)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) == 0 {
+				break
+			}
+			cursor = rows[len(rows)-1].Seq
+			batchParsed := make([]parsedAct, 0, len(rows))
+			var newCardIDs []string
+			for _, r := range rows {
+				if publicViewer && (strings.Contains(r.Raw, `"draft":true`) || strings.Contains(r.Raw, `"isDraft":true`) || strings.Contains(r.Raw, `"isTemplate":true`)) {
+					continue
+				}
+				var env events.Envelope
+				if json.Unmarshal([]byte(r.Raw), &env) != nil {
+					continue
+				}
+				if publicViewer {
+					if d, _ := env.Data["draft"].(bool); d {
+						continue
+					}
+					if tp, _ := env.Data["isTemplate"].(bool); tp {
+						continue
+					}
+					if env.CardID != "" && !checkedCards[env.CardID] {
+						checkedCards[env.CardID] = true
+						newCardIDs = append(newCardIDs, env.CardID)
+					}
+				}
+				batchParsed = append(batchParsed, parsedAct{seq: r.Seq, env: env})
+			}
+			if publicViewer && len(newCardIDs) > 0 {
+				cargs := make([]any, len(newCardIDs))
+				for i, cid := range newCardIDs {
+					cargs[i] = cid
+				}
+				if crows, err := e.DB.QueryContext(e.Ctx, `SELECT id FROM cards WHERE id IN (?`+strings.Repeat(",?", len(newCardIDs)-1)+`) AND (is_draft=1 OR is_template=1)`, cargs...); err == nil {
+					for crows.Next() {
+						var cid string
+						if crows.Scan(&cid) == nil {
+							hiddenCards[cid] = true
+						}
+					}
+					crows.Close()
+				}
+			}
+			for _, p := range batchParsed {
+				if publicViewer && p.env.CardID != "" && hiddenCards[p.env.CardID] {
+					continue
+				}
+				if publicViewer && !p.env.Actor.IsAgent && p.env.Actor.ID != "" && !actorSet[p.env.Actor.ID] {
+					actorSet[p.env.Actor.ID] = true
+					actorIDs = append(actorIDs, p.env.Actor.ID)
+				}
+				parsed = append(parsed, p)
+				if len(parsed) >= limit {
+					break
+				}
+			}
+			if len(rows) < batch {
+				break
+			}
+		}
+		var actorPriv map[string]publicUserPriv
+		if publicViewer && len(actorIDs) > 0 {
+			actorPriv = loadPublicUserPriv(e, actorIDs)
+		}
+		out := make([]ListActivityItem, 0, len(parsed))
+		for _, p := range parsed {
+			env := p.env
+			actor := env.Actor.Name
+			if publicViewer && !env.Actor.IsAgent && env.Actor.ID != "" {
+				if u, ok := actorPriv[env.Actor.ID]; ok && !u.isAgent {
+					name := u.name
+					if name == "" {
+						name = actor
+					}
+					actor, _ = auth.PublicIdentity(name, u.mode, u.alias)
+				}
+			}
+			it := ListActivityItem{ID: events.FormatID(p.seq), Type: env.Type, Actor: actor, ActorIsAgent: env.Actor.IsAgent, CardID: env.CardID, At: env.At}
 			if env.Card != nil {
 				it.CardName = env.Card.Name
 			}

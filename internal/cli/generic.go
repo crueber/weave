@@ -291,7 +291,10 @@ func (a *App) cmdOp(o *Op, args []string) int {
 	if p.Has("limit") && o.Field("limit") != nil && !p.Bool("all") {
 		params["limit"] = parseValue("number", p.Str("limit"))
 	}
-	if isDestructive(o) && !a.Yes && !a.DryRun && a.stdinTTY() {
+	if isDestructive(o) && !a.Yes && !a.DryRun {
+		if !a.stdinTTY() {
+			return a.failUsage(fmt.Sprintf("refusing to run destructive op %s without a TTY; pass --yes to confirm", o.Name))
+		}
 		if !a.confirm(fmt.Sprintf("Run %s %v?", o.Name, redactParams(params))) {
 			return a.failUsage("aborted (pass --yes to skip the prompt)")
 		}
@@ -582,16 +585,31 @@ func firstVerb(o *Op) string {
 	return verb
 }
 
+// destructiveOps lists non-DELETE ops that irreversibly destroy, revoke, detach, reassign, or
+// bulk-rewrite state and therefore require confirmation in both the CLI and MCP even when talking
+// to a server whose schema predates Op.Destructive.
+var destructiveOps = map[string]bool{
+	"list.archive":            true,
+	"project.reassign":        true,
+	"user.deactivate":         true,
+	"user.activate":           true,
+	"user.relink":             true,
+	"user.sessions.revokeAll": true,
+	"board.template.apply":    true,
+}
+
 func isDestructive(o *Op) bool {
 	if o.Method == "GET" {
 		return false
 	}
-	if o.Method == "DELETE" {
+	if o.Destructive || o.Method == "DELETE" || destructiveOps[o.Name] {
 		return true
 	}
-	switch firstVerb(o) {
-	case "clear", "reset", "revoke", "rotateKey", "purge", "delete", "revoke_others":
-		return true
+	for _, seg := range strings.Split(o.Verb(), ".") {
+		switch seg {
+		case "clear", "reset", "revoke", "revokeAll", "revoke_others", "rotateKey", "purge", "delete", "deactivate", "relink", "reassign":
+			return true
+		}
 	}
 	return false
 }

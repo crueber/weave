@@ -173,6 +173,14 @@ for name, t in (("light", light), ("dark", dark)):
             cbad += 1
             print("FAIL %-5s %s on --surface %.2f" % (name, fgn, r))
 print("colours: %d colours x 2 themes (board canvas + pill-mode columns + filled tiles; fill-mode columns are neutral --list-bg), %d failures" % (len(palette), cbad))
+# Guard against hardcoded white/black text overriding --label-fg on label chip classes (e.g. .pcal-lab).
+cards_modal_css = (ROOT / "internal/web/static/cards_modal.css").read_text()
+m_lab = re.search(r"\.pcal-lab\{([^}]*)\}", cards_modal_css)
+if m_lab:
+    m_col = re.search(r"(?:^|;)color\s*:\s*([^;]+)", m_lab.group(1))
+    if m_col and m_col.group(1).strip() != "var(--label-fg)":
+        print("FAIL .pcal-lab uses color:%s instead of var(--label-fg)" % m_col.group(1).strip())
+        bad += 1
 bad += cbad
 print("contrast: %d pairs x 2 themes, %d failures" % (len(pairs), bad))
 sys.exit(1 if bad else 0)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/config"
+	"github.com/crueber/weave/internal/domain/notify"
 	_ "github.com/crueber/weave/internal/i18n" // registers the `t` template func
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/version"
@@ -32,6 +33,12 @@ type StorageOut struct {
 	TotalBytes int64 `json:"totalBytes"`
 }
 
+type WebhookQueueOut struct {
+	Queued         int    `json:"queued"`
+	PendingRetries int    `json:"pendingRetries"`
+	Dropped        uint64 `json:"dropped"`
+}
+
 type HealthOut struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
@@ -40,9 +47,10 @@ type HealthOut struct {
 }
 
 type StatsOut struct {
-	Counts  map[string]int64 `json:"counts"`
-	Storage StorageOut       `json:"storage"`
-	Version string           `json:"version"`
+	Counts       map[string]int64 `json:"counts"`
+	Storage      StorageOut       `json:"storage"`
+	WebhookQueue WebhookQueueOut  `json:"webhookQueue"`
+	Version      string           `json:"version"`
 }
 
 type BackupIn struct{}
@@ -164,14 +172,16 @@ func init() {
 			if err != nil {
 				return StatsOut{}, err
 			}
+			queued, pendingRetries, dropped := notify.WebhookQueueStats()
 			return StatsOut{
 				Counts: map[string]int64{
 					"users": users, "projects": projects, "boards": boards, "lists": lists, "cards": cards,
 					"comments": comments, "attachments": attachments, "webhooks": webhooks,
 					"notification_services": notifyServices, "actions": actions,
 				},
-				Storage: storage(e),
-				Version: version.Version,
+				Storage:      storage(e),
+				WebhookQueue: WebhookQueueOut{Queued: queued, PendingRetries: pendingRetries, Dropped: dropped},
+				Version:      version.Version,
 			}, nil
 		})
 

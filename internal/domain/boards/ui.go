@@ -190,21 +190,28 @@ func registerUI() {
 		pd.PageURL = "/public/" + c.R.PathValue("token")
 		return c.Render("boards_public.html", pd)
 	})
-	web.RoutePublic("GET /public/{token}/background-image", func(c *web.Ctx) error {
-		b, err := publicBoard(c.Env, c.R.PathValue("token"))
+	// Single 3-segment /public/{a}/{b} route avoids a Go ServeMux conflict between
+	// GET /public/{token}/background-image (standalone public boards) and GET /public/projects/{token}.
+	web.RoutePublic("GET /public/{a}/{b}", func(c *web.Ctx) error {
+		a, b := c.R.PathValue("a"), c.R.PathValue("b")
+		if a == "projects" && PublicProjectsHandler != nil {
+			return PublicProjectsHandler(c, b)
+		}
+		if b != "background-image" {
+			return ops.NotFound("page")
+		}
+		bd, err := publicBoard(c.Env, a)
 		if err != nil {
 			return err
 		}
-		if b.BackgroundImageID == nil || *b.BackgroundImageID == "" {
+		if bd.BackgroundImageID == nil || *bd.BackgroundImageID == "" {
 			return ops.NotFound("background image")
 		}
-		st, err := readBoardBackgroundFile(c.Env, b.ID, *b.BackgroundImageID, "original")
+		st, err := readBoardBackgroundFile(c.Env, bd.ID, *bd.BackgroundImageID, "original")
 		if err != nil {
 			return err
 		}
-		c.W.Header().Set("Content-Type", st.ContentType)
-		c.W.Header().Set("Cache-Control", "public, max-age=3600")
-		_, _ = c.W.Write(st.Data)
+		writeBackgroundStream(c.W, c.R, st, "public, max-age=3600")
 		return nil
 	})
 	web.Route("GET /ui/boards/{id}/settings/background", func(c *web.Ctx) error {
@@ -227,10 +234,7 @@ func registerUI() {
 		if err != nil {
 			return err
 		}
-		st := out.(*ops.Stream)
-		c.W.Header().Set("Content-Type", st.ContentType)
-		c.W.Header().Set("Cache-Control", "private, max-age=86400")
-		_, _ = c.W.Write(st.Data)
+		writeBackgroundStream(c.W, c.R, out.(*ops.Stream), "")
 		return nil
 	})
 	web.Route("GET /boards/{id}/settings", func(c *web.Ctx) error {
@@ -287,6 +291,8 @@ func registerUI() {
 			block = "boards_set_views"
 		case "agents":
 			block = "boards_set_agents"
+		case "sharing":
+			block = "boards_set_sharing"
 		}
 		return renderSectionSaved(c, out.(Board).ID, block)
 	})
@@ -419,6 +425,9 @@ func renderProjectLabels(c *web.Ctx, projectID string) error {
 	return c.RenderBlock("boards_list.html", "boards_projlabels", map[string]any{"ProjectID": projectID, "Labels": ls, "Groups": gs, "CanEdit": authz.Project(c.Env, projectID).CanManage})
 }
 
+// PublicProjectsHandler is installed by the projects domain to serve GET /public/projects/{token}.
+var PublicProjectsHandler func(c *web.Ctx, token string) error
+
 // SavedData feeds the saved-filter dropdown fragment.
 type SavedData struct {
 	BoardID string
@@ -454,6 +463,7 @@ type SettingsData struct {
 	Saved            []SavedFilter
 	UseProjectLabels bool
 	ProjectName      string
+	ProjectIsPublic  bool
 	Views            []string
 	LabelRows        []LabelRow
 	Active           string // section shown first (?section=)
@@ -519,6 +529,9 @@ func loadSettings(c *web.Ctx, boardID, section string) (*SettingsData, error) {
 	full := section == ""
 	sd := &SettingsData{Board: d.Board, Level: d.Level, Caps: caps, CanEdit: caps.CanEdit, CanManage: caps.CanManage, Members: d.Members, Labels: d.Labels, LabelGroups: d.LabelGroups,
 		Views: []string{"kanban", "grid", "list", "calendar", "map"}}
+	if full || section == "boards_set_sharing" {
+		_ = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT COALESCE(is_public,0) FROM projects WHERE id=?`, d.Board.ProjectID).Scan(&sd.ProjectIsPublic)
+	}
 	if full || section == "boards_set_labels" || section == "boards_set_views" {
 		for i, l := range sd.Labels {
 			r := LabelRow{Label: l}

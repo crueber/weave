@@ -46,7 +46,9 @@ a label shows as a pill or colors the whole card (the first label wins, colors n
 
 **Everything a serious Planka board has, and the Pro extras.** Projects, boards, lists and cards; labels and label groups; checklists;
 comments with mentions; attachments with thumbnails; custom fields (including repeating groups); time tracking; recurring cards;
-card templates and a built-in board template gallery; drafts and an inbox; calendar and map views; saved filters; public boards and share links;
+card templates and a built-in board template gallery; drafts and an inbox; board backgrounds (colour tints, 13 flat patterns and uploaded images);
+board calendar, map and unified project calendar + Completed agenda views; project pulse and a live project activity tray (with per-user display duration in Settings > Workspace, `liveToastSeconds`, 3–60 s, default 6 s); saved filters;
+public boards, card share links and public read-only project sharing (with per-board opt-out, summary or full read-only levels, optional vanity `/p/{slug}` URLs and per-user public identity privacy);
 user groups; notifications (in-app, email, and chat services such as Slack, Discord, Telegram, Matrix and ntfy); webhooks; search; import from Trello, CSV or a Weave export; export to HTML.
 
 **Built for AI agents.** A **Connect an agent** dialog hands any coding agent a ready-to-paste prompt for Weave, a project, a board, a column or an unattended runner. Admins edit the default texts and the shared blocks in the console, and project and board managers can override their own prompt. See [docs/AGENTS.md](docs/AGENTS.md).
@@ -71,7 +73,7 @@ strict Content-Security-Policy, CSRF protection, rate limits, signed releases an
 <p align="center">
   <img src="docs/screenshots/apply-template-preview-light.png" alt="Applying the Bug tracker template to an existing board: the preview lists the columns added, the cards moved and the old columns removed, before anything changes" width="49%">
   <img src="docs/screenshots/inbox-light.png" alt="The board Inbox, a pinned first column of ideas, with a draft's Move to column menu open" width="49%">
-  <img src="docs/screenshots/shortcuts-help-light.png" alt="The keyboard shortcuts overlay: navigation, board keys and card actions such as L, d, p, s, x, b, A and Delete" width="49%">
+  <img src="docs/screenshots/shortcuts-help-light.png" alt="The keyboard shortcuts overlay: navigation (including < and >), board keys and card actions such as L, m, d, p, s, x, b, A and Delete" width="49%">
   <img src="docs/screenshots/notifications-bell-dark.png" alt="Notifications in the dark theme: the bell shows two unread comments that arrived live" width="49%">
   <img src="docs/screenshots/project-dark.png" alt="A project page with a Pulse card per board: open cards per column, due this week, members and recent activity" width="49%">
   <img src="docs/screenshots/board-settings-agents-light.png" alt="Board settings, Agents: an agent account created by the board's owner, and the form to create another" width="49%">
@@ -165,7 +167,7 @@ are pinned by digest; see `docs/MAINTENANCE.md` for key generation and `scripts/
 **Runner:** `runner/docker-compose.yml` runs a Forgejo runner on any Docker host. Get a
 registration token from Forgejo (Actions -> Runners -> Create new runner), put it in
 `runner/.env` as `RUNNER_TOKEN`, then `docker compose -f runner/docker-compose.yml --env-file runner/.env up -d`.
-Job containers receive the host Docker socket, so treat the runner host as trusted.
+Job containers do not receive the host Docker socket (image builds use daemonless buildah).
 
 ## Look and feel
 Light and dark themes (follows your system, with a light/auto/dark switch in the account menu, saved to your account),
@@ -195,15 +197,16 @@ built on the design tokens in `internal/web/static/weave.css` (see `docs/DESIGN-
 | `/` | filter cards |
 | `e` | quick-edit the focused card |
 | `j` `k` / `h` `l` | next/previous card / list |
+| `<` / `>` | push the focused (or hovered) card to the previous / next list (`>` also promotes an Inbox draft into the first list) |
 | `Enter` | open the focused card |
-| `L` / `d` / `p` | labels / due date / location picker for the focused (or hovered) card |
+| `L` / `m` / `d` / `p` | labels / assign members / due date / location picker for the focused (or hovered) card |
 | `s` / `S` | start / stop time tracking (the card shows "Tracking" while it runs) |
 | `x` / `A` | close or re-open / archive (both with Undo; archive covers every board the card is on) |
 | `b` | add the focused card (or the open card) to another board |
 | `Delete` | move to trash after a confirmation (Undo); an Inbox draft is deleted permanently |
 | `?` | show all shortcuts |
 
-The card keys (`L d p s S x A b Delete`) also work inside an open card, need edit access, and never fire while you type.
+The card keys (`L m d p s S x A b Delete`) also work inside an open card, need edit access, and never fire while you type.
 
 ## Status and known gaps
 Feature status lives in `docs/FEATURES.md`. Not yet complete or verified in a real browser:
@@ -211,7 +214,6 @@ Feature status lives in `docs/FEATURES.md`. Not yet complete or verified in a re
 - PDF export returns print-ready HTML unless `WEAVE_PDF_CMD` points at a PDF tool.
 - The map view is a coordinate plot with OpenStreetMap links, not tiled maps.
 - worker/guest roles behave like other non-admin roles beyond directory visibility and creation rights (neither creates projects or boards; guests cannot manage projects or own boards).
-- Duplicating a card does not yet copy tasks, attachments or custom fields.
 - OIDC is tested end to end against a fake identity provider only, and SMTP against a fake server; neither has been exercised against a real one.
 - Planka's private/shared project type is not implemented.
 - Changing a board's colour does not update the header in other already-open tabs until reload (column colours do update live).
@@ -322,6 +324,7 @@ Environment variables (secrets in env override values stored in the admin UI):
 | `WEAVE_DATA_DIR` | `./data` (`/data` in Docker) | database + uploaded files |
 | `WEAVE_SECRET_KEY` | **required** | signs OIDC state (`openssl rand -hex 32`; keep it stable). It does not encrypt the database: webhook secrets, notification-service URLs and SMTP/OIDC secrets saved in the admin UI are stored in `weave.db` in plaintext, so protect the data volume and backups (or set the secrets via environment variables) |
 | `WEAVE_TRUST_PROXY` | `false` | trust `X-Forwarded-*` |
+| `WEAVE_TIMEZONE` | `TZ` (`time.Local`), else `UTC` | default server IANA time zone (e.g. `America/Chicago`) for calendar days, completed-card buckets and "today" / overdue boundaries. Resolution order: user's personal `timezone` in Settings > Workspace → `WEAVE_TIMEZONE` → container/host `TZ` (`time.Local`) → `UTC` |
 | `WEAVE_SESSION_HOURS` | `24` | session lifetime; also editable as `session.hours` in Admin > Configuration (the env var pins it). When it ends the browser is sent back through the OIDC provider, so the IdP decides whether a fresh sign-in is needed |
 | `WEAVE_SESSION_MAX_IDLE_MINUTES` | `0` (none) | instance-wide upper bound on session idleness, also editable as `session.maxIdleMinutes` in Admin > Configuration. A session idle longer than this ends, even if the user's own auto-logout is longer or unset; the stricter of the two applies |
 | `WEAVE_TEMPLATES_HIDDEN` | empty | built-in board templates to hide from the New board gallery (ids like `builtin:sprint`, one per line, comma separated or a JSON array); also editable as `templates.hidden` in Admin > Configuration. Hidden templates cannot be created from either. Boards that people published as templates are not affected |
@@ -338,11 +341,17 @@ Environment variables (secrets in env override values stored in the admin UI):
 | `WEAVE_RATE_LIMIT_LOGIN` | `20` | sign-in starts per minute per client IP (burst 20), `0` = off. Honours `WEAVE_TRUST_PROXY` for the client IP |
 | `WEAVE_RATE_LIMIT_IP` | `0` (off) | optional per-IP ceiling in requests/second for signed-in traffic as well (burst 10x); leave off when many users share one IP (office NAT, proxy without `WEAVE_TRUST_PROXY`) |
 | `WEAVE_MAX_STREAMS_PER_USER` | `20` | concurrent live-update (`/events`) streams per user, `0` = unlimited; extra ones get `429` |
+| `WEAVE_MAX_PUBLIC_STREAMS_PER_IP` | `3` | concurrent anonymous public project SSE streams per client IP, `0` = unlimited; extra ones get `429` |
+| `WEAVE_MAX_PUBLIC_STREAMS` | `200` | global cap on concurrent anonymous public project SSE streams, `0` = unlimited |
+| `WEAVE_PUBLIC_STREAM_MAX_MINUTES` | `45` | maximum lifetime (minutes, plus small jitter) of one anonymous public project SSE stream, `0` = unlimited |
 | `WEAVE_USER_STORAGE_MB` | `5120` | upload quota per user (sum of the files they attached; links are free), `0` = unlimited. Admins are not exempt; raise it here |
 | `WEAVE_NOTIFY_BLOCK_PRIVATE` | `false` | also refuse notification-service destinations on private networks (RFC 1918, ULA, CGNAT). Loopback, link-local/cloud-metadata and unspecified addresses are always refused |
 | `WEAVE_NOTIFY_ALLOW_HOSTS` | - | comma-separated host names, IPs or CIDRs (`*.corp.example`, `10.9.0.0/16`) that notification services and board owners' webhooks may always use, overriding every block |
 | `WEAVE_WEBHOOK_USER_ALLOW_PRIVATE` | `false` | let webhooks created by board owners (non-admins) reach private networks (RFC 1918, ULA, CGNAT) for LAN receivers; also settable as `webhook.userAllowPrivate` in Admin console > Settings > Webhooks (the env var pins it). Loopback, link-local/cloud metadata, multicast and unspecified addresses stay refused; admin-created webhooks are not restricted |
 | `WEAVE_WEBHOOKS_PER_BOARD` | `20` | webhooks one board may have, `0` = unlimited |
+| `WEAVE_WEBHOOK_WORKERS` | `8` | concurrent workers delivering outbound webhooks (minimum `1`) |
+| `WEAVE_WEBHOOK_QUEUE_SIZE` | `512` | capacity of the bounded outbound webhook ready queue (minimum `1`); drops the oldest queued delivery with a warning when full |
+| `WEAVE_WEBHOOK_RETRY_QUEUE_SIZE` | `WEAVE_WEBHOOK_QUEUE_SIZE` (`512`) | capacity of the bounded delayed-retry queue for failed outbound webhooks (minimum `1`); drops the earliest-due pending retry with a warning when full |
 | `WEAVE_AGENTS_PER_USER` | `50` | agent accounts one person (not an admin) may create, `0` = unlimited |
 | `WEAVE_MAX_API_KEYS` | `50` | personal API keys one person may hold at once, `0` = unlimited |
 | `WEAVE_MCP_UPLOAD_ROOTS` | cwd + OS temp dir | **client side (`weave mcp`)**: OS path list of the directories MCP uploads may read and `saveTo` may write; replaces the defaults. The cwd is never a default root when it is `$HOME` or `/`. Credential/config paths (`.ssh`, `.git`, `.env*`, `*.pem`, Weave's config dir, ...) are refused even inside |

@@ -1,8 +1,11 @@
 package boards
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -468,12 +471,17 @@ func renderPicker(c *web.Ctx, id, kind string) error {
 	}
 	if kind == "members" {
 		assigned := map[string]bool{}
-		if rows, err := c.Env.DB.QueryContext(c.R.Context(), `SELECT user_id FROM card_memberships WHERE card_id=?`, id); err == nil {
+		if rows, err := c.Env.DB.QueryContext(c.R.Context(), `SELECT user_id FROM card_memberships WHERE card_id=?`, id); err != nil {
+			log.Printf("boards quick picker: card_memberships query for card %s: %v", id, err)
+		} else {
 			for rows.Next() {
 				var uid string
 				if rows.Scan(&uid) == nil {
 					assigned[uid] = true
 				}
+			}
+			if err := rows.Err(); err != nil {
+				log.Printf("boards quick picker: card_memberships rows for card %s: %v", id, err)
 			}
 			rows.Close()
 		}
@@ -482,7 +490,9 @@ func renderPicker(c *web.Ctx, id, kind string) error {
 				u.id IN (SELECT user_id FROM board_memberships WHERE board_id=?1 AND user_id IS NOT NULL) OR
 				u.id IN (SELECT gm.user_id FROM user_group_members gm JOIN board_memberships bm ON bm.group_id=gm.group_id WHERE bm.board_id=?1) OR
 				u.id IN (SELECT pm.user_id FROM project_managers pm JOIN boards b ON b.project_id=pm.project_id WHERE b.id=?1))
-			ORDER BY u.name, u.id`, qd.P.Board.ID); err == nil {
+			ORDER BY u.name, u.id`, qd.P.Board.ID); err != nil {
+			log.Printf("boards quick picker: assignable members query for board %s: %v", qd.P.Board.ID, err)
+		} else {
 			for rows.Next() {
 				var m QuickMember
 				if rows.Scan(&m.ID, &m.Name, &m.Username, &m.IsAgent) == nil {
@@ -490,13 +500,18 @@ func renderPicker(c *web.Ctx, id, kind string) error {
 					d.Members = append(d.Members, m)
 				}
 			}
+			if err := rows.Err(); err != nil {
+				log.Printf("boards quick picker: assignable members rows for board %s: %v", qd.P.Board.ID, err)
+			}
 			rows.Close()
 		}
 	}
 	if kind == "place" { // read-only over the cards table, like the tile loader
 		var lat, lng *float64
 		var name *string
-		_ = c.Env.DB.QueryRowContext(c.R.Context(), `SELECT lat,lng,location_name FROM cards WHERE id=?`, id).Scan(&lat, &lng, &name)
+		if err := c.Env.DB.QueryRowContext(c.R.Context(), `SELECT lat,lng,location_name FROM cards WHERE id=?`, id).Scan(&lat, &lng, &name); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("boards quick picker: location query for card %s: %v", id, err)
+		}
 		if lat != nil && lng != nil {
 			d.Lat, d.Lng = fmt.Sprint(*lat), fmt.Sprint(*lng)
 		}

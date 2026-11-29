@@ -353,6 +353,14 @@ func (t *tailBuf) String() string {
 
 // runChild runs the command with the envelope on stdin. Returns the exit code (-1 if it could not start).
 func (a *App) runChild(ctx context.Context, es execSpec, ev Event, timeout time.Duration, stdout, errTail io.Writer) (int, error) {
+	if a.DryRun {
+		cmdStr := es.shell
+		if cmdStr == "" {
+			cmdStr = strings.Join(es.argv, " ")
+		}
+		a.stderrf("[dry-run] skipping exec %q for event %s (card=%s)", cmdStr, ev.Type, ev.CardID())
+		return 0, nil
+	}
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)

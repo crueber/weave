@@ -180,6 +180,13 @@
 {{define "boards_set_sharing"}}{{template "boards_set_sharing_in" .Data}}{{end}}
 {{define "boards_set_sharing_in"}}<section id="set-sharing" class="boards-sec bs-panel{{if eq .Active "sharing"}} is-active{{end}}" data-panel="sharing" aria-labelledby="set-sharing-h">
   <div class="bs-sec-head"><h2 id="set-sharing-h">Sharing &amp; public link</h2>{{template "bs_status" .}}</div>
+  {{if and .Caps.CanShare .ProjectIsPublic}}<div class="bs-callout">
+    <p>This board's project has a public link enabled. By default this board is included in the public project view (standalone board link below is managed separately).</p>
+    {{if .Caps.CanTogglePublicExclude}}<form class="bs-form" data-cap="board-public-exclude" hx-patch="/ui/boards/{{.Board.ID}}" hx-trigger="change" hx-target="#set-sharing" hx-swap="outerHTML">
+      <input type="hidden" name="_section" value="sharing">
+      {{template "bs_toggle" dict "ID" "bs-pub-excl" "Name" "publicExcluded" "Title" "Exclude from public project" "Help" "Keep this board hidden from the project's public link." "On" .Board.PublicExcluded "Off" false}}
+    </form>{{else}}<p class="bs-hint">{{if .Board.PublicExcluded}}This board is excluded from the project's public link. Only project managers can change this setting.{{else}}This board is included in the project's public link. Only project managers can exclude it.{{end}}</p>{{end}}
+  </div>{{end}}
   {{if .Caps.CanShare}}<form class="bs-form" data-cap="board-share" hx-post="/ui/boards/{{.Board.ID}}/public" hx-trigger="change" hx-target="#set-sharing" hx-swap="outerHTML">
     {{template "bs_toggle" dict "ID" "bs-public" "Name" "isPublic" "Title" "Public board" "Help" "Anyone with the link can view this board, read-only, without signing in." "On" .Board.IsPublic "Off" false}}
   </form>

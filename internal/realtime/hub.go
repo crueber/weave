@@ -65,6 +65,32 @@ func (h *Hub) Subscribe(allow func(room string) bool) (<-chan Event, func()) {
 	return ch, func() { h.mu.Lock(); delete(h.subs, ch); h.mu.Unlock() }
 }
 
+// HasAnySubscribers reports whether at least one subscriber is currently attached to the hub.
+func (h *Hub) HasAnySubscribers() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	n := len(h.subs)
+	h.mu.RUnlock()
+	return n > 0
+}
+
+// HasSubscribers reports whether at least one active subscriber accepts room.
+func (h *Hub) HasSubscribers(room string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, allow := range h.subs {
+		if allow(room) {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Hub) Publish(e Event) {
 	if h == nil {
 		return

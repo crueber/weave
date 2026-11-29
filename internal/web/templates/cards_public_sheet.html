@@ -1,0 +1,44 @@
+{{define "title"}}{{.Data.Name}} · {{.Data.Project.Name}} - Weave{{end}}
+{{define "topbar-page"}}{{with .Data}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
+  <li class="crumb-proj"><a href="{{.BasePrefix}}" title="{{.Project.Name}}">{{.Project.Name}}</a></li>
+  <li><a href="{{.BasePrefix}}/boards/{{.BoardID}}" title="{{.BoardName}}">{{.BoardName}}</a></li>
+  <li class="crumb-cur"><span aria-current="page">{{.Name}}</span></li>
+</ol></nav><span class="boards-badge pub-ro-badge">Public &middot; Read-only</span>{{end}}{{end}}
+{{define "page"}}<link rel="stylesheet" href="/static/cards_modal.css"><div class="pub-card-page">{{template "cards_public_sheet_in" .Data}}</div>{{end}}
+
+{{define "cards_public_modal"}}{{template "cards_public_sheet_in" .Data}}{{end}}
+
+{{define "cards_public_sheet_in"}}<article class="pub-card-sheet" aria-labelledby="pub-card-title">
+  <header class="pub-card-head">
+    <div class="pub-card-crumbs">
+      <a href="{{.BasePrefix}}/boards/{{.BoardID}}">{{.BoardName}}</a>
+      {{if .ListName}}<span aria-hidden="true">/</span><span>{{.ListName}}</span>{{end}}
+      {{if .IsClosed}}<span class="pub-pill pub-pill-done">Closed</span>{{end}}
+      {{if .IsArchived}}<span class="pub-pill">Archived</span>{{end}}
+    </div>
+    {{if .InModal}}<button type="button" class="pub-card-close" data-close aria-label="Close card">&times;</button>{{else}}<a class="boards-btn" href="{{.BasePrefix}}/boards/{{.BoardID}}">&larr; Back to board</a>{{end}}
+  </header>
+  {{if .CoverURL}}<div class="pub-card-cover"><img src="{{.CoverURL}}" alt="" loading="lazy"></div>{{end}}
+  <h2 id="pub-card-title" class="pub-card-title">{{.Name}}</h2>
+  {{if or .Labels .DueDate .Members .Location}}
+  <div class="pub-card-meta">
+    {{if .Labels}}<div class="pub-meta-row"><span class="pub-meta-lbl">Labels</span><div class="pub-meta-vals">{{range .Labels}}<span class="pcal-lab cards-color-{{.Color}}">{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span>{{end}}</div></div>{{end}}
+    {{if .DueDate}}<div class="pub-meta-row"><span class="pub-meta-lbl">Due</span><span class="pub-meta-val{{if .DueDone}} is-done{{end}}">{{cards_when .DueDate}}{{if .DueDone}} (completed){{end}}</span></div>{{end}}
+    {{if .ClosedAt}}<div class="pub-meta-row"><span class="pub-meta-lbl">Closed</span><span class="pub-meta-val">{{cards_when .ClosedAt}}</span></div>{{end}}
+    {{if .Location}}<div class="pub-meta-row"><span class="pub-meta-lbl">Location</span><span class="pub-meta-val">{{.Location}}</span></div>{{end}}
+    {{if .Members}}<div class="pub-meta-row"><span class="pub-meta-lbl">Members</span><div class="pub-meta-vals">{{range .Members}}<span class="pub-member-chip">{{if .IsAgent}}{{template "auth_robot"}}{{else if or .Anon (not .ID)}}<span class="avatar avatar-sm avatar-ph" aria-hidden="true">?</span>{{else}}<img class="avatar avatar-sm" src="{{$.BasePrefix}}/avatars/{{.ID}}" alt="" width="20" height="20" loading="lazy">{{end}}<span>{{.Name}}</span></span>{{end}}</div></div>{{end}}
+  </div>
+  {{end}}
+  {{if .Full}}
+    {{if .DescHTML}}<section class="pub-card-sec"><h3>Description</h3><div class="cards-md">{{.DescHTML}}</div></section>{{end}}
+    {{if .TaskLists}}<section class="pub-card-sec"><h3>Checklists</h3>{{range .TaskLists}}<div class="pub-tasklist"><h4>{{.Name}}</h4><ul>{{range .Tasks}}<li{{if .IsCompleted}} class="is-done"{{end}}><input type="checkbox" disabled{{if .IsCompleted}} checked{{end}} aria-label="{{.Name}}"><span>{{.Name}}</span></li>{{end}}</ul></div>{{end}}</section>{{end}}
+    {{if .Fields}}<section class="pub-card-sec"><h3>Custom fields</h3><dl class="pub-fields">{{range .Fields}}<dt>{{if .Group}}{{.Group}} &middot; {{end}}{{.Name}}</dt><dd>{{.Value}}</dd>{{end}}</dl></section>{{end}}
+    {{if .Attachments}}<section class="pub-card-sec"><h3>Attachments</h3><ul class="pub-atts">{{range .Attachments}}<li>{{if .ThumbnailURL}}<img class="pub-att-thumb" src="{{.ThumbnailURL}}" alt="" loading="lazy">{{end}}{{if eq .Type "link"}}{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>{{else}}<span>{{.Name}}</span>{{end}}{{else}}<a href="{{.DownloadURL}}" download>{{.Name}}</a>{{end}}</li>{{end}}</ul></section>{{end}}
+    {{if .Comments}}<section class="pub-card-sec"><h3>Comments ({{len .Comments}})</h3><ul class="pub-comments">{{range .Comments}}<li class="pub-comment">
+      <div class="pub-comment-head">{{if .IsAgent}}{{template "auth_robot"}}{{else if or .AuthorAnon (not .AuthorID)}}<span class="avatar avatar-sm avatar-ph" aria-hidden="true">?</span>{{else}}<img class="avatar avatar-sm" src="{{$.BasePrefix}}/avatars/{{.AuthorID}}" alt="" width="22" height="22" loading="lazy">{{end}}<b>{{.AuthorName}}</b><time datetime="{{.CreatedAt}}">{{cards_when .CreatedAt}}</time></div>
+      <div class="cards-md">{{.BodyHTML}}</div>
+    </li>{{end}}</ul></section>{{end}}
+  {{else}}
+  <p class="pub-summary-note">This project is shared in <b>Summary only</b> mode. Full card descriptions, checklists, comments, and attachments are hidden.</p>
+  {{end}}
+</article>{{end}}

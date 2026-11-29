@@ -17,6 +17,7 @@ import (
 	"github.com/crueber/weave/internal/config"
 	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/domain/auth"
+	"github.com/crueber/weave/internal/domain/notify"
 	"github.com/crueber/weave/internal/realtime"
 	"github.com/crueber/weave/internal/server"
 
@@ -117,6 +118,7 @@ func serve() error {
 		signal.Stop(sigCh)
 		stopStreams()
 		<-shutdownDone
+		notify.ShutdownWebhooks()
 	}()
 	fmt.Println("weave listening on", cfg.Addr)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {

@@ -442,13 +442,33 @@ func init() {
 
 	ops.Register(ops.Op{Name: "group.delete", Summary: "Delete a user group (admin); board memberships of the group go with it", Method: "DELETE", Path: "/user-groups/{id}", Auth: ops.AuthAdmin, UI: "POST /ui/admin/groups/{id}/delete"},
 		func(e *ops.Env, in GroupIDIn) (OKOut, error) {
-			r, err := e.DB.ExecContext(e.Ctx, `DELETE FROM user_groups WHERE id=?`, in.ID)
+			var au AuditEntry
+			err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+				var gName string
+				if err := tx.QueryRowContext(e.Ctx, `SELECT name FROM user_groups WHERE id=?`, in.ID).Scan(&gName); err != nil {
+					if err == sql.ErrNoRows {
+						return ops.NotFound("group")
+					}
+					return err
+				}
+				var memberCount int
+				_ = tx.QueryRowContext(e.Ctx, `SELECT COUNT(*) FROM user_group_members WHERE group_id=?`, in.ID).Scan(&memberCount)
+				r, err := tx.ExecContext(e.Ctx, `DELETE FROM user_groups WHERE id=?`, in.ID)
+				if err != nil {
+					return err
+				}
+				if n, _ := r.RowsAffected(); n == 0 {
+					return ops.NotFound("group")
+				}
+				au = AuditEntry{Action: AuditGroupDelete, TargetKind: "group", TargetID: in.ID, TargetName: gName,
+					Details: map[string]any{"memberCount": memberCount}, Source: auditSource(e)}
+				auditActor(e.Ctx, tx, e.User, &au)
+				return writeAudit(e.Ctx, tx, &au)
+			})
 			if err != nil {
 				return OKOut{}, err
 			}
-			if n, _ := r.RowsAffected(); n == 0 {
-				return OKOut{}, ops.NotFound("group")
-			}
+			logAudit(au)
 			e.Hub.Publish(realtime.Event{Name: "group.deleted", Room: "global", Data: map[string]any{"id": in.ID}})
 			return OKOut{true}, nil
 		})
@@ -481,13 +501,28 @@ func init() {
 
 	ops.Register(ops.Op{Name: "group.member.remove", Summary: "Remove a user from a group (admin)", Method: "DELETE", Path: "/user-groups/{id}/members/{userId}", Auth: ops.AuthAdmin, UI: "POST /ui/admin/groups/{id}/members/{userId}/remove"},
 		func(e *ops.Env, in GroupMemberIn) (*Group, error) {
-			r, err := e.DB.ExecContext(e.Ctx, `DELETE FROM user_group_members WHERE group_id=? AND user_id=?`, in.ID, in.UserID)
+			var au AuditEntry
+			err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+				var gName, uName, uEmail string
+				var uAgent bool
+				_ = tx.QueryRowContext(e.Ctx, `SELECT name FROM user_groups WHERE id=?`, in.ID).Scan(&gName)
+				_ = tx.QueryRowContext(e.Ctx, `SELECT name,email,is_agent FROM users WHERE id=?`, in.UserID).Scan(&uName, &uEmail, &uAgent)
+				r, err := tx.ExecContext(e.Ctx, `DELETE FROM user_group_members WHERE group_id=? AND user_id=?`, in.ID, in.UserID)
+				if err != nil {
+					return err
+				}
+				if n, _ := r.RowsAffected(); n == 0 {
+					return ops.NotFound("group member")
+				}
+				au = AuditEntry{Action: AuditGroupMemberRemove, TargetKind: map[bool]string{true: "agent", false: "user"}[uAgent], TargetID: in.UserID, TargetName: uName, TargetEmail: uEmail,
+					Details: map[string]any{"groupId": in.ID, "groupName": gName, "self": e.User != nil && e.User.UserID == in.UserID}, Source: auditSource(e)}
+				auditActor(e.Ctx, tx, e.User, &au)
+				return writeAudit(e.Ctx, tx, &au)
+			})
 			if err != nil {
 				return nil, err
 			}
-			if n, _ := r.RowsAffected(); n == 0 {
-				return nil, ops.NotFound("group member")
-			}
+			logAudit(au)
 			e.Hub.Publish(realtime.Event{Name: "group.updated", Room: "global", Data: map[string]any{"id": in.ID}})
 			return ops.Typed[*Group](e, "group.get", GroupIDIn{ID: in.ID})
 		})

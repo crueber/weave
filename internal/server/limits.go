@@ -24,7 +24,7 @@ import (
 //	WEAVE_RATE_LIMIT_SEARCH   search requests per minute (default 300, burst 30)
 //	WEAVE_RATE_LIMIT_HEAVY    exports, board import, bulk archive restore/delete, notification-service and webhook tests/redeliveries per minute (default 60, burst 15)
 //	WEAVE_RATE_LIMIT_IP       optional per-IP ceiling (requests/second) on top of the per-principal buckets (default off: offices share one IP)
-//	WEAVE_RATE_LIMIT_LOGIN    sign-in starts per minute per client IP (default 20, burst 20)
+//	WEAVE_RATE_LIMIT_LOGIN    sign-in starts and callbacks per minute per client IP (default 20, burst 20)
 //	WEAVE_MAX_STREAMS_PER_USER  concurrent /events streams per user (default 20)
 type limits struct {
 	rate, burst float64 // per second / bucket size; rate 0 = off
@@ -33,12 +33,17 @@ type limits struct {
 	heavy       perMin
 	login       perMin
 	maxStreams  int
+	maxPubPerIP int
+	maxPubTotal int
+	pubMaxMins  int
 	trustProxy  bool
 	mu          sync.Mutex
 	buckets     map[string]*bucket
 	lastPrune   time.Time
 	streamMu    sync.Mutex
 	streams     map[string]int
+	pubByIP     map[string]int
+	pubTotal    int
 	now         func() time.Time
 }
 
@@ -64,9 +69,12 @@ func loadLimits(trustProxy bool) *limits {
 		rate: envNum("WEAVE_RATE_LIMIT", 20), burst: envNum("WEAVE_RATE_BURST", 200), ipRate: envNum("WEAVE_RATE_LIMIT_IP", 0),
 		search:     perMin{envNum("WEAVE_RATE_LIMIT_SEARCH", 300), 30},
 		heavy:      perMin{envNum("WEAVE_RATE_LIMIT_HEAVY", 60), 15},
-		login:      perMin{envNum("WEAVE_RATE_LIMIT_LOGIN", 20), 20},
-		maxStreams: int(envNum("WEAVE_MAX_STREAMS_PER_USER", 20)),
-		trustProxy: trustProxy, buckets: map[string]*bucket{}, streams: map[string]int{}, now: time.Now,
+		login:       perMin{envNum("WEAVE_RATE_LIMIT_LOGIN", 20), 20},
+		maxStreams:  int(envNum("WEAVE_MAX_STREAMS_PER_USER", 20)),
+		maxPubPerIP: int(envNum("WEAVE_MAX_PUBLIC_STREAMS_PER_IP", 3)),
+		maxPubTotal: int(envNum("WEAVE_MAX_PUBLIC_STREAMS", 200)),
+		pubMaxMins:  int(envNum("WEAVE_PUBLIC_STREAM_MAX_MINUTES", 45)),
+		trustProxy:  trustProxy, buckets: map[string]*bucket{}, streams: map[string]int{}, pubByIP: map[string]int{}, now: time.Now,
 	}
 	if l.burst < 1 {
 		l.burst = 1
@@ -176,7 +184,7 @@ func isArchiveBulk(path string) bool {
 func classify(r *http.Request) routeClass {
 	p := strings.TrimPrefix(r.URL.Path, "/api/v1")
 	switch {
-	case p == "/auth/oidc/login" || p == "/auth/oidc/authorize": // sign-in starts only
+	case p == "/auth/oidc/login" || p == "/auth/oidc/authorize" || p == "/auth/oidc/callback": // sign-in starts and callbacks
 		return classLogin
 	case r.Method == http.MethodGet && (p == "/search" || p == "/ui/search"):
 		return classSearch
@@ -293,4 +301,29 @@ func tooManyStreams(w http.ResponseWriter, max int) {
 	w.Header().Set("Retry-After", "5")
 	apiErr(w, &ops.Error{Status: http.StatusTooManyRequests, Code: "too_many_streams",
 		Msg: fmt.Sprintf("too many live-update streams open for this user (limit %d): close other tabs or clients; the limit is WEAVE_MAX_STREAMS_PER_USER", max)})
+}
+
+// acquirePublicStream reserves one anonymous public project SSE slot (per IP and global).
+func (l *limits) acquirePublicStream(ip string) (release func(), ok bool) {
+	l.streamMu.Lock()
+	defer l.streamMu.Unlock()
+	if l.maxPubTotal > 0 && l.pubTotal >= l.maxPubTotal {
+		return nil, false
+	}
+	if l.maxPubPerIP > 0 && l.pubByIP[ip] >= l.maxPubPerIP {
+		return nil, false
+	}
+	l.pubTotal++
+	l.pubByIP[ip]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.streamMu.Lock()
+			defer l.streamMu.Unlock()
+			l.pubTotal--
+			if l.pubByIP[ip]--; l.pubByIP[ip] <= 0 {
+				delete(l.pubByIP, ip)
+			}
+		})
+	}, true
 }

@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"database/sql"
-	"log"
 
 	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/ops"
@@ -12,9 +11,9 @@ import (
 // An account is bound to its first SSO identity (issuer|sub). RelinkIdentity is the only way
 // to detach it: the next SSO login whose e-mail matches then binds the new identity.
 
-// RelinkIdentity clears the stored identity of the user (by id, or by e-mail when id is empty), ends their sessions
-// and writes the audit row (actor: the caller, nil for the host command; source ui|api|host), all in one transaction.
-// It reports the audit entry and whether a user matched.
+// RelinkIdentity clears the stored identity of the user (by id, or by e-mail when id is empty), ends their sessions,
+// revokes their API keys and writes the audit row (actor: the caller, nil for the host command; source ui|api|host),
+// all in one transaction. It reports the audit entry and whether a user matched.
 func RelinkIdentity(ctx context.Context, d *db.DB, userID, email string, actor *ops.Principal, source string) (AuditEntry, bool, error) {
 	au := AuditEntry{Action: AuditUserRelink, TargetKind: "user", Source: source}
 	found := false
@@ -33,13 +32,18 @@ func RelinkIdentity(ctx context.Context, d *db.DB, userID, email string, actor *
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET oidc_sub=NULL,updated_at=? WHERE id=?`, db.Now(), au.TargetID); err != nil {
 			return err
 		}
-		// the old identity must not keep a live session either
+		// the old identity must not keep a live session or API key
 		r, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=?`, au.TargetID)
 		if err != nil {
 			return err
 		}
 		n, _ := r.RowsAffected()
-		au.Details = map[string]any{"sessionsEnded": n}
+		kr, err := tx.ExecContext(ctx, `DELETE FROM api_keys WHERE user_id=?`, au.TargetID)
+		if err != nil {
+			return err
+		}
+		kn, _ := kr.RowsAffected()
+		au.Details = map[string]any{"sessionsEnded": n, "apiKeysRevoked": kn}
 		auditActor(ctx, tx, actor, &au)
 		return writeAudit(ctx, tx, &au)
 	})
@@ -67,7 +71,7 @@ func RelinkByEmail(ctx context.Context, d *db.DB, email string) error {
 }
 
 func init() {
-	ops.Register(ops.Op{Name: "user.relink", Summary: "Unlink a user's SSO identity so the next SSO login with their e-mail binds a (new) identity; ends their sessions", Method: "POST", Path: "/users/{id}/relink", Auth: ops.AuthAdmin, UI: "POST /ui/admin/users/{id}/relink"},
+	ops.Register(ops.Op{Name: "user.relink", Summary: "Unlink a user's SSO identity so the next SSO login with their e-mail binds a (new) identity; ends their sessions and revokes their API keys", Method: "POST", Path: "/users/{id}/relink", Auth: ops.AuthAdmin, Destructive: true, UI: "POST /ui/admin/users/{id}/relink"},
 		func(e *ops.Env, in IDIn) (*User, error) {
 			u, err := loadUser(e, in.ID)
 			if err != nil {
@@ -87,16 +91,40 @@ func init() {
 			return loadUser(e, u.ID)
 		})
 
-	ops.Register(ops.Op{Name: "user.sessions.revokeAll", Summary: "Sign a user out everywhere: revoke all of their sessions", Method: "POST", Path: "/users/{id}/sessions/revoke-all", Auth: ops.AuthAdmin, UI: "POST /ui/admin/users/{id}/sessions/revoke-all"},
+	ops.Register(ops.Op{Name: "user.sessions.revokeAll", Summary: "Sign a user out everywhere: revoke all of their sessions", Method: "POST", Path: "/users/{id}/sessions/revoke-all", Auth: ops.AuthAdmin, Destructive: true, UI: "POST /ui/admin/users/{id}/sessions/revoke-all"},
 		func(e *ops.Env, in IDIn) (OKOut, error) {
 			u, err := loadUser(e, in.ID)
 			if err != nil {
 				return OKOut{}, err
 			}
-			if _, err := e.DB.ExecContext(e.Ctx, `DELETE FROM sessions WHERE user_id=?`, u.ID); err != nil {
+			var au AuditEntry
+			err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+				var name, email string
+				var isAgent bool
+				if err := tx.QueryRowContext(e.Ctx, `SELECT name,email,is_agent FROM users WHERE id=? AND deleted_at IS NULL`, u.ID).Scan(&name, &email, &isAgent); err != nil {
+					if db.IsNoRows(err) {
+						return ops.NotFound("user")
+					}
+					return err
+				}
+				r, err := tx.ExecContext(e.Ctx, `DELETE FROM sessions WHERE user_id=?`, u.ID)
+				if err != nil {
+					return err
+				}
+				n, _ := r.RowsAffected()
+				kind := "user"
+				if isAgent {
+					kind = "agent"
+				}
+				au = AuditEntry{Action: AuditUserSessionsRevokeAll, TargetKind: kind, TargetID: u.ID, TargetName: name, TargetEmail: email,
+					Details: map[string]any{"sessionsEnded": n}, Source: auditSource(e)}
+				auditActor(e.Ctx, tx, e.User, &au)
+				return writeAudit(e.Ctx, tx, &au)
+			})
+			if err != nil {
 				return OKOut{}, err
 			}
-			log.Printf("auth: AUDIT all sessions of user %s (%s) revoked by admin %s", u.ID, u.Email, e.User.UserID)
+			logAudit(au)
 			return OKOut{true}, nil
 		})
 }

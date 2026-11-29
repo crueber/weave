@@ -74,7 +74,7 @@
 {{if not $d.Comments.CanComment}}<p class="x-muted">You do not have permission to comment.</p>{{end}}
 {{range $c := $d.Comments.Items}}
 <article class="x-comment">
-  <span class="x-avatar" aria-hidden="true">{{xInitial $c.UserName}}</span>
+  <span class="x-avatar" aria-hidden="true">{{if and $c.UserID (ne (deref $c.UserID) "")}}{{xInitial $c.UserName}}{{else}}?{{end}}</span>
   <div class="x-cbody">
     <header class="x-chead"><strong>{{if $c.UserName}}{{deref $c.UserName}}{{else}}Deleted user{{end}}</strong>
       <span class="x-muted" title="{{xDate $c.CreatedAt}}">{{xAgo $c.CreatedAt}}{{if $c.UpdatedAt}} (edited){{end}}</span>
@@ -218,7 +218,7 @@
 <div class="x-sec x-act" id="x-activity" data-sec="activity" hx-target="this" hx-swap="outerHTML">
 <h3 class="sr-only">Activity</h3>
 <ul class="x-activity">
-{{range $a := $d.Actions}}<li><span class="x-avatar x-avatar-sm" aria-hidden="true">{{xInitial $a.UserName}}</span><span class="x-atext"><strong>{{if $a.UserName}}{{deref $a.UserName}}{{else}}Someone{{end}}</strong> {{xAction $a}} <span class="x-muted" title="{{xDate $a.CreatedAt}}">{{xAgo $a.CreatedAt}}</span></span></li>
+{{range $a := $d.Actions}}<li><span class="x-avatar x-avatar-sm" aria-hidden="true">{{if and $a.UserID (ne (deref $a.UserID) "")}}{{xInitial $a.UserName}}{{else}}?{{end}}</span><span class="x-atext"><strong>{{if $a.UserName}}{{deref $a.UserName}}{{else}}Someone{{end}}</strong> {{xAction $a}} <span class="x-muted" title="{{xDate $a.CreatedAt}}">{{xAgo $a.CreatedAt}}</span></span></li>
 {{else}}<li class="x-muted">No activity yet.</li>{{end}}
 </ul>
 {{if $d.HasMore}}<button class="x-more-btn" hx-get="/ui/cards/{{$d.CardID}}/activity?limit={{$d.NextLimit}}">Show more</button>{{end}}
@@ -228,7 +228,7 @@
 <div class="x-sec" id="x-board-activity" hx-target="this" hx-swap="outerHTML">
 <h3>Board activity</h3>
 <ul class="x-activity">
-{{range $a := $d.Actions}}<li><span class="x-avatar">{{xInitial $a.UserName}}</span> <strong>{{if $a.UserName}}{{deref $a.UserName}}{{else}}Someone{{end}}</strong> {{xAction $a}}{{if $a.CardName}} on <a href="/cards/{{deref $a.CardID}}">{{deref $a.CardName}}</a>{{end}} <span class="x-muted">{{xDate $a.CreatedAt}}</span></li>
+{{range $a := $d.Actions}}<li><span class="x-avatar">{{if and $a.UserID (ne (deref $a.UserID) "")}}{{xInitial $a.UserName}}{{else}}?{{end}}</span> <strong>{{if $a.UserName}}{{deref $a.UserName}}{{else}}Someone{{end}}</strong> {{xAction $a}}{{if $a.CardName}} on <a href="/cards/{{deref $a.CardID}}">{{deref $a.CardName}}</a>{{end}} <span class="x-muted">{{xDate $a.CreatedAt}}</span></li>
 {{else}}<li class="x-muted">No activity yet.</li>{{end}}
 </ul>
 {{if $d.HasMore}}<button hx-get="/ui/boards/{{$d.BoardID}}/activity?limit={{$d.NextLimit}}">Show more</button>{{end}}

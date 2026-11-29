@@ -65,10 +65,15 @@ func init() {
 	})
 	ops.Register(ops.Op{Name: "card.edit.list", Summary: "Who is editing which fields of a card", Method: "GET", Path: "/cards/{id}/editing",
 		UI: "GET /ui/cards/{id}/editing"}, func(e *ops.Env, in IDIn) (EditListOut, error) {
-		if _, err := viewCard(e, in.ID); err != nil {
+		a, err := authz.CardAccessFor(e, in.ID, "")
+		if err != nil {
 			return EditListOut{}, err
 		}
-		return EditListOut{editors(e, in.ID)}, nil
+		list := editors(e, in.ID)
+		if !isCardMember(e, a) {
+			list = redactPublicEditors(e, list)
+		}
+		return EditListOut{list}, nil
 	})
 }
 

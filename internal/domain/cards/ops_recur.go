@@ -212,9 +212,9 @@ func spawnNextAt(e *ops.Env, cardID string, now time.Time) (string, error) {
 	var newID string
 	var landed boards.LandResult
 	var claimed bool
-	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+	err = runCloneTxEnv(e, func(ce *ops.Env, tx *sql.Tx) error {
 		claimed = false
-		res, err := tx.ExecContext(e.Ctx, `UPDATE cards SET recurrence=NULL,updated_at=? WHERE id=? AND recurrence IS NOT NULL`, db.Now(), cardID)
+		res, err := tx.ExecContext(ce.Ctx, `UPDATE cards SET recurrence=NULL,updated_at=? WHERE id=? AND recurrence IS NOT NULL`, db.Now(), cardID)
 		if err != nil {
 			return err
 		}
@@ -239,23 +239,23 @@ func spawnNextAt(e *ops.Env, cardID string, now time.Time) (string, error) {
 		}
 		list := src.ListID
 		if r.ListID != "" {
-			if b, t, err := listRef(e.Ctx, tx, r.ListID); err == nil && b == src.BoardID && (t == "active" || t == "closed") {
+			if b, t, err := listRef(ce.Ctx, tx, r.ListID); err == nil && b == src.BoardID && (t == "active" || t == "closed") {
 				list = r.ListID
 			}
-		} else if _, t, _ := listRef(e.Ctx, tx, src.ListID); t != "active" && t != "closed" {
-			if l, _ := firstListQ(e.Ctx, tx, src.BoardID, "active"); l != "" {
+		} else if _, t, _ := listRef(ce.Ctx, tx, src.ListID); t != "active" && t != "closed" {
+			if l, _ := firstListQ(ce.Ctx, tx, src.BoardID, "active"); l != "" {
 				list = l
 			}
 		}
 		due := next.Format(time.RFC3339)
-		pos, err := positionFor(e.Ctx, tx, list, "", "", "", nil)
+		pos, err := positionFor(ce.Ctx, tx, list, "", "", "", nil)
 		if err != nil {
 			return err
 		}
 		// the series belongs to every board the card is on: the next occurrence is placed on each of them, in the same
 		// column when it is still an open column, else that board's first open column (a board with none is skipped)
 		var also []boards.Landing
-		pls, err := placementsTx(e.Ctx, tx, cardID)
+		pls, err := placementsTx(ce.Ctx, tx, cardID)
 		if err != nil {
 			return err
 		}
@@ -265,13 +265,13 @@ func spawnNextAt(e *ops.Env, cardID string, now time.Time) (string, error) {
 			}
 			l := p.List
 			if p.ListType != "active" {
-				l, _ = firstListQ(e.Ctx, tx, p.Board, "active")
+				l, _ = firstListQ(ce.Ctx, tx, p.Board, "active")
 			}
 			if l != "" {
 				also = append(also, boards.Landing{ListID: l})
 			}
 		}
-		newID, landed, err = cloneCard(e, tx, src, cloneOpts{Name: src.Name, ListID: list, Position: pos, DueDate: &due, Recurrence: rec, Also: also})
+		newID, landed, err = cloneCard(ce, tx, src, cloneOpts{Name: src.Name, ListID: list, Position: pos, DueDate: &due, Recurrence: rec, Also: also})
 		return err
 	})
 	if err != nil || !claimed {

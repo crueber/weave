@@ -16,6 +16,7 @@ import (
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/config"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/events"
 	"github.com/crueber/weave/internal/ops"
@@ -335,6 +336,9 @@ func cardArchiveList(e *ops.Env, in ArchiveListIn) (ArchiveListOut, error) {
 	if f.MemberID, err = resolveArchiveMemberID(e, f.MemberID); err != nil {
 		return ArchiveListOut{}, err
 	}
+	if !authz.IsBoardMember(e, in.BoardID) && f.MemberID != "" && isAnonymousPublicUser(e, f.MemberID) {
+		return ArchiveListOut{Items: []ArchiveListItem{}, Total: 0}, nil
+	}
 	fp := archiveFingerprint{BoardID: in.BoardID, Kind: kind, Filter: f, Sort: sortBy, Dir: dir}
 	fingerprint := fp.sum()
 	var cursor archiveCursor
@@ -491,17 +495,25 @@ func loadArchiveRelations(e *ops.Env, boardID string, ids []string) (map[string]
 		return nil, nil, nil, err
 	}
 	lrows.Close()
-	mrows, err := e.DB.QueryContext(e.Ctx, `SELECT cm.card_id,u.id,u.name,u.is_agent FROM card_memberships cm JOIN users u ON u.id=cm.user_id
+	publicViewer := !authz.IsBoardMember(e, boardID)
+	mrows, err := e.DB.QueryContext(e.Ctx, `SELECT cm.card_id,u.id,u.name,u.is_agent,COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,'') FROM card_memberships cm JOIN users u ON u.id=cm.user_id
 		WHERE cm.card_id IN (`+ph+`) ORDER BY cm.card_id,u.name,u.id`, args...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for mrows.Next() {
-		var card string
+		var card, mode, alias string
 		var m Member
-		if err := mrows.Scan(&card, &m.ID, &m.Name, &m.IsAgent); err != nil {
+		if err := mrows.Scan(&card, &m.ID, &m.Name, &m.IsAgent, &mode, &alias); err != nil {
 			mrows.Close()
 			return nil, nil, nil, err
+		}
+		if publicViewer && !m.IsAgent {
+			shown, anon := auth.PublicIdentity(m.Name, mode, alias)
+			m.Name = shown
+			if anon {
+				m.ID = ""
+			}
 		}
 		members[card] = append(members[card], m)
 	}
@@ -731,8 +743,8 @@ func archivePlacementOnBoard(ctx context.Context, q querier, cardID, boardID str
 		args = append(args, k)
 	}
 	var n int
-	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM card_placements p JOIN lists l ON l.id=p.list_id AND l.board_id=p.board_id
-		WHERE p.card_id=? AND p.board_id=? AND l.type IN (`+ph+`)`, args...).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM card_placements p JOIN lists l ON l.id=p.list_id AND l.board_id=p.board_id JOIN cards c ON c.id=p.card_id
+		WHERE p.card_id=? AND p.board_id=? AND l.type IN (`+ph+`) AND c.is_draft=0 AND c.is_template=0`, args...).Scan(&n)
 	return n > 0, err
 }
 
@@ -828,14 +840,8 @@ func preflightArchiveRestore(e *ops.Env, boardID string, ids []string) error {
 		}
 		for _, id := range chunk {
 			c := byCard[id]
-			if c == nil || !c.Candidate {
-				continue // selected ids that are not candidates are counted as skipped by the write transaction
-			}
-			if c.Template {
-				return ops.Invalid("templates cannot be moved")
-			}
-			if c.Draft {
-				return ops.Invalid("publish the draft before moving it")
+			if c == nil || !c.Candidate || c.Draft || c.Template {
+				continue // selected ids that are not candidates (including drafts/templates) are counted as skipped by the write transaction
 			}
 			for _, p := range c.Places {
 				if p.ListType != "archive" && p.ListType != "trash" {
@@ -851,10 +857,9 @@ func preflightArchiveRestore(e *ops.Env, boardID string, ids []string) error {
 					return err
 				}
 				if target == "" {
-					if p.Board == boardID {
-						return ops.Invalid("board has no active list to restore into")
-					}
-					return ops.Invalid("a board the card is on has no active list to restore into")
+					// Use a single unified message regardless of which placement lacks an active column so hidden
+					// placements on other boards are never disclosed.
+					return ops.Invalid("board has no active list to restore into")
 				}
 			}
 		}

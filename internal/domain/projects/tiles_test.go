@@ -104,6 +104,27 @@ func TestNewTileConditionalParts(t *testing.T) {
 	}
 }
 
+func TestNewProjectPulse(t *testing.T) {
+	now := time.Now()
+	if pp := newProjectPulse(boards.ProjectPulse{Boards: 2, Activity7d: make([]int, 7)}, now); pp != nil {
+		t.Fatalf("empty project should return nil pulse, got %+v", pp)
+	}
+	pp := newProjectPulse(boards.ProjectPulse{
+		Boards: 3, Open: 8, Done: 12, Closed7d: 5, Overdue: 2, DueSoon: 3, Claimed: 1, Listening: 2,
+		Members: 7, MemberSample: []boards.StatMember{{ID: "u1"}, {ID: "u2"}, {ID: "u3"}, {ID: "u4"}, {ID: "u5"}},
+		Activity7d:     []int{0, 2, 0, 5, 3, 1, 10},
+		LastActivityAt: now.Add(-30 * time.Minute).UTC().Format(time.RFC3339),
+	}, now)
+	if pp == nil || pp.CompletePct != 60 || pp.DoneWidth != "--w:60%" || pp.OpenWidth != "--w:40%" || pp.MoreMembers != 2 || pp.SparkTotal != 21 || pp.Ago != "30m ago" {
+		t.Fatalf("unexpected project pulse: %+v", pp)
+	}
+	for _, want := range []string{"3 boards", "8 open cards", "12 done (60%)", "5 closed in the last 7 days", "2 overdue", "3 due this week", "1 card claimed", "2 agents listening", "7 members", "21 changes in the last 7 days", "active 30 minutes ago"} {
+		if !strings.Contains(pp.Summary, want) {
+			t.Errorf("project pulse summary missing %q: %s", want, pp.Summary)
+		}
+	}
+}
+
 func TestTileCSS(t *testing.T) {
 	b, err := os.ReadFile("../../web/static/projects_ui.css")
 	if err != nil {

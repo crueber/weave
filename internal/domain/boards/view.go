@@ -89,6 +89,7 @@ type TileLabel struct{ ID, Name, Color string }
 type TileMember struct {
 	ID, Name, Avatar string
 	IsAgent          bool
+	Anon             bool
 }
 
 // Column is a list with its (filtered) cards.
@@ -150,7 +151,21 @@ type PageData struct {
 	HasInbox    bool    // the caller sees this board's Inbox (inbox.go: showInbox)
 	Drafts      []Draft // the Inbox, oldest first (never filtered, never counted in NoCards)
 
+	// Public project microsite fields (empty on normal boards and standalone /public/{boardToken}).
+	PublicProjectPrefix string
+	PublicProjectName   string
+	PublicProjectLevel  string // summary | full
+	PublicBoardLinks    []PublicBoardLink
+	PublicCardURLPrefix string // "{prefix}/boards/{boardId}/cards/"
+	CoverURLPrefix      string // "{prefix}/boards/{boardId}/cards"
+	AvatarURLPrefix     string // "{prefix}/avatars/"
+
 	showValues url.Values // original query, used by the Show links without losing archive facets
+}
+
+type PublicBoardLink struct {
+	ID, Name string
+	Active   bool
 }
 
 const (
@@ -247,9 +262,22 @@ func addCardPattern() string {
 	return strings.TrimPrefix(o.UI, "POST ")
 }
 
+type pageOpts struct {
+	readOnly      bool
+	publicPrivacy bool // apply per-user public_name_mode/public_display_name redaction before filtering
+	stripDesc     bool // clear t.desc before filtering so ?q= cannot oracle hidden descriptions
+	summaryOnly   bool // strip summary-hidden tile metadata (comments, tasks, attachments, location)
+}
+
 // loadPage assembles a board's page data using the caller's permissions, reusing the lists, labels,
 // members and watch state already loaded into d by board.get / board.public.get.
 func loadPage(e *ops.Env, d BoardDetail, v url.Values, readOnly bool) (*PageData, error) {
+	publicPrivacy := readOnly || !authz.IsBoardMember(e, d.Board.ID)
+	return loadPageWith(e, d, v, pageOpts{readOnly: readOnly, publicPrivacy: publicPrivacy, stripDesc: readOnly})
+}
+
+func loadPageWith(e *ops.Env, d BoardDetail, v url.Values, opts pageOpts) (*PageData, error) {
+	readOnly := opts.readOnly
 	b := d.Board
 	caps := authz.Board(e, b.ID)
 	if readOnly {
@@ -294,7 +322,9 @@ func loadPage(e *ops.Env, d BoardDetail, v url.Values, readOnly bool) (*PageData
 	if !readOnly {
 		pd.LiveBoardID = b.ID
 		_ = e.DB.QueryRowContext(e.Ctx, `SELECT name FROM projects WHERE id=?`, b.ProjectID).Scan(&pd.ProjectName)
-		pd.Members = d.Members
+		if !opts.publicPrivacy {
+			pd.Members = d.Members
+		}
 		if pd.Saved, err = filtersOf(e, b.ID); err != nil {
 			return nil, err
 		}
@@ -332,8 +362,13 @@ func loadPage(e *ops.Env, d BoardDetail, v url.Values, readOnly bool) (*PageData
 	if err != nil {
 		return nil, err
 	}
+	// Apply public privacy redaction and summary/description stripping BEFORE filtering
+	// so ?q= and ?member= cannot oracle hidden descriptions or anonymous/aliased real identities.
+	if opts.publicPrivacy {
+		applyPublicPrivacy(e, tiles, cols, opts.stripDesc, opts.summaryOnly)
+	}
 	me := ""
-	if e.User != nil {
+	if !readOnly && e.User != nil {
 		me = e.User.UserID
 	}
 	now := time.Now()
@@ -409,12 +444,14 @@ func (f Filter) match(t Tile, me string, now time.Time) bool {
 			case "none":
 				ok = ok || len(t.Members) == 0
 			case "me":
-				for _, m := range t.Members {
-					ok = ok || m.ID == me
+				if me != "" {
+					for _, m := range t.Members {
+						ok = ok || m.ID == me
+					}
 				}
 			default:
 				for _, m := range t.Members {
-					ok = ok || m.ID == want
+					ok = ok || (m.ID != "" && m.ID == want)
 				}
 			}
 		}

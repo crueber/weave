@@ -32,13 +32,25 @@ import (
 
 // Audit actions.
 const (
-	AuditAgentRotateKey = "agent.rotateKey"
-	AuditAPIKeyRevoke   = "apikey.revoke"
-	AuditGroupMemberAdd = "group.member.add"
-	AuditUserRelink     = "user.relink"
+	AuditAgentCreate           = "agent.create"
+	AuditAgentRotateKey        = "agent.rotateKey"
+	AuditAPIKeyRevoke          = "apikey.revoke"
+	AuditGroupMemberAdd        = "group.member.add"
+	AuditGroupMemberRemove     = "group.member.remove"
+	AuditGroupDelete           = "group.delete"
+	AuditUserRelink            = "user.relink"
+	AuditUserDeactivate        = "user.deactivate"
+	AuditUserActivate          = "user.activate"
+	AuditUserDelete            = "user.delete"
+	AuditUserSessionsRevokeAll = "user.sessions.revokeAll"
+	AuditOIDCSettingsUpdate    = "auth.oidc.settings.update"
 )
 
-var auditActions = []string{AuditAgentRotateKey, AuditAPIKeyRevoke, AuditGroupMemberAdd, AuditUserRelink}
+var auditActions = []string{
+	AuditAgentCreate, AuditAgentRotateKey, AuditAPIKeyRevoke, AuditGroupMemberAdd, AuditGroupMemberRemove, AuditGroupDelete,
+	AuditUserRelink, AuditUserDeactivate, AuditUserActivate, AuditUserDelete, AuditUserSessionsRevokeAll,
+	AuditOIDCSettingsUpdate,
+}
 
 // AuditEntry is one row of the admin audit log.
 type AuditEntry struct {
@@ -208,6 +220,27 @@ func auditView(a AuditEntry) auditRow {
 		target += " (" + a.TargetEmail + ")"
 	}
 	switch a.Action {
+	case AuditAgentCreate:
+		r.What = "Created agent " + a.TargetName
+		var parts []string
+		if role := str("role"); role != "" {
+			parts = append(parts, "role "+role)
+		}
+		if bs, ok := a.Details["boardIds"].([]any); ok && len(bs) > 0 {
+			var ids []string
+			for _, b := range bs {
+				if s, ok := b.(string); ok {
+					ids = append(ids, s)
+				}
+			}
+			if len(ids) > 0 {
+				parts = append(parts, "boards: "+strings.Join(ids, ", "))
+			}
+		}
+		if p := str("keyPrefix"); p != "" {
+			parts = append(parts, "key "+p+"...")
+		}
+		r.Detail = strings.Join(parts, "; ")
 	case AuditAgentRotateKey:
 		r.What = "Rotated the API key of agent " + a.TargetName
 		if p := str("keyPrefix"); p != "" {
@@ -238,9 +271,45 @@ func auditView(a AuditEntry) auditRow {
 	case AuditGroupMemberAdd:
 		r.What = "Added " + target + " to group " + str("groupName")
 		r.Self, _ = a.Details["self"].(bool)
+	case AuditGroupMemberRemove:
+		r.What = "Removed " + target + " from group " + str("groupName")
+		r.Self, _ = a.Details["self"].(bool)
+	case AuditGroupDelete:
+		r.What = "Deleted group " + a.TargetName
 	case AuditUserRelink:
 		r.What = "Unlinked the SSO identity of " + target
-		r.Detail = "Their sessions were ended; the next SSO sign-in with this e-mail binds a new identity."
+		r.Detail = "Their sessions and API keys were revoked; the next SSO sign-in with this e-mail binds a new identity."
+	case AuditUserDeactivate:
+		r.What = "Deactivated " + target
+	case AuditUserActivate:
+		r.What = "Re-activated " + target
+	case AuditUserDelete:
+		r.What = "Deleted " + target
+	case AuditUserSessionsRevokeAll:
+		r.What = "Revoked all sessions of " + target
+	case AuditOIDCSettingsUpdate:
+		r.What = "Updated SSO settings"
+		changes, _ := a.Details["changes"].(map[string]any)
+		if fs, ok := a.Details["fields"].([]any); ok && len(fs) > 0 {
+			var l []string
+			for _, f := range fs {
+				s, ok := f.(string)
+				if !ok {
+					continue
+				}
+				switch ch := changes[s].(type) {
+				case string:
+					l = append(l, s+": "+ch)
+				case map[string]any:
+					o, _ := ch["old"].(string)
+					n, _ := ch["new"].(string)
+					l = append(l, fmt.Sprintf("%s: %q -> %q", s, o, n))
+				default:
+					l = append(l, s)
+				}
+			}
+			r.Detail = strings.Join(l, "; ")
+		}
 	default:
 		r.What = a.Action + " on " + target
 	}
@@ -263,7 +332,20 @@ func auditPage(c *web.Ctx) error {
 		return err
 	}
 	d := auditData{Action: in.Action, Next: p.NextCursor, Older: in.Before != "", Actions: []auditChoice{
-		{"", "All actions"}, {AuditAgentRotateKey, "Agent key rotated"}, {AuditAPIKeyRevoke, "API key revoked"}, {AuditGroupMemberAdd, "Added to a group"}, {AuditUserRelink, "SSO identity unlinked"}}}
+		{"", "All actions"},
+		{AuditAgentCreate, "Agent created"},
+		{AuditAgentRotateKey, "Agent key rotated"},
+		{AuditAPIKeyRevoke, "API key revoked"},
+		{AuditGroupMemberAdd, "Added to a group"},
+		{AuditGroupMemberRemove, "Removed from a group"},
+		{AuditGroupDelete, "Group deleted"},
+		{AuditUserRelink, "SSO identity unlinked"},
+		{AuditUserDeactivate, "User deactivated"},
+		{AuditUserActivate, "User re-activated"},
+		{AuditUserDelete, "User deleted"},
+		{AuditUserSessionsRevokeAll, "User sessions revoked"},
+		{AuditOIDCSettingsUpdate, "SSO settings updated"},
+	}}
 	for _, a := range p.Items {
 		d.Rows = append(d.Rows, auditView(a))
 	}

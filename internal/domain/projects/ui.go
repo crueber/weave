@@ -38,9 +38,11 @@ type boardRef struct {
 
 type pageData struct {
 	P              Project
+	Pulse          *projectPulse     // rolled-up project pulse across viewable boards; nil when all boards are empty
 	Boards         []boardRef
 	Caps           authz.ProjectCaps // every button of the page asks this (authz.Project)
 	CanCreateBoard bool              // Caps.CanCreateBoard, and the board.create op is registered
+	LiveDwellMs    int               // configured live notification dwell duration in ms (0 = default 6000)
 }
 
 type gradient struct {
@@ -53,19 +55,26 @@ type candidate struct{ ID, Name, Email string }
 // settingsSection is one entry of the settings navigation (same shape as boards.SettingsSection).
 type settingsSection struct{ ID, Title string }
 
+type sharingBoard struct {
+	ID, Name       string
+	PublicExcluded bool
+}
+
 type settingsData struct {
-	P          Project
-	Sections   []settingsSection
-	Active     string // section shown first (?section=)
-	Done       bool   // render the "Saved" confirmation
-	Gradients  []gradient
-	Images     []BackgroundImage
-	Managers   []Manager
-	Candidates []candidate
-	Groups     []BaseGroup
-	FieldTypes []string
-	Prompt     promptEdit        // "Agents": the project prompt text editor
-	Caps       authz.ProjectCaps // what the caller may do here (authz.Project)
+	P             Project
+	Sections      []settingsSection
+	Active        string // section shown first (?section=)
+	Done          bool   // render the "Saved" confirmation
+	Error         string // inline validation/conflict message in a section (e.g. taken vanity slug)
+	Gradients     []gradient
+	Images        []BackgroundImage
+	Managers      []Manager
+	Candidates    []candidate
+	Groups        []BaseGroup
+	FieldTypes    []string
+	SharingBoards []sharingBoard    // "Sharing": every non-template board with its per-board opt-out state
+	Prompt        promptEdit        // "Agents": the project prompt text editor
+	Caps          authz.ProjectCaps // what the caller may do here (authz.Project)
 }
 
 // promptEdit feeds the shared bs_prompt editor (same shape as boards.PromptEdit).
@@ -77,7 +86,7 @@ type promptEdit struct {
 }
 
 func init() {
-	web.AddFuncs(template.FuncMap{"projects_bg": BackgroundCSS, "projects_cover": CoverCSS, "projects_hero": HeroCSS})
+	web.AddFuncs(template.FuncMap{"projects_bg": BackgroundCSS, "projects_cover": CoverCSS, "projects_hero": HeroCSS, "projects_pub_hero": PublicHeroCSS})
 
 	web.Route("GET /{$}", home)
 	web.Route("GET /ui/projects/list", func(c *web.Ctx) error { return renderList(c) })
@@ -96,11 +105,43 @@ func init() {
 		return nil
 	})
 	web.Route("GET /projects/{id}", projectPage)
+	web.Route("GET /ui/projects/{id}/tiles", projectTiles)
 	web.Route("POST /ui/projects/{id}", func(c *web.Ctx) error {
 		if _, err := c.Do("project.update"); err != nil {
 			return err
 		}
 		return renderSection(c, c.R.PathValue("id"), sectionParam(c), true)
+	})
+	web.Route("POST /ui/projects/{id}/public", func(c *web.Ctx) error {
+		pid := c.R.PathValue("id")
+		if _, err := c.Do("project.setPublic"); err != nil {
+			if oe, ok := err.(*ops.Error); ok && (oe.Status == 400 || oe.Status == 409 || oe.Status == 422) {
+				d, lerr := loadSettingsSection(c, pid, "sharing")
+				if lerr != nil {
+					return lerr
+				}
+				d.Error = oe.Msg
+				return c.RenderBlock("projects_settings.html", "projects_set_sharing", d)
+			}
+			return err
+		}
+		return renderSection(c, pid, "sharing", true)
+	})
+	web.Route("POST /ui/projects/{id}/public/boards/{boardId}", func(c *web.Ctx) error {
+		pid, bid := c.R.PathValue("id"), c.R.PathValue("boardId")
+		if err := authz.RequireProject(c.Env, pid, authz.Manage); err != nil {
+			return err
+		}
+		excluded := c.R.FormValue("publicExcluded") == "true"
+		if _, err := ops.Typed[boards.Board](c.Env, "board.update", boards.BoardUpdateIn{ID: bid, PublicExcluded: &excluded}); err != nil {
+			return err
+		}
+		if OnPublicRevoke != nil && excluded {
+			// Refresh/disconnect isn't strictly required on opt-out because broadcaster polls,
+			// but revoking on opt-out ensures zero race window for newly hidden boards.
+			OnPublicRevoke(pid)
+		}
+		return renderSection(c, pid, "sharing", true)
 	})
 	web.Route("DELETE /ui/projects/{id}", func(c *web.Ctx) error {
 		if _, err := c.Do("project.delete"); err != nil {
@@ -284,10 +325,10 @@ func renderList(c *web.Ctx) error {
 	return c.RenderBlock("projects_home.html", "projects-list", d)
 }
 
-func projectPage(c *web.Ctx) error {
+func loadProjectPageData(c *web.Ctx, preserveOrder []string) (pageData, error) {
 	p, err := Get(c.Env, c.R.PathValue("id"))
 	if err != nil {
-		return err
+		return pageData{}, err
 	}
 	pc := authz.Project(c.Env, p.ID)
 	d := pageData{P: p, Caps: pc, CanCreateBoard: pc.CanCreateBoard && ops.Get("board.create") != nil}
@@ -300,14 +341,14 @@ func projectPage(c *web.Ctx) error {
 	}
 	rows, err := c.Env.DB.QueryContext(c.Env.Ctx, q+` ORDER BY b.position,b.id`, args...)
 	if err != nil {
-		return err
+		return pageData{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var b boardRef
 		var col string
 		if err := rows.Scan(&b.ID, &b.Name, &col); err != nil {
-			return err
+			return pageData{}, err
 		}
 		if hexColor.MatchString(col) {
 			b.Style = template.CSS("--board-color:" + col)
@@ -315,31 +356,86 @@ func projectPage(c *web.Ctx) error {
 		d.Boards = append(d.Boards, b)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return pageData{}, err
 	}
 	rows.Close()
 	// Statistics for every listed board in a constant number of queries, then the order: most recently active
-	// first (no activity: board position), computed once here. Nothing re-sorts the tiles while the page is open.
+	// first (no activity: board position), computed once on page load. Refreshes preserve the current order
+	// so tiles never jump out from under the user.
 	ids := make([]string, len(d.Boards))
 	for i, b := range d.Boards {
 		ids[i] = b.ID
 	}
 	st, err := boards.Stats(c.Env, ids)
 	if err != nil {
-		return err
+		return pageData{}, err
+	}
+	pp, err := boards.ProjectStats(c.Env, p.ID, ids)
+	if err != nil {
+		return pageData{}, err
 	}
 	now := time.Now()
+	d.Pulse = newProjectPulse(pp, now)
 	for i := range d.Boards {
 		if s, ok := st[d.Boards[i].ID]; ok {
 			d.Boards[i].stats = s
 			d.Boards[i].Tile = newTile(s, now)
 		}
 	}
-	sort.SliceStable(d.Boards, func(i, j int) bool { return boards.ActivityLess(d.Boards[i].stats, d.Boards[j].stats) })
+	if len(preserveOrder) > 0 {
+		rank := make(map[string]int, len(preserveOrder))
+		for i, id := range preserveOrder {
+			if id != "" {
+				rank[id] = i
+			}
+		}
+		sort.SliceStable(d.Boards, func(i, j int) bool {
+			ri, oki := rank[d.Boards[i].ID]
+			rj, okj := rank[d.Boards[j].ID]
+			if oki && okj {
+				return ri < rj
+			}
+			if oki != okj {
+				return oki
+			}
+			return boards.ActivityLess(d.Boards[i].stats, d.Boards[j].stats)
+		})
+	} else {
+		sort.SliceStable(d.Boards, func(i, j int) bool { return boards.ActivityLess(d.Boards[i].stats, d.Boards[j].stats) })
+	}
+	return d, nil
+}
+
+func projectPage(c *web.Ctx) error {
+	d, err := loadProjectPageData(c, nil)
+	if err != nil {
+		return err
+	}
+	if c.Env.User != nil {
+		if sec := auth.UserLiveToastSeconds(c.Env.Ctx, c.Env.DB, c.Env.User.UserID); sec > 0 {
+			d.LiveDwellMs = sec * 1000
+		}
+	}
 	return c.Render("projects_project.html", d)
 }
 
-var sections = []settingsSection{{"general", "General"}, {"background", "Background"}, {"managers", "Managers"}, {"fields", "Custom fields"}, {"agents", "Agents"}, {"danger", "Danger zone"}}
+func projectTiles(c *web.Ctx) error {
+	var order []string
+	if raw := strings.TrimSpace(c.R.URL.Query().Get("order")); raw != "" {
+		for _, id := range strings.Split(raw, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				order = append(order, id)
+			}
+		}
+	}
+	d, err := loadProjectPageData(c, order)
+	if err != nil {
+		return err
+	}
+	return c.RenderBlock("projects_project.html", "projects-tiles-refresh", d)
+}
+
+var sections = []settingsSection{{"general", "General"}, {"background", "Background"}, {"managers", "Managers"}, {"sharing", "Sharing"}, {"fields", "Custom fields"}, {"agents", "Agents"}, {"danger", "Danger zone"}}
 
 // sectionParam is the section a UI mutation came from (_section, or the legacy tab field).
 func sectionParam(c *web.Ctx) string {
@@ -406,6 +502,21 @@ func loadSettingsSection(c *web.Ctx, id, only string) (settingsData, error) {
 			return d, err
 		}
 	}
+	if only == "" || only == "sharing" {
+		rows, err := c.Env.DB.QueryContext(c.Env.Ctx, `SELECT id, name, COALESCE(public_excluded,0) FROM boards WHERE project_id=? AND is_template=0 ORDER BY position, id`, id)
+		if err != nil {
+			return d, err
+		}
+		for rows.Next() {
+			var sb sharingBoard
+			if err := rows.Scan(&sb.ID, &sb.Name, &sb.PublicExcluded); err != nil {
+				rows.Close()
+				return d, err
+			}
+			d.SharingBoards = append(d.SharingBoards, sb)
+		}
+		rows.Close()
+	}
 	if only == "" || only == "fields" {
 		if d.Groups, err = ops.Typed[[]BaseGroup](c.Env, "project.fieldgroup.list", IDIn{id}); err != nil {
 			return d, err
@@ -441,7 +552,7 @@ func managerCandidates(e *ops.Env, managers []Manager) ([]candidate, error) {
 // renderSection re-renders one settings section after a change; done shows the "Saved" tick.
 func renderSection(c *web.Ctx, id, section string, done bool) error {
 	switch section {
-	case "background", "managers", "fields", "agents":
+	case "background", "managers", "sharing", "fields", "agents":
 	default:
 		section = "general"
 	}

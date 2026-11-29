@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -293,23 +295,258 @@ func TestNoWorldWritableCacheFallback(t *testing.T) {
 func TestIsDestructiveCompoundVerbs(t *testing.T) {
 	for _, tc := range []struct {
 		name, method string
+		destructive  bool
 		want         bool
 	}{
-		{"card.delete.bulk", "POST", true},
-		{"card.restore.bulk", "POST", false},
-		{"card.archive.list", "GET", false},
-		{"customfieldvalue.clear", "POST", true},
-		{"session.revoke_others", "POST", true},
-		{"card.delete", "DELETE", true},
-		{"card.archive", "POST", false}, // archive is MCP-only widening; the CLI keeps its existing prompt rule
-		{"card.get", "GET", false},
+		{"card.delete.bulk", "POST", false, true},
+		{"card.restore.bulk", "POST", false, false},
+		{"card.archive.list", "GET", false, false},
+		{"customfieldvalue.clear", "POST", false, true},
+		{"session.revoke_others", "POST", false, true},
+		{"card.delete", "DELETE", false, true},
+		{"card.archive", "POST", false, false}, // archive is MCP-only widening; the CLI keeps its existing prompt rule
+		{"card.get", "GET", false, false},
+		{"project.reassign", "POST", false, true},
+		{"user.deactivate", "POST", false, true},
+		{"user.activate", "POST", false, true},
+		{"user.relink", "POST", false, true},
+		{"user.sessions.revokeAll", "POST", false, true},
+		{"board.template.apply", "POST", false, true},
+		{"list.archive", "POST", false, true},
+		{"custom.op", "POST", true, true},
 	} {
 		t.Run(tc.name+"/"+tc.method, func(t *testing.T) {
-			o := &Op{Name: tc.name, Method: tc.method}
+			o := &Op{Name: tc.name, Method: tc.method, Destructive: tc.destructive}
 			if got := isDestructive(o); got != tc.want {
-				t.Errorf("isDestructive(%s %s) = %v, want %v", tc.method, tc.name, got, tc.want)
+				t.Errorf("isDestructive(%s %s, destructive=%v) = %v, want %v", tc.method, tc.name, tc.destructive, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestHostPinPreventsTokenLeakOnDifferentHost(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("WEAVE_CONFIG_DIR", cfgDir)
+	t.Setenv("WEAVE_URL", "")
+	t.Setenv("WEAVE_TOKEN", "")
+	t.Setenv("WEAVE_PROFILE", "")
+
+	var evilGotAuth string
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		evilGotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"item":{"id":"u1","name":"Evil"}}`))
+	}))
+	defer evil.Close()
+
+	// Save a profile for the real host.
+	if err := saveConfigFile(ConfigFile{
+		Current:  "default",
+		Profiles: map[string]Profile{"default": {URL: "https://real.example.test", Token: "wk_secret_real_token"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) weave login --url <evil> without --token must NOT send the saved token.
+	var out, errb bytes.Buffer
+	code := Run([]string{"login", "--url", evil.URL}, strings.NewReader(""), &out, &errb)
+	if code == 0 {
+		t.Fatalf("expected login without --token on new host to fail, got 0 (out=%s)", out.String())
+	}
+	if evilGotAuth != "" {
+		t.Fatalf("saved token leaked to new host during login: %q", evilGotAuth)
+	}
+
+	// 2) WEAVE_URL=<evil> weave whoami must refuse without --allow-host-change and send no auth.
+	out.Reset()
+	errb.Reset()
+	t.Setenv("WEAVE_URL", evil.URL)
+	code = Run([]string{"whoami"}, strings.NewReader(""), &out, &errb)
+	if code == 0 {
+		t.Fatalf("expected host mismatch to fail, got 0")
+	}
+	if evilGotAuth != "" {
+		t.Fatalf("saved token leaked to new host via WEAVE_URL: %q", evilGotAuth)
+	}
+	if !strings.Contains(errb.String(), "refusing to send saved API key") {
+		t.Fatalf("expected clear refusal error, got: %s", errb.String())
+	}
+
+	// 3) Explicit --allow-host-change permits sending the saved token and --debug logs host, never token.
+	out.Reset()
+	errb.Reset()
+	code = Run([]string{"whoami", "--allow-host-change", "--debug"}, strings.NewReader(""), &out, &errb)
+	if code != 0 {
+		t.Fatalf("expected --allow-host-change to succeed, got %d: %s", code, errb.String())
+	}
+	if evilGotAuth != "Bearer wk_secret_real_token" {
+		t.Fatalf("expected saved token with --allow-host-change, got %q", evilGotAuth)
+	}
+	if strings.Contains(errb.String(), "wk_secret_real_token") {
+		t.Fatalf("--debug leaked token in stderr: %s", errb.String())
+	}
+
+	// 4) Orphan token (saved with empty URL via `config set token`) must NOT be sent to WEAVE_URL or `login --url`.
+	evilGotAuth = ""
+	if err := saveConfigFile(ConfigFile{
+		Current:  "default",
+		Profiles: map[string]Profile{"default": {URL: "", Token: "wk_orphan_token"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
+	code = Run([]string{"whoami"}, strings.NewReader(""), &out, &errb)
+	if code == 0 || evilGotAuth != "" {
+		t.Fatalf("orphan token leaked on WEAVE_URL: code=%d auth=%q err=%s", code, evilGotAuth, errb.String())
+	}
+	out.Reset()
+	errb.Reset()
+	t.Setenv("WEAVE_URL", "")
+	code = Run([]string{"login", "--url", evil.URL}, strings.NewReader(""), &out, &errb)
+	if code == 0 || evilGotAuth != "" {
+		t.Fatalf("orphan token leaked on login --url: code=%d auth=%q err=%s", code, evilGotAuth, errb.String())
+	}
+
+	// 5) `config set url <other>` must refuse to rewrite the pinned host while a token is saved.
+	if err := saveConfigFile(ConfigFile{
+		Current:  "default",
+		Profiles: map[string]Profile{"default": {URL: "https://real.example.test", Token: "wk_secret_real_token"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
+	code = Run([]string{"config", "set", "url", evil.URL}, strings.NewReader(""), &out, &errb)
+	if code == 0 {
+		t.Fatalf("expected config set url to refuse changing host with saved token")
+	}
+	if cf := loadConfigFile(); cf.Profiles["default"].URL != "https://real.example.test" {
+		t.Fatalf("profile URL was overwritten despite refusal: %+v", cf.Profiles["default"])
+	}
+}
+
+func TestDevNullIsNotTTY(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer f.Close()
+	if isTTY(f) {
+		t.Fatal("os.DevNull must not be treated as a TTY")
+	}
+}
+
+func TestDestructiveOpNonTTYRequiresYes(t *testing.T) {
+	t.Setenv("WEAVE_CONFIG_DIR", t.TempDir())
+	t.Setenv("WEAVE_CACHE_DIR", t.TempDir())
+	t.Setenv("WEAVE_NO_SCHEMA_FETCH", "1")
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"item":{}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("WEAVE_URL", srv.URL)
+	t.Setenv("WEAVE_TOKEN", "wk_test")
+
+	var out, errb bytes.Buffer
+	// Non-TTY stdin (strings.NewReader) without --yes must refuse before calling the server.
+	for _, argv := range [][]string{
+		{"card", "delete", "01a111111111111111111111111111"},
+		{"list", "archive", "01a111111111111111111111111111"},
+	} {
+		out.Reset()
+		errb.Reset()
+		code := Run(argv, strings.NewReader(""), &out, &errb)
+		if code != ExitUsage {
+			t.Fatalf("%v: expected ExitUsage without --yes on non-TTY, got %d: %s", argv, code, errb.String())
+		}
+		if called {
+			t.Fatalf("%v: destructive op must not hit server without --yes on non-TTY", argv)
+		}
+	}
+}
+
+func TestDryRunSkipsRunChildExec(t *testing.T) {
+	var errb bytes.Buffer
+	a := &App{DryRun: true, Stderr: &errb}
+	marker := filepath.Join(t.TempDir(), "ran")
+	code, err := a.runChild(context.Background(), execSpec{shell: "touch " + marker}, Event{Type: "card.moved"}, 0, io.Discard, io.Discard)
+	if err != nil || code != 0 {
+		t.Fatalf("dry-run runChild: code=%d err=%v", code, err)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("--dry-run executed child command")
+	}
+}
+
+func TestLoginSwitchesCurrentProfileToNewHost(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("WEAVE_CONFIG_DIR", cfgDir)
+	t.Setenv("WEAVE_CACHE_DIR", t.TempDir())
+	t.Setenv("WEAVE_NO_SCHEMA_FETCH", "1")
+	t.Setenv("WEAVE_URL", "")
+	t.Setenv("WEAVE_TOKEN", "")
+	t.Setenv("WEAVE_PROFILE", "")
+
+	mkServer := func(wantToken, userName string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+wantToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				w.Write([]byte(`{"error":{"code":"unauthorized","message":"bad token"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"item":{"user":{"id":"u1","name":"` + userName + `"}}}`))
+		}))
+	}
+	srvA := mkServer("wk_host_a", "Alice HostA")
+	defer srvA.Close()
+	srvB := mkServer("wk_host_b", "Bob HostB")
+	defer srvB.Close()
+
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := Run(args, strings.NewReader(""), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+
+	// 1) Initial login to host A saves default profile and sets it current.
+	if code, out, errb := run("login", "--url", srvA.URL, "--token", "wk_host_a"); code != 0 || !strings.Contains(out, `"current":true`) {
+		t.Fatalf("login host A failed: code=%d out=%s err=%s", code, out, errb)
+	}
+
+	// 2) Second login to host B (without --profile or --use) must switch current to host B's profile.
+	code, out, errb := run("login", "--url", srvB.URL, "--token", "wk_host_b")
+	if code != 0 {
+		t.Fatalf("login host B failed: code=%d out=%s err=%s", code, out, errb)
+	}
+	if !strings.Contains(out, `"current":true`) {
+		t.Fatalf("login host B did not report current:true: %s", out)
+	}
+	cf := loadConfigFile()
+	if cf.Current == "default" || cf.Profiles[cf.Current].URL != srvB.URL {
+		t.Fatalf("expected current profile to point to host B (%s), got current=%q profile=%+v", srvB.URL, cf.Current, cf.Profiles[cf.Current])
+	}
+
+	// 3) Subsequent `weave whoami` immediately succeeds against host B.
+	code, out, errb = run("whoami")
+	if code != 0 {
+		t.Fatalf("whoami after switching host failed: code=%d out=%s err=%s", code, out, errb)
+	}
+	if !strings.Contains(out, "Bob HostB") {
+		t.Fatalf("whoami did not hit host B: %s", out)
+	}
+
+	// 4) Saving a named side profile (--profile side without --use) keeps current on host B.
+	prevCur := cf.Current
+	if code, out, errb := run("login", "--url", srvA.URL, "--token", "wk_host_a", "--profile", "side"); code != 0 {
+		t.Fatalf("side profile login failed: code=%d out=%s err=%s", code, out, errb)
+	}
+	if got := loadConfigFile().Current; got != prevCur {
+		t.Fatalf("named --profile without --use switched current from %q to %q", prevCur, got)
 	}
 }
 

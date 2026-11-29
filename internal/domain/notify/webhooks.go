@@ -2,6 +2,7 @@ package notify
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -104,6 +106,8 @@ type WebhookOut struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
 	URL            string   `json:"url"`
+	HasCredentials bool     `json:"hasCredentials"`
+	URLMasked      bool     `json:"urlMasked,omitempty"`
 	AccessToken    string   `json:"accessToken,omitempty"` // write-only: never serialised by ops (see redacted)
 	Secret         string   `json:"secret,omitempty"`      // write-only: never serialised by ops (see redacted)
 	HasAccessToken bool     `json:"hasAccessToken"`
@@ -169,6 +173,78 @@ func (w WebhookOut) redacted() WebhookOut {
 	w.HasAccessToken, w.HasSecret = w.AccessToken != "", w.Secret != ""
 	w.AccessToken, w.Secret = "", ""
 	return w
+}
+
+// redactedFor returns redacted() and additionally masks credential-bearing parts of URL
+// (userinfo and sensitive query parameters) when the viewer is neither the creator nor a system admin.
+func (w WebhookOut) redactedFor(viewerID string, isAdmin bool) WebhookOut {
+	w = w.redacted()
+	masked := maskWebhookURL(w.URL)
+	w.HasCredentials = masked != w.URL
+	if !isAdmin && (w.CreatedBy == "" || w.CreatedBy != viewerID) && w.HasCredentials {
+		w.URL = masked
+		w.URLMasked = true
+	}
+	return w
+}
+
+var sensitiveQueryParams = map[string]bool{
+	"token": true, "key": true, "secret": true, "password": true, "pass": true,
+	"auth": true, "sig": true, "signature": true, "apikey": true, "api_key": true,
+	"access_token": true,
+}
+
+func maskRawQuery(raw string, shoutrrr bool) string {
+	if raw == "" {
+		return ""
+	}
+	parts := strings.Split(raw, "&")
+	changed := false
+	for i, part := range parts {
+		k, _, hasEq := strings.Cut(part, "=")
+		dk, err := url.QueryUnescape(k)
+		if err != nil {
+			dk = k
+		}
+		lk := strings.ToLower(strings.TrimSpace(dk))
+		if shoutrrr {
+			lk = strings.TrimLeft(lk, "@$")
+		}
+		if sensitiveQueryParams[lk] || (shoutrrr && (lk == "authorization" || lk == "x-api-key")) {
+			if hasEq {
+				parts[i] = k + "=***"
+			}
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	return strings.Join(parts, "&")
+}
+
+// maskWebhookURL masks userinfo (user:pass@ -> ***@) and sensitive query params in an http(s) URL.
+func maskWebhookURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "***"
+	}
+	hasUser := u.User != nil
+	maskedQuery := maskRawQuery(u.RawQuery, false)
+	if !hasUser && maskedQuery == u.RawQuery {
+		return raw
+	}
+	u2 := *u
+	u2.User = nil
+	u2.RawQuery = maskedQuery
+	out := u2.String()
+	if hasUser {
+		prefix := u2.Scheme + "://"
+		if strings.HasPrefix(out, prefix) {
+			out = prefix + "***@" + out[len(prefix):]
+		}
+	}
+	return out
 }
 
 // eventItem is what realtime rooms and webhook forwarding see: no URL (it may carry a
@@ -302,6 +378,9 @@ func validateWebhook(e *ops.Env, w *WebhookOut) error {
 	if len(w.URL) > maxWebhookURL || hasControl(w.URL) || strings.ContainsAny(w.URL, " \t") {
 		return ops.Invalid("url must be an http(s) URL of at most 2048 characters")
 	}
+	if strings.Contains(w.URL, "***") {
+		return ops.Invalid("cannot save a masked URL containing '***'; enter the full URL with credentials")
+	}
 	u, err := url.Parse(w.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return ops.Invalid("url must be an http(s) URL")
@@ -371,14 +450,24 @@ func manageable(e *ops.Env, id string) (WebhookOut, error) {
 	return w, nil
 }
 
+// webhookFieldsEqual reports whether a normalized webhook equals the row it was loaded from. The
+// update op uses it to skip a save that changes nothing: a blank form submission must not bump
+// updated_at or put a caller's webhook under the strict destination policy.
+func webhookFieldsEqual(a, b WebhookOut) bool {
+	return a.Name == b.Name && a.URL == b.URL && a.AccessToken == b.AccessToken && a.Secret == b.Secret &&
+		a.ProjectID == b.ProjectID && a.BoardID == b.BoardID && a.UserID == b.UserID &&
+		a.CreatedBy == b.CreatedBy && a.Scope == b.Scope &&
+		slices.Equal(a.Events, b.Events) && slices.Equal(a.ExcludedEvents, b.ExcludedEvents)
+}
+
 func saveWebhook(e *ops.Env, w WebhookOut, insert bool) error {
 	if insert {
 		_, err := e.DB.ExecContext(e.Ctx, `INSERT INTO webhooks(id,name,url,access_token,secret,event_types,excluded_event_types,project_id,board_id,user_id,created_by,strict_dest,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			w.ID, w.Name, w.URL, nullIf(w.AccessToken), nullIf(w.Secret), jsonList(w.Events), jsonList(w.ExcludedEvents), nullIf(w.ProjectID), nullIf(w.BoardID), nullIf(w.UserID), nullIf(w.CreatedBy), w.UserCreated, w.CreatedAt)
 		return err
 	}
-	_, err := e.DB.ExecContext(e.Ctx, `UPDATE webhooks SET name=?,url=?,access_token=?,secret=?,event_types=?,excluded_event_types=?,project_id=?,board_id=?,user_id=?,strict_dest=?,updated_at=? WHERE id=?`,
-		w.Name, w.URL, nullIf(w.AccessToken), nullIf(w.Secret), jsonList(w.Events), jsonList(w.ExcludedEvents), nullIf(w.ProjectID), nullIf(w.BoardID), nullIf(w.UserID), w.UserCreated, w.UpdatedAt, w.ID)
+	_, err := e.DB.ExecContext(e.Ctx, `UPDATE webhooks SET name=?,url=?,access_token=?,secret=?,event_types=?,excluded_event_types=?,project_id=?,board_id=?,user_id=?,created_by=?,strict_dest=?,updated_at=? WHERE id=?`,
+		w.Name, w.URL, nullIf(w.AccessToken), nullIf(w.Secret), jsonList(w.Events), jsonList(w.ExcludedEvents), nullIf(w.ProjectID), nullIf(w.BoardID), nullIf(w.UserID), nullIf(w.CreatedBy), w.UserCreated, w.UpdatedAt, w.ID)
 	return err
 }
 
@@ -418,10 +507,14 @@ func capBody(s string, n int) string {
 	return s + "..."
 }
 
-// forViewer trims a delivery for the caller: non-admins see a shorter response body.
+// forViewer trims a delivery for the caller: non-admins see a shorter response body and never
+// see raw transport errors (which may come from an admin-created board webhook).
 func forViewer(e *ops.Env, d DeliveryOut, n int) DeliveryOut {
 	if !authz.SystemAdmin(e) {
 		d.ResponseBody = capBody(d.ResponseBody, n)
+		if d.Status == 0 && d.Error != "" {
+			d.Error = GenericDeliveryError
+		}
 	}
 	return d
 }
@@ -477,7 +570,7 @@ func init() {
 			lv := authz.BoardLevels(e, ids)
 			for _, w := range all {
 				if w.BoardID == "" || lv[w.BoardID] >= authz.Manage {
-					out.Items = append(out.Items, w.redacted())
+					out.Items = append(out.Items, w.redactedFor(e.User.UserID, admin))
 				}
 			}
 			return out, nil
@@ -511,7 +604,7 @@ func init() {
 				return WebhookOut{}, err
 			}
 			recordWebhook(e, "webhookCreate", "webhook.created", w)
-			return w.redacted(), nil
+			return w.redactedFor(e.User.UserID, admin), nil
 		})
 	ops.Register(ops.Op{Name: "webhook.update", Summary: "Update a webhook", Method: "PATCH", Path: "/webhooks/{id}", UI: "POST /ui/webhooks/{id}"},
 		func(e *ops.Env, in WebhookUpdateIn) (WebhookOut, error) {
@@ -519,6 +612,7 @@ func init() {
 			if err != nil {
 				return WebhookOut{}, err
 			}
+			orig := w // the loaded row, before any input is applied
 			admin := authz.SystemAdmin(e)
 			set := func(dst *string, v *string) {
 				if v != nil {
@@ -527,7 +621,18 @@ func init() {
 			}
 			oldBoard := w.BoardID
 			set(&w.Name, in.Name)
-			set(&w.URL, in.URL)
+			if in.URL != nil {
+				trimmed := strings.TrimSpace(*in.URL)
+				if trimmed != "" {
+					if strings.Contains(trimmed, "***") {
+						return WebhookOut{}, ops.Invalid("cannot save a masked URL containing '***'; enter the full URL with credentials or leave the URL empty to keep the existing one")
+					}
+					if trimmed != w.URL {
+						w.URL = trimmed
+						w.CreatedBy = e.User.UserID
+					}
+				}
+			}
 			if in.AccessToken != nil {
 				w.AccessToken = *in.AccessToken
 			}
@@ -549,7 +654,9 @@ func init() {
 				}
 			}
 			if !admin {
-				w.UserCreated = true // a non-admin's change is always delivered under the strict policy
+				// a non-admin's save is always validated under the strict destination policy; the flag is stored
+				// only when the save actually changes the row
+				w.UserCreated = true
 			}
 			if in.Events != nil {
 				w.Events = *in.Events
@@ -561,12 +668,16 @@ func init() {
 				return WebhookOut{}, err
 			}
 			w.Scope = scopeOf(w)
+			if webhookFieldsEqual(orig, w) {
+				// A no-op save: nothing to write, no event (the response reports the stored row).
+				return orig.redactedFor(e.User.UserID, admin), nil
+			}
 			w.UpdatedAt = db.Now()
 			if err := saveWebhook(e, w, false); err != nil {
 				return WebhookOut{}, err
 			}
 			recordWebhook(e, "webhookUpdate", "webhook.updated", w)
-			return w.redacted(), nil
+			return w.redactedFor(e.User.UserID, admin), nil
 		})
 	ops.Register(ops.Op{Name: "webhook.delete", Summary: "Delete a webhook (and its delivery log)", Method: "DELETE", Path: "/webhooks/{id}", UI: "POST /ui/webhooks/{id}/delete"},
 		func(e *ops.Env, in IDIn) (WebhookOut, error) {
@@ -578,7 +689,7 @@ func init() {
 				return WebhookOut{}, err
 			}
 			recordWebhook(e, "webhookDelete", "webhook.deleted", w)
-			return w.redacted(), nil
+			return w.redactedFor(e.User.UserID, false), nil
 		})
 	ops.Register(ops.Op{Name: "webhook.test", Summary: "Send a synchronous 'ping' event to a webhook and report the result (non-admins get the status and a short response snippet)", Method: "POST", Path: "/webhooks/{id}/test", UI: "POST /ui/webhooks/{id}/test"},
 		func(e *ops.Env, in IDIn) (DeliveryOut, error) {
@@ -591,7 +702,7 @@ func init() {
 			if err != nil {
 				return DeliveryOut{}, err
 			}
-			runDelivery(e.Ctx, e.DB, id, false, 0)
+			attemptDelivery(e.Ctx, e.DB, id, false)
 			d, err := loadDelivery(e.Ctx, e.DB, id, true)
 			return forViewer(e, d, testSnippetCap), err
 		})
@@ -899,144 +1010,536 @@ func SignV2(key string, ts int64, body string) string {
 	return "t=" + t + ",v1=" + hex.EncodeToString(m.Sum(nil))
 }
 
-type activeDelivery struct {
-	gen    uint64
-	cancel context.CancelFunc
+const (
+	defaultWebhookWorkers  = 8
+	defaultWebhookQueueCap = 512
+	dropWarnInterval       = 10 * time.Second
+)
+
+func webhookPoolConfig() (workers, queueCap, retryCap int) {
+	workers = defaultWebhookWorkers
+	if v := strings.TrimSpace(os.Getenv("WEAVE_WEBHOOK_WORKERS")); v != "" {
+		if x, err := strconv.Atoi(v); err == nil && x >= 1 {
+			workers = x
+		} else {
+			log.Println("WEAVE_WEBHOOK_WORKERS: invalid value", v, "- using", workers)
+		}
+	}
+	queueCap = defaultWebhookQueueCap
+	if v := strings.TrimSpace(os.Getenv("WEAVE_WEBHOOK_QUEUE_SIZE")); v != "" {
+		if x, err := strconv.Atoi(v); err == nil && x >= 1 {
+			queueCap = x
+		} else {
+			log.Println("WEAVE_WEBHOOK_QUEUE_SIZE: invalid value", v, "- using", queueCap)
+		}
+	}
+	retryCap = queueCap
+	if v := strings.TrimSpace(os.Getenv("WEAVE_WEBHOOK_RETRY_QUEUE_SIZE")); v != "" {
+		if x, err := strconv.Atoi(v); err == nil && x >= 1 {
+			retryCap = x
+		} else {
+			log.Println("WEAVE_WEBHOOK_RETRY_QUEUE_SIZE: invalid value", v, "- using", retryCap)
+		}
+	}
+	return workers, queueCap, retryCap
+}
+
+type jobState uint8
+
+const (
+	stateQueued jobState = iota + 1
+	stateRunning
+	stateRetry
+	stateDone
+)
+
+type jobEntry struct {
+	db        *db.DB
+	id        string
+	retry     bool
+	gen       uint64
+	state     jobState
+	canceled  bool
+	done      bool
+	cancel    context.CancelFunc
+	retryItem *retryItem
+}
+
+func (e *jobEntry) finishLocked() {
+	if !e.done {
+		e.done = true
+		e.state = stateDone
+		wg.Done()
+	}
+}
+
+type retryItem struct {
+	entry   *jobEntry
+	readyAt time.Time
+	index   int
+}
+
+type retryHeap []*retryItem
+
+func (h retryHeap) Len() int           { return len(h) }
+func (h retryHeap) Less(i, j int) bool { return h[i].readyAt.Before(h[j].readyAt) }
+func (h retryHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].index = i
+	h[j].index = j
+}
+func (h *retryHeap) Push(x any) {
+	it := x.(*retryItem)
+	it.index = len(*h)
+	*h = append(*h, it)
+}
+func (h *retryHeap) Pop() any {
+	old := *h
+	n := len(old)
+	it := old[n-1]
+	old[n-1] = nil
+	it.index = -1
+	*h = old[:n-1]
+	return it
+}
+
+// webhookPool runs webhook deliveries on a fixed set of worker goroutines backed by a bounded FIFO
+// ready queue and a single non-blocking delayed-retry scheduler goroutine (bounded min-heap + time.Timer).
+type webhookPool struct {
+	mu              sync.Mutex
+	workCond        *sync.Cond
+	workers         int
+	queueCap        int
+	retryCap        int
+	queue           []*jobEntry
+	retries         retryHeap
+	jobs            map[string]*jobEntry
+	seq             uint64
+	dropped         atomic.Uint64
+	retryDropped    atomic.Uint64
+	lastDropLog     time.Time
+	suppressedDrops uint64
+	started         bool
+	closed          bool
+	baseCtx         context.Context
+	baseCancel      context.CancelFunc
+	schedWake       chan struct{}
+	closeCh         chan struct{}
+	poolWG          sync.WaitGroup
+}
+
+func newWebhookPool(workers, queueCap, retryCap int) *webhookPool {
+	if workers < 1 {
+		workers = defaultWebhookWorkers
+	}
+	if queueCap < 1 {
+		queueCap = defaultWebhookQueueCap
+	}
+	if retryCap < 1 {
+		retryCap = queueCap
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &webhookPool{
+		workers:    workers,
+		queueCap:   queueCap,
+		retryCap:   retryCap,
+		jobs:       map[string]*jobEntry{},
+		baseCtx:    ctx,
+		baseCancel: cancel,
+		schedWake:  make(chan struct{}, 1),
+		closeCh:    make(chan struct{}),
+	}
+	p.workCond = sync.NewCond(&p.mu)
+	return p
+}
+
+func (p *webhookPool) ensureStartedLocked() {
+	if p.started || p.closed {
+		return
+	}
+	p.started = true
+	p.poolWG.Add(p.workers + 1)
+	go p.scheduler()
+	for range p.workers {
+		go p.worker()
+	}
+}
+
+func (p *webhookPool) wakeSchedulerLocked() {
+	select {
+	case p.schedWake <- struct{}{}:
+	default:
+	}
+}
+
+func (p *webhookPool) removeFromQueueLocked(entry *jobEntry) {
+	for i, q := range p.queue {
+		if q == entry {
+			copy(p.queue[i:], p.queue[i+1:])
+			p.queue[len(p.queue)-1] = nil
+			p.queue = p.queue[:len(p.queue)-1]
+			return
+		}
+	}
+}
+
+func (p *webhookPool) cancelEntryLocked(entry *jobEntry) {
+	entry.canceled = true
+	switch entry.state {
+	case stateQueued:
+		p.removeFromQueueLocked(entry)
+		entry.finishLocked()
+	case stateRetry:
+		if entry.retryItem != nil && entry.retryItem.index >= 0 {
+			heap.Remove(&p.retries, entry.retryItem.index)
+			entry.retryItem = nil
+		}
+		entry.finishLocked()
+	case stateRunning:
+		if entry.cancel != nil {
+			entry.cancel()
+		}
+		// worker finishes entry once attemptDelivery returns
+	}
+}
+
+func (p *webhookPool) logDropLocked(kind string, capVal int, evictedID string, total uint64) {
+	now := time.Now()
+	if p.lastDropLog.IsZero() || now.Sub(p.lastDropLog) >= dropWarnInterval {
+		suppressed := p.suppressedDrops
+		p.lastDropLog = now
+		p.suppressedDrops = 0
+		if suppressed > 0 {
+			log.Printf("notify: webhook %s full (cap %d), dropped oldest delivery %s (total dropped: %d, +%d suppressed)", kind, capVal, evictedID, total, suppressed)
+		} else {
+			log.Printf("notify: webhook %s full (cap %d), dropped oldest delivery %s (total dropped: %d)", kind, capVal, evictedID, total)
+		}
+	} else {
+		p.suppressedDrops++
+	}
+}
+
+func (p *webhookPool) pushQueueLocked(entry *jobEntry) {
+	if len(p.queue) >= p.queueCap {
+		evicted := p.queue[0]
+		copy(p.queue, p.queue[1:])
+		p.queue[len(p.queue)-1] = nil
+		p.queue = p.queue[:len(p.queue)-1]
+		if p.jobs[evicted.id] == evicted {
+			delete(p.jobs, evicted.id)
+		}
+		evicted.finishLocked()
+		total := p.dropped.Add(1)
+		p.logDropLocked("queue", p.queueCap, evicted.id, total)
+	}
+	entry.state = stateQueued
+	p.queue = append(p.queue, entry)
+	p.workCond.Signal()
+}
+
+func (p *webhookPool) scheduleRetryLocked(entry *jobEntry, delay time.Duration) {
+	for len(p.retries) >= p.retryCap {
+		evictedItem := heap.Pop(&p.retries).(*retryItem)
+		evicted := evictedItem.entry
+		evicted.retryItem = nil
+		if p.jobs[evicted.id] == evicted {
+			delete(p.jobs, evicted.id)
+		}
+		evicted.finishLocked()
+		p.retryDropped.Add(1)
+		total := p.dropped.Add(1)
+		p.logDropLocked("retry queue", p.retryCap, evicted.id, total)
+	}
+	item := &retryItem{entry: entry, readyAt: time.Now().Add(delay)}
+	entry.retryItem = item
+	entry.state = stateRetry
+	heap.Push(&p.retries, item)
+	p.wakeSchedulerLocked()
+}
+
+func (p *webhookPool) enqueue(d *db.DB, id string, retry bool, initialDelay time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.ensureStartedLocked()
+	if prev, ok := p.jobs[id]; ok {
+		delete(p.jobs, id)
+		p.cancelEntryLocked(prev)
+	}
+	p.seq++
+	entry := &jobEntry{db: d, id: id, retry: retry, gen: p.seq}
+	wg.Add(1)
+	p.jobs[id] = entry
+	if initialDelay > 0 {
+		p.scheduleRetryLocked(entry, initialDelay)
+		return
+	}
+	p.pushQueueLocked(entry)
+}
+
+func (p *webhookPool) cancel(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if cur, ok := p.jobs[id]; ok {
+		delete(p.jobs, id)
+		p.cancelEntryLocked(cur)
+	}
+}
+
+func (p *webhookPool) stats() (queued, pendingRetries int, dropped uint64) {
+	p.mu.Lock()
+	queued = len(p.queue)
+	pendingRetries = len(p.retries)
+	p.mu.Unlock()
+	return queued, pendingRetries, p.dropped.Load()
+}
+
+func (p *webhookPool) shutdown() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	p.baseCancel()
+	close(p.closeCh)
+	for _, entry := range p.queue {
+		if p.jobs[entry.id] == entry {
+			delete(p.jobs, entry.id)
+		}
+		entry.finishLocked()
+	}
+	p.queue = nil
+	for _, it := range p.retries {
+		entry := it.entry
+		entry.retryItem = nil
+		if p.jobs[entry.id] == entry {
+			delete(p.jobs, entry.id)
+		}
+		entry.finishLocked()
+	}
+	p.retries = nil
+	p.workCond.Broadcast()
+	started := p.started
+	p.mu.Unlock()
+	if started {
+		p.poolWG.Wait()
+	}
+}
+
+func (p *webhookPool) worker() {
+	defer p.poolWG.Done()
+	for {
+		p.mu.Lock()
+		for len(p.queue) == 0 && !p.closed {
+			p.workCond.Wait()
+		}
+		if p.closed {
+			p.mu.Unlock()
+			return
+		}
+		entry := p.queue[0]
+		copy(p.queue, p.queue[1:])
+		p.queue[len(p.queue)-1] = nil
+		p.queue = p.queue[:len(p.queue)-1]
+		ctx, cancel := context.WithCancel(p.baseCtx)
+		entry.state = stateRunning
+		entry.cancel = cancel
+		p.mu.Unlock()
+
+		var wait time.Duration
+		var shouldRetry bool
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Println("notify: delivery panic:", r)
+				}
+			}()
+			wait, shouldRetry = attemptDelivery(ctx, entry.db, entry.id, entry.retry)
+		}()
+		cancel()
+
+		p.mu.Lock()
+		entry.cancel = nil
+		if p.closed || entry.canceled || p.jobs[entry.id] != entry || !shouldRetry {
+			if p.jobs[entry.id] == entry {
+				delete(p.jobs, entry.id)
+			}
+			entry.finishLocked()
+		} else if wait <= 0 {
+			p.pushQueueLocked(entry)
+		} else {
+			p.scheduleRetryLocked(entry, wait)
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (p *webhookPool) scheduler() {
+	defer p.poolWG.Done()
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return
+		}
+		now := time.Now()
+		for len(p.retries) > 0 && !p.retries[0].readyAt.After(now) {
+			it := heap.Pop(&p.retries).(*retryItem)
+			entry := it.entry
+			entry.retryItem = nil
+			if entry.canceled || p.jobs[entry.id] != entry {
+				entry.finishLocked()
+				continue
+			}
+			p.pushQueueLocked(entry)
+		}
+		wait := time.Duration(-1)
+		if len(p.retries) > 0 {
+			wait = time.Until(p.retries[0].readyAt)
+			if wait < 0 {
+				wait = 0
+			}
+		}
+		p.mu.Unlock()
+
+		if wait == 0 {
+			continue
+		}
+		if wait > 0 {
+			timer.Reset(wait)
+			select {
+			case <-timer.C:
+			case <-p.schedWake:
+				timer.Stop()
+			case <-p.closeCh:
+				return
+			}
+		} else {
+			select {
+			case <-p.schedWake:
+			case <-p.closeCh:
+				return
+			}
+		}
+	}
 }
 
 var (
-	deliveryMu   sync.Mutex
-	deliverySeq  uint64
-	activeDelivs = map[string]activeDelivery{}
-	deliverySem  = make(chan struct{}, 32)
+	poolPtrMu   sync.Mutex
+	defaultPool *webhookPool
 )
 
-func cancelDelivery(id string) {
-	deliveryMu.Lock()
-	if cur, ok := activeDelivs[id]; ok {
-		cur.cancel()
-		delete(activeDelivs, id)
+func getWebhookPool() *webhookPool {
+	poolPtrMu.Lock()
+	defer poolPtrMu.Unlock()
+	if defaultPool == nil {
+		defaultPool = newWebhookPool(webhookPoolConfig())
 	}
-	deliveryMu.Unlock()
+	return defaultPool
+}
+
+// WebhookQueueStats returns the current ready queue depth, pending delayed retry count, and
+// cumulative count of queued deliveries dropped due to saturation.
+func WebhookQueueStats() (queued, pendingRetries int, dropped uint64) {
+	poolPtrMu.Lock()
+	p := defaultPool
+	poolPtrMu.Unlock()
+	if p == nil {
+		return 0, 0, 0
+	}
+	return p.stats()
+}
+
+// ShutdownWebhooks stops the webhook worker pool and delayed-retry scheduler, cancelling in-flight
+// deliveries and draining queued/pending entries so all pool goroutines exit cleanly.
+func ShutdownWebhooks() {
+	poolPtrMu.Lock()
+	p := defaultPool
+	defaultPool = nil
+	poolPtrMu.Unlock()
+	if p != nil {
+		p.shutdown()
+	}
+}
+
+func cancelDelivery(id string) {
+	poolPtrMu.Lock()
+	p := defaultPool
+	poolPtrMu.Unlock()
+	if p != nil {
+		p.cancel(id)
+	}
 }
 
 func startDelivery(d *db.DB, id string, retry bool, initialDelay time.Duration) {
-	deliveryMu.Lock()
-	if prev, ok := activeDelivs[id]; ok {
-		prev.cancel()
-	}
-	deliverySeq++
-	gen := deliverySeq
-	ctx, cancel := context.WithCancel(context.Background())
-	activeDelivs[id] = activeDelivery{gen: gen, cancel: cancel}
-	deliveryMu.Unlock()
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer func() {
-			cancel()
-			deliveryMu.Lock()
-			if cur, ok := activeDelivs[id]; ok && cur.gen == gen {
-				delete(activeDelivs, id)
-			}
-			deliveryMu.Unlock()
-		}()
-		defer func() {
-			if r := recover(); r != nil {
-				log.Println("notify: delivery panic:", r)
-			}
-		}()
-		runDelivery(ctx, d, id, retry, initialDelay)
-	}()
+	getWebhookPool().enqueue(d, id, retry, initialDelay)
 }
 
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	if d <= 0 {
-		return ctx.Err() == nil
+// attemptDelivery performs one delivery attempt and returns the next retry backoff duration (when
+// retry is enabled and attempts remain).
+func attemptDelivery(ctx context.Context, d *db.DB, id string, retry bool) (time.Duration, bool) {
+	if ctx.Err() != nil {
+		return 0, false
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
+	var whID, event, payload string
+	var attempts int
+	if d.QueryRowContext(ctx, `SELECT webhook_id,event,COALESCE(payload,''),attempts FROM webhook_deliveries WHERE id=? AND delivered_at IS NULL`, id).Scan(&whID, &event, &payload, &attempts) != nil {
+		return 0, false
 	}
-}
-
-// runDelivery attempts a delivery; with retry it follows RetryBackoff on failure,
-// otherwise it makes a single attempt.
-func runDelivery(ctx context.Context, d *db.DB, id string, retry bool, initialDelay time.Duration) {
-	if initialDelay > 0 && !sleepCtx(ctx, initialDelay) {
-		return
+	var url, token, secret string
+	var strict bool
+	if d.QueryRowContext(ctx, `SELECT url,COALESCE(access_token,''),COALESCE(secret,''),strict_dest FROM webhooks WHERE id=?`, whID).Scan(&url, &token, &secret, &strict) != nil {
+		return 0, false
 	}
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		var whID, event, payload string
-		var attempts int
-		if d.QueryRowContext(ctx, `SELECT webhook_id,event,COALESCE(payload,''),attempts FROM webhook_deliveries WHERE id=? AND delivered_at IS NULL`, id).Scan(&whID, &event, &payload, &attempts) != nil {
-			return
-		}
-		var url, token, secret string
-		var strict bool
-		if d.QueryRowContext(ctx, `SELECT url,COALESCE(access_token,''),COALESCE(secret,''),strict_dest FROM webhooks WHERE id=?`, whID).Scan(&url, &token, &secret, &strict) != nil {
-			return
-		}
-		attempts++
-		client := HTTPClient
-		if strict {
-			client = strictClient(strictPolicy(userAllowPrivate(ctx, d)))
-		}
-		select {
-		case deliverySem <- struct{}{}:
-		case <-ctx.Done():
-			return
-		}
-		status, body, derr, dur := post(ctx, client, url, token, secret, event, id, payload)
-		<-deliverySem
-		if ctx.Err() != nil {
-			return
-		}
-		if strict && derr != "" {
-			// connection details (resolved addresses, refusals, timeouts) stay in the server log
-			log.Printf("notify: webhook %s delivery %s: %s", whID, id, derr)
-			derr = GenericDeliveryError
-		}
-		ok := derr == "" && status >= 200 && status < 300
-		if !ok && derr == "" {
-			derr = fmt.Sprintf("HTTP %d", status)
-		}
-		next := any(nil)
-		var wait time.Duration
-		if !ok && retry && attempts-1 < len(RetryBackoff) {
-			wait = RetryBackoff[attempts-1]
-			next = time.Now().UTC().Add(wait).Format(time.RFC3339)
-		}
-		var deliveredAt, errv any
-		if ok {
-			deliveredAt = db.Now()
-		} else {
-			errv = derr
-		}
-		res, err := d.ExecContext(ctx, `UPDATE webhook_deliveries SET attempts=?,status=?,error=?,response_body=?,duration_ms=?,delivered_at=?,next_attempt_at=? WHERE id=? AND delivered_at IS NULL`,
-			attempts, status, errv, body, dur, deliveredAt, next, id)
-		if err != nil {
-			log.Println("notify: delivery update:", err)
-			return
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return
-		}
-		if ok || next == nil {
-			return
-		}
-		if !sleepCtx(ctx, wait) {
-			return
-		}
+	attempts++
+	client := HTTPClient
+	if strict {
+		client = strictClient(strictPolicy(userAllowPrivate(ctx, d)))
 	}
+	status, body, derr, dur := post(ctx, client, url, token, secret, event, id, payload)
+	if ctx.Err() != nil {
+		return 0, false
+	}
+	if strict && derr != "" {
+		// connection details (resolved addresses, refusals, timeouts) stay in the server log
+		log.Printf("notify: webhook %s delivery %s: %s", whID, id, derr)
+		derr = GenericDeliveryError
+	}
+	ok := derr == "" && status >= 200 && status < 300
+	if !ok && derr == "" {
+		derr = fmt.Sprintf("HTTP %d", status)
+	}
+	next := any(nil)
+	var wait time.Duration
+	if !ok && retry && attempts-1 < len(RetryBackoff) {
+		wait = RetryBackoff[attempts-1]
+		next = time.Now().UTC().Add(wait).Format(time.RFC3339)
+	}
+	var deliveredAt, errv any
+	if ok {
+		deliveredAt = db.Now()
+	} else {
+		errv = derr
+	}
+	res, err := d.ExecContext(ctx, `UPDATE webhook_deliveries SET attempts=?,status=?,error=?,response_body=?,duration_ms=?,delivered_at=?,next_attempt_at=? WHERE id=? AND delivered_at IS NULL`,
+		attempts, status, errv, body, dur, deliveredAt, next, id)
+	if err != nil {
+		log.Println("notify: delivery update:", err)
+		return 0, false
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, false
+	}
+	if ok || next == nil {
+		return 0, false
+	}
+	return wait, true
 }
 
 func post(ctx context.Context, client *http.Client, url, token, secret, event, deliveryID, payload string) (status int, body, errMsg string, ms int) {

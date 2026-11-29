@@ -67,8 +67,8 @@ docs/                DESIGN.md (contract)  DESIGN-SYSTEM.md (tokens)  CLI.md  AG
 ```
 
 Domain ownership and **migration number ranges** are in `docs/DESIGN.md`. Existing migrations: `0001_core` (never edit),
-`0100/0101/0102/0103` auth (`0102` turns "Watch cards I create" on for everyone, `0103` turns the removed projectOwner role into boardUser), `0200/0201/0202/0203` projects (0201 project agent prompt text, 0202 `board_creation` owners|members, 0203 `project_recoveries` audit trail of the admin recovery path), `0301/0302/0303/0304/0305` boards (colours, column descriptions, column WIP limit, template visibility, board agent prompt text; `0306` drops the board card-type settings, `0309` card counter on for existing boards, `0310` column auto-archive `lists.archive_after`, `0307` indexes `lists(board_id)` for board statistics, `0308` column watches `list_subscriptions`), `0400/0401/0402/0403/0404` cards (`0401` drops `cards.type`, `0402` adds `card_subscriptions.muted`, `0403` closes cards that sit in closed columns, `0404` `card_placements`: one row per board a card is on, home included, backfilled; mirror + guard triggers, see DESIGN.md "Placements"), `0500` cardextras, `0600` notify, `0800/0801` agents/events (`0801` `actions.origin_id`: one row per board of a fanned-out card event, see DESIGN.md "Placements" events),
-`0900` api-key expiry, `0901` auth `api_keys` (any number of keys per user; backfilled from the old `users.api_key_*` columns, which stay but are dead; numbered 0901 not 0112 because the backfill needs columns added by 0800/0900), `0950` attachment index, `0110` auth `users.created_by` (owner-created agents), `0111` auth `admin_audit` (admin audit log), `0610` notify webhook `created_by` + `strict_dest`. Add new files in the owning domain's range (or the next free number); migrations
+`0100/0101/0102/0103/0110/0111/0112` auth (`0102` turns "Watch cards I create" on for everyone, `0103` turns the removed projectOwner role into boardUser, `0110` `users.created_by` owner-created agents, `0111` `admin_audit` admin audit log, `0112` `users.timezone` + `users.live_toast_seconds`), `0200/0201/0202/0203/0204` projects (`0201` project agent prompt text, `0202` `board_creation` owners|members, `0203` `project_recoveries` audit trail of the admin recovery path, `0204` public project sharing: `projects.is_public/public_token/public_slug/public_level/public_live_activity`, `boards.public_excluded`, `users.public_name_mode/public_display_name`), `0301–0311` boards (`0301` colours, `0302` column descriptions, `0303` column WIP limit, `0304` template visibility, `0305` board agent prompt text, `0306` drops the board card-type settings, `0307` indexes `lists(board_id)` for board statistics, `0308` column watches `list_subscriptions`, `0309` card counter on for existing boards, `0310` column auto-archive `lists.archive_after`, `0311` board backgrounds `background_pattern`/`background_image_id`/`board_background_images`), `0400–0405` cards (`0401` drops `cards.type`, `0402` adds `card_subscriptions.muted`, `0403` closes cards that sit in closed columns, `0404` `card_placements`: one row per board a card is on, home included, backfilled; mirror + guard triggers, see DESIGN.md "Placements", `0405` `cards.closed_at` backfill, index and triggers), `0500` cardextras, `0600/0610` notify (`0610` webhook `created_by` + `strict_dest`), `0800/0801` agents/events (`0801` `actions.origin_id`: one row per board of a fanned-out card event, see DESIGN.md "Placements" events),
+`0900` api-key expiry, `0901` auth `api_keys` (any number of keys per user; backfilled from the old `users.api_key_*` columns, which stay but are dead; numbered 0901 not 0112 because the backfill needs columns added by 0800/0900), `0950` attachment index, `0960` performance indexes (authz memberships/managers, board listing, session expiry, and event envelope retention). Add new files in the owning domain's range (or the next free number); migrations
 run in filename order, once, inside one transaction. **Never edit an applied migration**; add a new one.
 
 ## 3. Invariants (break these and tests or the maintainer will push back)
@@ -232,9 +232,9 @@ exist in Chromium, and CSP/popover behaviour must be judged in Chromium.
 - Admin recovery of ownerless projects goes through `project.orphans|reassign` (authz `RequireProjectRecovery`, never `ProjectLevel`) and
   the host commands `weave admin preflight|adopt`; every recovery writes `project_recoveries` in the same transaction. Do not add another
   way for an admin to take over a project, and do not let reassign accept a project that still has an active manager.
-- Known accepted risks: `WEAVE_SECRET_KEY` does not encrypt the database (webhook secrets etc. are plaintext in `weave.db`); shoutrrr dials on
-  its own (DNS rebinding between our check and its connect, or redirects, are not stopped); RFC1918 notification targets are allowed by default.
-  Not done by choice: CLI token pin guard, CI runner socket hardening.
+- Known accepted risks: `WEAVE_SECRET_KEY` does not encrypt the database (webhook secrets etc. are plaintext in `weave.db`); non-HTTP shoutrrr schemes dial on
+  their own (HTTP notification services use the strict checked-IP dialer, while non-HTTP shoutrrr targets do not stop DNS rebinding or redirects); RFC1918 notification targets are allowed by default.
+  CLI token host-pinning (`internal/cli/config.go`, `--allow-host-change` override) and daemonless CI runner socket hardening (`runner/config.yml`) are now implemented.
 
 ## 8. CI, release, Forgejo
 
@@ -253,8 +253,7 @@ exist in Chromium, and CSP/popover behaviour must be judged in Chromium.
   GitHub from an agent session: an agent's job ends at the Forgejo push.
 - Forgejo CLI is `tea` (aliased `tea-cli`; `repos create` wants a TTY). The Actions API has run status (`/api/v1/repos/crueber/weave/actions/tasks`) but
   **no job logs**; ask the maintainer for the failing step's log (screenshots work) or reproduce locally.
-- Runner: `runner/docker-compose.yml` + `config.yml` (label `docker`). The repo config still mounts the host Docker socket into jobs; the buildah build no
-  longer needs it (maintainer has not chosen to remove it).
+- Runner: `runner/docker-compose.yml` + `config.yml` (label `docker`). Job containers do not receive the host Docker socket (`docker_host: "-"`, `valid_volumes: []`); the buildah build is daemonless.
 - Deploying: `docker-compose.prod.yml` pulls the image (hardened: read-only rootfs, `/tmp` tmpfs, caps dropped). Required env: OIDC trio, `WEAVE_SECRET_KEY`,
   `WEAVE_BASE_URL`. Sessions default to 24 hours (`session.hours` / `WEAVE_SESSION_HOURS`); an expired session redirects to `/login`, which forwards to the OIDC provider. Back up with the `admin.backup` op (VACUUM INTO) **plus** `/data/files`.
 
@@ -273,12 +272,11 @@ Isolated test packages that render templates must link every domain (`linkall_te
   placement-scoped ops (`cards.doOn`/`contextOps`). Open: "Remove from this board" is offered only when another placement is VISIBLE
   (the op counts hidden ones too; maintainer to confirm); live refresh of an open sheet swaps the Boards row, crumb and menu only.
 - **Archive view** (board filter row **Show: Active | Archived | Trash**, `?show=archived|trash`): ops `card.archive.list`, `card.restore.bulk`, `card.delete.bulk` in `internal/domain/cards/archive_ops.go` (+ `archive_ui.go`, template `cards_archive.html`, `boards_archive.js`); keyset paging (50/page), quiet bulk events (chunks of 500, one summary row), capability `BoardCaps.CanRestoreArchived`; docs/DESIGN.md "Archive view". Not built (maintainer decides first): retention/auto-purge of trash and archive, archived cards in global search.
-- **Card duplicate does not copy tasks/attachments/custom fields**: `cards.DuplicateHooks` exists (`cards/ops_clone.go`) but cardextras never registers a hook. Highest-value gap.
 - Drag-and-drop, the card sheet and settings interactions were verified in headless Chromium by scripts, not on touch devices or other browsers.
 - OIDC and SMTP verified only against fakes; `install.ps1` never executed on Windows; macOS/Windows binaries built but not run.
 - PDF export is print-ready HTML unless `WEAVE_PDF_CMD` is set; map view is a coordinate plot with OSM links; worker/guest roles mostly behave like other non-admins
   (beyond directory visibility); Planka's private/shared project type is not implemented; board colour changes do not live-update other open tabs.
 - Generated avatars appear only in the navbar; other places still show initials (`/avatars/{id}` already falls back to the generated one).
-- Possible follow-ups from the audit: sealing webhook secrets/service URLs at rest, per-user storage usage on the settings page, CLI token pin guard,
-  CI runner hardening, signing key rotation procedure.
+- Possible follow-ups from the audit: sealing webhook secrets/service URLs at rest, per-user storage usage on the settings page, signing key rotation procedure.
+  (`cardextras/clone.go` now registers `cards.DuplicateHooks` so duplicating copies tasks, attachments, custom fields, comments and time; CLI token origin pinning and daemonless runner hardening are done.)
 - Update `docs/FEATURES.md`, the README gaps list and this file when you finish something above.

@@ -25,6 +25,7 @@
       {{template "projects_set_general_in" .}}
       {{template "projects_set_background_in" .}}
       {{template "projects_set_managers_in" .}}
+      {{template "projects_set_sharing_in" .}}
       {{template "projects_set_fields_in" .}}
       {{template "projects_set_agents_in" .}}
       {{template "projects_set_danger_in" .}}
@@ -94,6 +95,58 @@
     {{if .CanRemove}}<button class="bs-x" data-cap="{{if .IsOwner}}project-owner-remove{{else}}project-manager-remove{{end}}" aria-label="Remove {{.Name}}" title="Remove" hx-delete="/ui/projects/{{$.P.ID}}/managers/{{.ID}}" hx-target="#set-managers" hx-swap="outerHTML" hx-confirm="Remove {{.Name}} as manager?">&times;</button>{{end}}
   </li>{{else}}<li class="bs-empty-row">No managers yet.</li>{{end}}
   </ul>
+</section>{{end}}
+
+{{define "projects_set_sharing"}}{{template "projects_set_sharing_in" .Data}}{{end}}
+{{define "projects_set_sharing_in"}}<section id="set-sharing" class="boards-sec bs-panel" data-panel="sharing" aria-labelledby="set-sharing-h">
+  <div class="bs-sec-head"><h2 id="set-sharing-h">Sharing &amp; public link</h2>{{template "bs_status" .}}</div>
+  {{if .Error}}<div class="ps-err" role="alert">{{.Error}}</div>{{end}}
+  <form class="bs-form" data-cap="project-share" hx-post="/ui/projects/{{.P.ID}}/public" hx-trigger="change" hx-target="#set-sharing" hx-swap="outerHTML">
+    {{template "bs_toggle" dict "ID" "ps-public" "Name" "isPublic" "Title" "Public project" "Help" "Anyone with the link can browse this project and its included boards in read-only mode without signing in. Turning this off revokes the current link permanently." "On" .P.IsPublic "Off" false}}
+  </form>
+  {{if .P.IsPublic}}
+  <div class="bs-link">
+    <label class="sr-only" for="ps-link-in">Public link</label>
+    <input id="ps-link-in" readonly value="/public/projects/{{.P.PublicToken}}" data-link>
+    <button type="button" class="primary" data-copy="ps-link-in">Copy link</button>
+    <a class="boards-btn" href="/public/projects/{{.P.PublicToken}}" target="_blank" rel="noopener">Open preview</a>
+    <button type="button" hx-post="/ui/projects/{{.P.ID}}/public" hx-vals='{"isPublic":"true","rotate":"true"}' hx-target="#set-sharing" hx-swap="outerHTML" hx-confirm="The current public link will stop working immediately and disconnect any live viewers. Continue?">Regenerate</button>
+  </div>
+  <form class="bs-form" hx-post="/ui/projects/{{.P.ID}}/public" hx-trigger="change, submit" hx-target="#set-sharing" hx-swap="outerHTML">
+    <div class="bs-row bs-row-stack">
+      <span class="bs-text"><b id="ps-lvl-l">Sharing level</b><small id="ps-lvl-h"><b>Summary only</b> shares card titles, labels, due/closed state, and cover images. <b>Full read-only</b> also shares descriptions, checklists, custom fields, comments, and attachments.</small></span>
+      <div class="bs-seg" role="radiogroup" aria-labelledby="ps-lvl-l" aria-describedby="ps-lvl-h">{{$lv := .P.PublicLevel}}
+        <label><input type="radio" name="publicLevel" value="summary"{{if ne $lv "full"}} checked{{end}}><span>Summary only</span></label>
+        <label><input type="radio" name="publicLevel" value="full"{{if eq $lv "full"}} checked{{end}}><span>Full read-only</span></label>
+      </div>
+    </div>
+    {{template "bs_toggle" dict "ID" "ps-pub-live" "Name" "publicLiveActivity" "Title" "Live activity updates" "Help" "Show real-time rolling card and board updates on the public project page." "On" .P.PublicLiveActivity "Off" false}}
+    <div class="bs-row bs-row-stack">
+      <span class="bs-text"><b><label for="ps-slug">Vanity URL slug (optional)</label></b><small>Memorable link at <code>/p/&lt;slug&gt;</code> alongside the secret link above. Active only while Public project is on (3&ndash;48 lowercase letters, digits, hyphens).</small></span>
+      <input id="ps-slug" name="publicSlug" value="{{.P.PublicSlug}}" maxlength="48" placeholder="e.g. weave-roadmap" autocomplete="off" spellcheck="false">
+    </div>
+  </form>
+  {{if .P.PublicSlug}}<div class="bs-link">
+    <label class="sr-only" for="ps-slug-in">Vanity public link</label>
+    <input id="ps-slug-in" readonly value="/p/{{.P.PublicSlug}}" data-link>
+    <button type="button" data-copy="ps-slug-in">Copy vanity link</button>
+    <a class="boards-btn" href="/p/{{.P.PublicSlug}}" target="_blank" rel="noopener">Open</a>
+  </div>{{end}}
+  <div class="ps-privacy-box">
+    <b>What stays private</b>
+    <p>Board &amp; card templates, Inbox drafts, Trash, member email addresses, project/board settings, agent accounts &amp; prompts, webhooks, saved filters, and any excluded boards below. Individual members can also choose a custom display name or appear as <b>Anonymous</b> in their Profile settings.</p>
+  </div>
+  <h3 class="bs-sub">Boards on the public link</h3>
+  <p class="bs-desc">All non-template boards in this project are included automatically. Exclude any board you want to keep private.</p>
+  <ul class="bs-members">
+    {{range .SharingBoards}}<li class="bs-member">
+      <span class="bs-member-t"><b>{{.Name}}</b><small>{{if .PublicExcluded}}Excluded from public link{{else}}Included on public link{{end}}</small></span>
+      <form hx-post="/ui/projects/{{$.P.ID}}/public/boards/{{.ID}}" hx-trigger="change" hx-target="#set-sharing" hx-swap="outerHTML">
+        <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="publicExcluded" value="true"{{if .PublicExcluded}} checked{{end}}><input type="hidden" name="publicExcluded" value="false"><i aria-hidden="true"></i></span> Exclude</label>
+      </form>
+    </li>{{else}}<li class="bs-empty-row">No boards in this project yet.</li>{{end}}
+  </ul>
+  {{end}}
 </section>{{end}}
 
 {{define "projects_set_fields"}}{{template "projects_set_fields_in" .Data}}{{end}}

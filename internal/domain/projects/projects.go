@@ -75,6 +75,11 @@ type Project struct {
 	BoardCreation      string   `json:"boardCreation" desc:"who may create boards in this project: owners (project managers only, the default) | members (also any project member)"`
 	CanCreateBoard     bool     `json:"canCreateBoard" desc:"you may create boards in this project (per caller)"`
 	AgentPrompt        string   `json:"agentPrompt,omitempty" desc:"this project's own text for the project agent prompt (plain text with {tokens}); absent = the admin default or the built-in text"`
+	IsPublic           bool     `json:"isPublic" desc:"true when the project has an active public read-only link"`
+	PublicToken        string   `json:"publicToken,omitempty" desc:"secret capability token for /public/projects/{token} (project managers only)"`
+	PublicSlug         string   `json:"publicSlug,omitempty" desc:"optional vanity slug for /p/{slug} (active only while isPublic is true)"`
+	PublicLevel        string   `json:"publicLevel,omitempty" desc:"summary (titles, labels, due/closed, covers) | full (complete read-only cards)"`
+	PublicLiveActivity bool     `json:"publicLiveActivity" desc:"true when live activity updates are enabled on the public project page"`
 	CreatedAt          string   `json:"createdAt"`
 	UpdatedAt          string   `json:"updatedAt"`
 }
@@ -144,16 +149,22 @@ const projCols = `p.id,p.name,COALESCE(p.description,''),p.is_hidden,p.use_proje
  COALESCE(p.background_color,''),COALESCE(p.background_gradient,''),COALESCE(p.background_image_id,''),COALESCE(p.owner_manager_id,''),
  EXISTS(SELECT 1 FROM project_favorites f WHERE f.project_id=p.id AND f.user_id=?),
  COALESCE((SELECT group_concat(user_id) FROM project_managers m WHERE m.project_id=p.id),''),
- (SELECT COUNT(*) FROM boards b WHERE b.project_id=p.id AND b.is_template=0),COALESCE(p.agent_prompt,''),p.board_creation,p.created_at,COALESCE(p.updated_at,'')`
+ (SELECT COUNT(*) FROM boards b WHERE b.project_id=p.id AND b.is_template=0),COALESCE(p.agent_prompt,''),p.board_creation,
+ COALESCE(p.is_public,0),COALESCE(p.public_token,''),COALESCE(p.public_slug,''),COALESCE(p.public_level,'summary'),COALESCE(p.public_live_activity,1),
+ p.created_at,COALESCE(p.updated_at,'')`
 
 func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var mgrs string
 	err := sc.Scan(&p.ID, &p.Name, &p.Description, &p.IsHidden, &p.UseProjectLabels, &p.BackgroundType, &p.BackgroundColor,
-		&p.BackgroundGradient, &p.BackgroundImageID, &p.OwnerManagerID, &p.IsFavorite, &mgrs, &p.BoardCount, &p.AgentPrompt, &p.BoardCreation, &p.CreatedAt, &p.UpdatedAt)
+		&p.BackgroundGradient, &p.BackgroundImageID, &p.OwnerManagerID, &p.IsFavorite, &mgrs, &p.BoardCount, &p.AgentPrompt, &p.BoardCreation,
+		&p.IsPublic, &p.PublicToken, &p.PublicSlug, &p.PublicLevel, &p.PublicLiveActivity, &p.CreatedAt, &p.UpdatedAt)
 	p.ManagerUserIDs = []string{}
 	if mgrs != "" {
 		p.ManagerUserIDs = strings.Split(mgrs, ",")
+	}
+	if p.PublicLevel == "" {
+		p.PublicLevel = "summary"
 	}
 	return p, err
 }
@@ -182,6 +193,9 @@ func Get(e *ops.Env, id string) (Project, error) {
 	}
 	p.CanManage = l >= authz.Manage
 	p.CanCreateBoard = authz.CanCreateBoardWith(e, l, p.BoardCreation)
+	if !p.CanManage {
+		p.PublicToken = ""
+	}
 	return p, nil
 }
 
@@ -246,11 +260,29 @@ func List(e *ops.Env, o ListOpts) ([]Project, error) {
 		l := lv[out[i].ID]
 		out[i].CanManage = l >= authz.Manage
 		out[i].CanCreateBoard = authz.CanCreateBoardWith(e, l, out[i].BoardCreation)
+		if !out[i].CanManage {
+			out[i].PublicToken = ""
+		}
 	}
 	return out, nil
 }
 
+// EventView returns a copy of p safe for realtime and event payloads (never includes the secret publicToken).
+func (p Project) EventView() Project {
+	p.PublicToken = ""
+	return p
+}
+
 func publish(e *ops.Env, name, projectID string, data any) {
+	switch v := data.(type) {
+	case Project:
+		data = v.EventView()
+	case *Project:
+		if v != nil {
+			ev := v.EventView()
+			data = ev
+		}
+	}
 	e.Hub.Publish(realtime.Event{Name: name, Room: "project:" + projectID, Data: data})
 }
 
@@ -330,8 +362,9 @@ func init() {
 			return Project{}, err
 		}
 		p, _ := Get(e, id)
-		publish(e, "project.created", id, p)
-		e.Hub.Publish(realtime.Event{Name: "project.created", Room: "user:" + e.User.UserID, Data: p})
+		ev := p.EventView()
+		publish(e, "project.created", id, ev)
+		e.Hub.Publish(realtime.Event{Name: "project.created", Room: "user:" + e.User.UserID, Data: ev})
 		return p, nil
 	})
 
@@ -353,6 +386,9 @@ func init() {
 			return DeleteOut{}, err
 		}
 		removeFiles(e, files)
+		if OnPublicRevoke != nil {
+			OnPublicRevoke(in.ID)
+		}
 		publish(e, "project.deleted", in.ID, map[string]string{"id": in.ID})
 		after()
 		return DeleteOut{in.ID}, nil
@@ -386,7 +422,7 @@ func setFavorite(e *ops.Env, id string, on bool) (Project, error) {
 	}
 	p, err := Get(e, id)
 	if err == nil {
-		e.Hub.Publish(realtime.Event{Name: "project.updated", Room: "user:" + e.User.UserID, Data: p})
+		e.Hub.Publish(realtime.Event{Name: "project.updated", Room: "user:" + e.User.UserID, Data: p.EventView()})
 	}
 	return p, err
 }
@@ -518,6 +554,6 @@ func updateProject(e *ops.Env, in UpdateIn) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	publish(e, "project.updated", in.ID, p)
+	publish(e, "project.updated", in.ID, p.EventView())
 	return p, nil
 }

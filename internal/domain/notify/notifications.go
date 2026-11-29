@@ -1,15 +1,27 @@
 package notify
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/realtime"
 	"github.com/containrrr/shoutrrr"
+	"github.com/containrrr/shoutrrr/pkg/format"
+	"github.com/containrrr/shoutrrr/pkg/router"
+	"github.com/containrrr/shoutrrr/pkg/services/generic"
+	"github.com/containrrr/shoutrrr/pkg/services/ntfy"
 	"github.com/containrrr/shoutrrr/pkg/types"
 )
 
@@ -246,13 +258,27 @@ func init() {
 // Sender delivers one message to a shoutrrr URL. Replaceable in tests.
 var Sender = shoutrrrSend
 
-func shoutrrrSend(url, title, body string) error {
-	s, err := shoutrrr.CreateSender(url)
+func shoutrrrSend(rawURL, title, body string) error {
+	u, err := url.Parse(rawURL)
 	if err != nil {
 		return err
 	}
-	p := types.Params{"title": title}
-	for _, e := range s.Send(body, &p) {
+	scheme, _, _ := strings.Cut(strings.ToLower(u.Scheme), "+")
+	p := loadDestPolicy()
+	switch scheme {
+	case "generic":
+		return sendGenericStrict(u, title, body, p)
+	case "ntfy":
+		return sendNtfyStrict(u, title, body, p)
+	case "gotify":
+		return sendGotifyStrict(rawURL, title, body, p)
+	}
+	s, err := shoutrrr.CreateSender(rawURL)
+	if err != nil {
+		return err
+	}
+	params := types.Params{"title": title}
+	for _, e := range s.Send(body, &params) {
 		if e != nil {
 			return e
 		}
@@ -260,13 +286,174 @@ func shoutrrrSend(url, title, body string) error {
 	return nil
 }
 
+func normalizeGenericHeaderKey(key string) string {
+	var sb strings.Builder
+	sb.Grow(len(key) * 2)
+	for i, c := range key {
+		if 'A' <= c && c <= 'Z' {
+			if i > 0 && key[i-1] != '-' {
+				sb.WriteRune('-')
+			}
+		} else if i == 0 || key[i-1] == '-' {
+			if 'a' <= c && c <= 'z' {
+				c -= 'a' - 'A'
+			}
+		}
+		sb.WriteRune(c)
+	}
+	return sb.String()
+}
+
+func sendGenericStrict(u *url.URL, title, body string, p destPolicy) error {
+	cfgURL := u
+	if strings.Contains(u.Scheme, "+") {
+		var svc generic.Service
+		conv, err := svc.GetConfigURLFromCustom(u)
+		if err != nil {
+			return err
+		}
+		cfgURL = conv
+	}
+	headers := map[string]string{}
+	extraData := map[string]string{}
+	for key, vals := range cfgURL.Query() {
+		if len(key) < 2 || len(vals) == 0 {
+			continue
+		}
+		switch key[0] {
+		case '@':
+			headers[normalizeGenericHeaderKey(key[1:])] = vals[0]
+		case '$':
+			extraData[key[1:]] = vals[0]
+		}
+	}
+	cfg, _ := generic.DefaultConfig()
+	if err := cfg.SetURL(cfgURL); err != nil {
+		return err
+	}
+	if title != "" {
+		cfg.Title = title
+	}
+	var payload io.Reader
+	switch cfg.Template {
+	case "":
+		payload = bytes.NewBufferString(body)
+	case "json", "JSON":
+		m := map[string]string{}
+		for k, v := range extraData {
+			m[k] = v
+		}
+		if cfg.Title != "" {
+			m[cfg.TitleKey] = cfg.Title
+		}
+		m[cfg.MessageKey] = body
+		b, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(b)
+	default:
+		return fmt.Errorf("template %q has not been loaded", cfg.Template)
+	}
+	req, err := http.NewRequest(cfg.RequestMethod, cfg.WebhookURL().String(), payload)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", cfg.ContentType)
+	req.Header.Set("Accept", cfg.ContentType)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := strictClient(p).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("server returned response status code %s", resp.Status)
+	}
+	return nil
+}
+
+func sendNtfyStrict(u *url.URL, title, body string, p destPolicy) error {
+	cfg := &ntfy.Config{}
+	pkr := format.NewPropKeyResolver(cfg)
+	_ = pkr.SetDefaultProps(cfg)
+	uCopy := *u
+	if err := cfg.SetURL(&uCopy); err != nil {
+		return err
+	}
+	if title != "" {
+		cfg.Title = title
+	}
+	req, err := http.NewRequest(http.MethodPost, cfg.GetAPIURL(), strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	addHdr := func(k, v string) {
+		if v != "" {
+			req.Header.Add(k, v)
+		}
+	}
+	addHdr("Title", cfg.Title)
+	addHdr("Priority", cfg.Priority.String())
+	addHdr("Tags", strings.Join(cfg.Tags, ","))
+	addHdr("Delay", cfg.Delay)
+	addHdr("Actions", strings.Join(cfg.Actions, ";"))
+	addHdr("Click", cfg.Click)
+	addHdr("Attach", cfg.Attach)
+	addHdr("X-Icon", cfg.Icon)
+	addHdr("Filename", cfg.Filename)
+	addHdr("Email", cfg.Email)
+	if !cfg.Cache {
+		req.Header.Add("Cache", "no")
+	}
+	if !cfg.Firebase {
+		req.Header.Add("Firebase", "no")
+	}
+	resp, err := strictClient(p).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode >= http.StatusBadRequest {
+		return fmt.Errorf("ntfy returned HTTP %s", resp.Status)
+	}
+	return nil
+}
+
+func sendGotifyStrict(rawURL, title, body string, p destPolicy) error {
+	r := &router.ServiceRouter{}
+	svc, err := r.Locate(rawURL)
+	if err != nil {
+		return err
+	}
+	if hcp, ok := svc.(interface{ GetHTTPClient() *http.Client }); ok {
+		hc := hcp.GetHTTPClient()
+		var tlsCfg *tls.Config
+		if tr, ok := hc.Transport.(*http.Transport); ok {
+			tlsCfg = tr.TLSClientConfig
+		}
+		hc.Transport = strictTransport(p, tlsCfg)
+		hc.CheckRedirect = strictCheckRedirect
+		hc.Timeout = 15 * time.Second
+	}
+	params := types.Params{"title": title}
+	return svc.Send(body, &params)
+}
+
 type ServiceOut struct {
-	ID        string `json:"id"`
-	UserID    string `json:"userId,omitempty"`
-	BoardID   string `json:"boardId,omitempty"`
-	URL       string `json:"url"`
-	Format    string `json:"format"`
-	CreatedAt string `json:"createdAt"`
+	ID             string `json:"id"`
+	UserID         string `json:"userId,omitempty"`
+	BoardID        string `json:"boardId,omitempty"`
+	CreatedBy      string `json:"createdBy,omitempty"`
+	URL            string `json:"url"`
+	HasCredentials bool   `json:"hasCredentials"`
+	URLMasked      bool   `json:"urlMasked,omitempty"`
+	Format         string `json:"format"`
+	CreatedAt      string `json:"createdAt"`
 }
 type ServiceListIn struct {
 	BoardID string `query:"boardId" desc:"board whose services to list (needs board manage rights); omit for my own"`
@@ -281,7 +468,7 @@ type ServiceCreateIn struct {
 }
 type ServiceUpdateIn struct {
 	ID     string  `path:"id"`
-	URL    *string `json:"url" desc:"new shoutrrr URL"`
+	URL    *string `json:"url" desc:"new shoutrrr URL (leave empty to keep existing)"`
 	Format *string `json:"format" desc:"text | markdown | html"`
 }
 
@@ -302,12 +489,12 @@ func validService(ctx context.Context, url, format string) error {
 
 func loadService(e *ops.Env, id string) (ServiceOut, error) {
 	var s ServiceOut
-	var u, b sql.NullString
-	err := e.DB.QueryRowContext(e.Ctx, `SELECT id,user_id,board_id,url,format,created_at FROM notification_services WHERE id=?`, id).Scan(&s.ID, &u, &b, &s.URL, &s.Format, &s.CreatedAt)
+	var u, b, cb sql.NullString
+	err := e.DB.QueryRowContext(e.Ctx, `SELECT id,user_id,board_id,created_by,url,format,created_at FROM notification_services WHERE id=?`, id).Scan(&s.ID, &u, &b, &cb, &s.URL, &s.Format, &s.CreatedAt)
 	if err != nil {
 		return s, ops.NotFound("notification service")
 	}
-	s.UserID, s.BoardID = u.String, b.String
+	s.UserID, s.BoardID, s.CreatedBy = u.String, b.String, cb.String
 	return s, nil
 }
 
@@ -332,6 +519,83 @@ func serviceEvent(e *ops.Env, typ, name string, s ServiceOut) {
 	Record(e, ev)
 }
 
+func (s ServiceOut) redactedFor(viewerID string) ServiceOut {
+	maskedURL := maskServiceURL(s.URL)
+	s.HasCredentials = maskedURL != s.URL
+	if s.BoardID != "" && (viewerID == "" || s.CreatedBy == "" || s.CreatedBy != viewerID) {
+		s.URL = maskedURL
+		s.URLMasked = s.HasCredentials
+	}
+	return s
+}
+
+// maskServiceURL masks credential-bearing parts of a shoutrrr URL:
+// userinfo (user:pass@ or token@ -> ***@), sensitive query parameters (?token=***),
+// gotify path token (gotify://host/token -> gotify://host/***), and slack webhook path tokens.
+func maskServiceURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "***"
+	}
+	scheme, _, _ := strings.Cut(strings.ToLower(u.Scheme), "+")
+	hasUser := u.User != nil
+	maskedQuery := maskRawQuery(u.RawQuery, true)
+
+	pathChanged := false
+	maskedPath := u.Path
+	switch scheme {
+	case "gotify":
+		if trimmed := strings.TrimRight(u.Path, "/"); trimmed != "" {
+			if idx := strings.LastIndex(trimmed, "/"); idx >= 0 {
+				maskedPath = trimmed[:idx+1] + "***"
+				pathChanged = true
+			}
+		}
+	case "slack":
+		if !hasUser && u.Host != "" && u.Path != "" && u.Path != "/" {
+			// slack://tokenA/tokenB/tokenC webhook format
+			segs := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+			for i := range segs {
+				if segs[i] != "" {
+					segs[i] = "***"
+				}
+			}
+			out := u.Scheme + "://***/" + strings.Join(segs, "/")
+			if maskedQuery != "" {
+				out += "?" + maskedQuery
+			}
+			return out
+		}
+	}
+
+	if !hasUser && !pathChanged && maskedQuery == u.RawQuery {
+		return raw
+	}
+	var b strings.Builder
+	if u.Scheme != "" {
+		b.WriteString(u.Scheme)
+		b.WriteString("://")
+	}
+	if hasUser {
+		b.WriteString("***@")
+	}
+	b.WriteString(u.Host)
+	if pathChanged {
+		b.WriteString(maskedPath)
+	} else {
+		b.WriteString(u.EscapedPath())
+	}
+	if maskedQuery != "" {
+		b.WriteByte('?')
+		b.WriteString(maskedQuery)
+	}
+	if u.Fragment != "" {
+		b.WriteByte('#')
+		b.WriteString(u.EscapedFragment())
+	}
+	return b.String()
+}
+
 func init() {
 	ops.Register(ops.Op{Name: "notification_service.list", Summary: "List my (or a board's) notification services", Method: "GET", Path: "/notification-services", UI: "GET /notification-services"},
 		func(e *ops.Env, in ServiceListIn) (ServiceListOut, error) {
@@ -342,7 +606,7 @@ func init() {
 				}
 				q, arg = `WHERE board_id=?`, in.BoardID
 			}
-			rows, err := e.DB.QueryContext(e.Ctx, `SELECT id,COALESCE(user_id,''),COALESCE(board_id,''),url,format,created_at FROM notification_services `+q+` ORDER BY created_at`, arg)
+			rows, err := e.DB.QueryContext(e.Ctx, `SELECT id,COALESCE(user_id,''),COALESCE(board_id,''),COALESCE(created_by,''),url,format,created_at FROM notification_services `+q+` ORDER BY created_at`, arg)
 			if err != nil {
 				return ServiceListOut{}, err
 			}
@@ -350,74 +614,87 @@ func init() {
 			out := ServiceListOut{Items: []ServiceOut{}}
 			for rows.Next() {
 				var s ServiceOut
-				_ = rows.Scan(&s.ID, &s.UserID, &s.BoardID, &s.URL, &s.Format, &s.CreatedAt)
-				out.Items = append(out.Items, s)
+				_ = rows.Scan(&s.ID, &s.UserID, &s.BoardID, &s.CreatedBy, &s.URL, &s.Format, &s.CreatedAt)
+				out.Items = append(out.Items, s.redactedFor(e.User.UserID))
 			}
 			return out, nil
 		})
 	ops.Register(ops.Op{Name: "notification_service.create", Summary: "Add a notification service (shoutrrr URL) to me or a board", Method: "POST", Path: "/notification-services", UI: "POST /ui/notification-services"},
 		func(e *ops.Env, in ServiceCreateIn) (ServiceOut, error) {
+			in.URL = strings.TrimSpace(in.URL)
+			if strings.Contains(in.URL, "***") {
+				return ServiceOut{}, ops.Invalid("cannot save a masked URL containing '***'; enter the full URL with credentials")
+			}
 			if in.Format == "" {
 				in.Format = "text"
 			}
 			if err := validService(e.Ctx, in.URL, in.Format); err != nil {
 				return ServiceOut{}, err
 			}
-			s := ServiceOut{ID: db.NewID(), URL: in.URL, Format: in.Format, CreatedAt: db.Now()}
+			s := ServiceOut{ID: db.NewID(), CreatedBy: e.User.UserID, URL: in.URL, Format: in.Format, CreatedAt: db.Now()}
 			var user, board any
 			if in.BoardID != "" {
 				if err := authz.RequireBoard(e, in.BoardID, authz.Manage); err != nil {
-					return s, err
+					return ServiceOut{}, err
 				}
 				s.BoardID, board = in.BoardID, in.BoardID
 			} else {
 				s.UserID = e.User.UserID
 				user = s.UserID
 			}
-			if _, err := e.DB.ExecContext(e.Ctx, `INSERT INTO notification_services(id,user_id,board_id,url,format,created_at) VALUES(?,?,?,?,?,?)`, s.ID, user, board, s.URL, s.Format, s.CreatedAt); err != nil {
-				return s, err
+			if _, err := e.DB.ExecContext(e.Ctx, `INSERT INTO notification_services(id,user_id,board_id,created_by,url,format,created_at) VALUES(?,?,?,?,?,?,?)`, s.ID, user, board, nullIf(s.CreatedBy), s.URL, s.Format, s.CreatedAt); err != nil {
+				return ServiceOut{}, err
 			}
 			serviceEvent(e, "notificationServiceCreate", "notification_service.created", s)
-			return s, nil
+			return s.redactedFor(e.User.UserID), nil
 		})
 	ops.Register(ops.Op{Name: "notification_service.update", Summary: "Change a notification service", Method: "PATCH", Path: "/notification-services/{id}", UI: "POST /ui/notification-services/{id}"},
 		func(e *ops.Env, in ServiceUpdateIn) (ServiceOut, error) {
 			s, err := loadService(e, in.ID)
 			if err != nil {
-				return s, err
+				return ServiceOut{}, err
 			}
 			if err := authService(e, s); err != nil {
-				return s, err
+				return ServiceOut{}, err
 			}
 			if in.URL != nil {
-				s.URL = *in.URL
+				trimmed := strings.TrimSpace(*in.URL)
+				if trimmed != "" {
+					if strings.Contains(trimmed, "***") {
+						return ServiceOut{}, ops.Invalid("cannot save a masked URL containing '***'; enter the full URL with credentials or leave the URL empty to keep the existing one")
+					}
+					if trimmed != s.URL {
+						s.URL = trimmed
+						s.CreatedBy = e.User.UserID
+					}
+				}
 			}
 			if in.Format != nil {
 				s.Format = *in.Format
 			}
 			if err := validService(e.Ctx, s.URL, s.Format); err != nil {
-				return s, err
+				return ServiceOut{}, err
 			}
-			if _, err := e.DB.ExecContext(e.Ctx, `UPDATE notification_services SET url=?,format=? WHERE id=?`, s.URL, s.Format, s.ID); err != nil {
-				return s, err
+			if _, err := e.DB.ExecContext(e.Ctx, `UPDATE notification_services SET url=?,format=?,created_by=? WHERE id=?`, s.URL, s.Format, nullIf(s.CreatedBy), s.ID); err != nil {
+				return ServiceOut{}, err
 			}
 			serviceEvent(e, "notificationServiceUpdate", "notification_service.updated", s)
-			return s, nil
+			return s.redactedFor(e.User.UserID), nil
 		})
 	ops.Register(ops.Op{Name: "notification_service.delete", Summary: "Remove a notification service", Method: "DELETE", Path: "/notification-services/{id}", UI: "POST /ui/notification-services/{id}/delete"},
 		func(e *ops.Env, in IDIn) (ServiceOut, error) {
 			s, err := loadService(e, in.ID)
 			if err != nil {
-				return s, err
+				return ServiceOut{}, err
 			}
 			if err := authService(e, s); err != nil {
-				return s, err
+				return ServiceOut{}, err
 			}
 			if _, err := e.DB.ExecContext(e.Ctx, `DELETE FROM notification_services WHERE id=?`, s.ID); err != nil {
-				return s, err
+				return ServiceOut{}, err
 			}
 			serviceEvent(e, "notificationServiceDelete", "notification_service.deleted", s)
-			return s, nil
+			return s.redactedFor(e.User.UserID), nil
 		})
 	ops.Register(ops.Op{Name: "notification_service.test", Summary: "Send a test message through a notification service", Method: "POST", Path: "/notification-services/{id}/test", UI: "POST /ui/notification-services/{id}/test"},
 		func(e *ops.Env, in IDIn) (OKOut, error) {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/domain/cards"
 	"github.com/crueber/weave/internal/ops"
 )
@@ -43,14 +44,82 @@ type CommentUpdateIn struct {
 	Text string `json:"text" required:"true"`
 }
 
-const commentSelect = `SELECT c.id,c.card_id,c.user_id,u.name,c.text,c.created_at,c.updated_at FROM comments c LEFT JOIN users u ON u.id=c.user_id`
+const commentSelect = `SELECT c.id,c.card_id,c.user_id,u.name,COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,''),c.text,c.created_at,c.updated_at FROM comments c LEFT JOIN users u ON u.id=c.user_id`
 
-func commentScanner(e *ops.Env, level authz.Level) func(*sql.Rows) (CommentItem, error) {
+// publicUserIdentity redacts non-agent user identities for public (non-member) viewers
+// according to each user's public_name_mode and public_display_name.
+func publicUserIdentity(redactPublic bool, uid, name sql.NullString, isAgent int, mode, alias string) (*string, *string) {
+	if !redactPublic || !uid.Valid {
+		return strp(uid), strp(name)
+	}
+	if !name.Valid {
+		return nil, nil
+	}
+	if isAgent != 0 {
+		return strp(uid), strp(name)
+	}
+	shown, anon := auth.PublicIdentity(name.String, mode, alias)
+	if anon {
+		return nil, &shown
+	}
+	return strp(uid), &shown
+}
+
+// isCardMember reports whether the caller is a real member of at least one viewable
+// board placement of the card (as opposed to only viewing it via a public board).
+func isCardMember(e *ops.Env, a authz.CardAccess) bool {
+	if e.User == nil {
+		return false
+	}
+	if authz.IsBoardMember(e, a.BoardID) {
+		return true
+	}
+	for b := range a.Boards {
+		if b != a.BoardID && authz.IsBoardMember(e, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCardMemberID reports whether the caller is a real member of boardID or any other
+// viewable board placement of cardID.
+func isCardMemberID(e *ops.Env, cardID, boardID string) bool {
+	if e.User == nil {
+		return false
+	}
+	if authz.IsBoardMember(e, boardID) {
+		return true
+	}
+	if a, err := authz.CardAccessFor(e, cardID, boardID); err == nil {
+		return isCardMember(e, a)
+	}
+	return false
+}
+
+// hiddenToViewer reports whether cardID is a board inbox draft or a card template that the caller sees only through
+// a public board, not as a member. Those cards behave like missing ones (card.get's rule), so their extras must not
+// be readable by id either.
+func hiddenToViewer(e *ops.Env, cardID, boardID string) bool {
+	if isCardMemberID(e, cardID, boardID) {
+		return false
+	}
+	var draft, tmpl bool
+	if err := e.DB.QueryRowContext(e.Ctx, `SELECT is_draft,is_template FROM cards WHERE id=?`, cardID).Scan(&draft, &tmpl); err != nil {
+		return false
+	}
+	return draft || tmpl
+}
+
+func commentScanner(e *ops.Env, level authz.Level, redactPublic bool) func(*sql.Rows) (CommentItem, error) {
 	return func(r *sql.Rows) (CommentItem, error) {
 		var c CommentItem
 		var uid, un, up sql.NullString
-		err := r.Scan(&c.ID, &c.CardID, &uid, &un, &c.Text, &c.CreatedAt, &up)
-		c.UserID, c.UserName, c.UpdatedAt = strp(uid), strp(un), strp(up)
+		var isAgent int
+		var mode, alias string
+		err := r.Scan(&c.ID, &c.CardID, &uid, &un, &isAgent, &mode, &alias, &c.Text, &c.CreatedAt, &up)
+		c.UserID, c.UserName = publicUserIdentity(redactPublic, uid, un, isAgent, mode, alias)
+		c.UpdatedAt = strp(up)
 		mine := e.User != nil && c.UserID != nil && *c.UserID == e.User.UserID
 		c.CanEdit = mine && level >= authz.Comment
 		c.CanDelete = (mine && level >= authz.Comment) || level >= authz.Manage
@@ -86,6 +155,9 @@ func init() {
 		if err != nil {
 			return CommentsOut{}, err
 		}
+		if hiddenToViewer(e, in.CardID, a.BoardID) {
+			return CommentsOut{}, ops.NotFound("card")
+		}
 		level := a.Level
 		limit := in.Limit
 		if limit <= 0 || limit > 200 {
@@ -98,7 +170,7 @@ func init() {
 		}
 		q += ` ORDER BY c.created_at DESC, c.id DESC LIMIT ?`
 		args = append(args, limit)
-		items, err := query(e.Ctx, e.DB, commentScanner(e, level), q, args...)
+		items, err := query(e.Ctx, e.DB, commentScanner(e, level, !isCardMember(e, a)), q, args...)
 		if err != nil {
 			return CommentsOut{}, err
 		}
@@ -137,7 +209,7 @@ func init() {
 		}
 		cards.AutoWatchComment(e, in.CardID, e.User.UserID) // "Watch when I comment" (never over a mute)
 		emit(e, "commentCreate", board, in.CardID, "comment.created", map[string]any{"commentId": id, "text": clip(text, 2000)})
-		items, err := query(e.Ctx, e.DB, commentScanner(e, a.Level), commentSelect+` WHERE c.id=?`, id)
+		items, err := query(e.Ctx, e.DB, commentScanner(e, a.Level, false), commentSelect+` WHERE c.id=?`, id)
 		if err != nil || len(items) == 0 {
 			return CommentItem{}, err
 		}
@@ -167,7 +239,7 @@ func init() {
 			return CommentItem{}, err
 		}
 		emit(e, "commentUpdate", board, cardID, "comment.updated", map[string]any{"commentId": in.ID, "text": clip(text, 2000)})
-		items, err := query(e.Ctx, e.DB, commentScanner(e, level), commentSelect+` WHERE c.id=?`, in.ID)
+		items, err := query(e.Ctx, e.DB, commentScanner(e, level, false), commentSelect+` WHERE c.id=?`, in.ID)
 		if err != nil || len(items) == 0 {
 			return CommentItem{}, err
 		}

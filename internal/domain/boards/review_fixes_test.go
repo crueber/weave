@@ -49,6 +49,20 @@ func TestMoveCardsSkipsDraftsAndTemplatesAndRetireReparks(t *testing.T) {
 	if err := e.DB.QueryRow(`SELECT list_id FROM card_placements WHERE card_id='t1'`).Scan(&t1List); err != nil || t1List != l2.ID {
 		t.Fatalf("template t1 after list.delete: list=%q err=%v, want %s", t1List, err, l2.ID)
 	}
+
+	// Deleting or archiving the LAST finite column (l2) must be refused while drafts or templates exist on it,
+	// so user draft/template content is never silently cascade-deleted.
+	mustFail(t, e, "list.delete", boards.ListRefIn{ID: l2.ID}, "conflict")
+	mustFail(t, e, "list.archive", boards.ListRefIn{ID: l2.ID}, "conflict")
+	var cnt int
+	if err := e.DB.QueryRow(`SELECT COUNT(*) FROM cards WHERE id IN ('d1','t1')`).Scan(&cnt); err != nil || cnt != 2 {
+		t.Fatalf("draft/template lost after refused last-column delete: count=%d err=%v", cnt, err)
+	}
+	// Once drafts and templates are gone, deleting the last column succeeds.
+	if _, err := e.DB.Exec(`DELETE FROM cards WHERE id IN ('d1','t1')`); err != nil {
+		t.Fatal(err)
+	}
+	call[boards.Deleted](t, e, "list.delete", boards.ListRefIn{ID: l2.ID})
 }
 
 func TestLabelUpdateAtomicValidationAndGroupNameMaxLen(t *testing.T) {

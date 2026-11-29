@@ -264,8 +264,9 @@ func TestRelations(t *testing.T) {
 	// duplicate keeps labels/members; hooks run
 	call[Card](t, f.e, "card.member.add", MemberIn{ID: c.ID, UserID: f.vw})
 	hooked := false
+	prevHooks := DuplicateHooks
 	DuplicateHooks = append(DuplicateHooks, func(e *ops.Env, tx *sql.Tx, src, dst string) error { hooked = src == c.ID && dst != ""; return nil })
-	defer func() { DuplicateHooks = nil }()
+	defer func() { DuplicateHooks = prevHooks }()
 	d := call[Card](t, f.e, "card.duplicate", DuplicateIn{ID: c.ID})
 	if d.Name != "rel (copy)" || len(d.LabelIDs) != 1 || len(d.MemberIDs) != 1 || !hooked || *d.Position <= *c.Position {
 		t.Fatalf("duplicate %+v hooked=%v", d, hooked)

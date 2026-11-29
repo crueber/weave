@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/crueber/weave/internal/authz"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/events"
 	"github.com/crueber/weave/internal/ops"
 )
@@ -60,6 +61,7 @@ func init() {
 		for _, x := range e.Hub.Listeners.ForList(l.ID) {
 			out = append(out, ListenerOut{UserID: x.UserID, Name: x.Name, IsAgent: x.IsAgent, Label: x.Label, Since: x.Since})
 		}
+		redactPublicListeners(e, l.BoardID, out)
 		return out, nil
 	})
 	ops.Register(ops.Op{Name: "board.listeners", Summary: "Who is listening to any list of this board right now",
@@ -77,8 +79,144 @@ func init() {
 			}
 			out = append(out, ListenerOut{UserID: x.UserID, Name: x.Name, IsAgent: x.IsAgent, Label: x.Label, Since: x.Since, ListIDs: ids})
 		}
+		redactPublicListeners(e, in.ID, out)
 		return out, nil
 	})
+}
+
+type publicUserPriv struct {
+	name    string
+	isAgent bool
+	mode    string
+	alias   string
+}
+
+func loadPublicUserPriv(e *ops.Env, ids []string) map[string]publicUserPriv {
+	out := map[string]publicUserPriv{}
+	if len(ids) == 0 {
+		return out
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id, COALESCE(name,''), COALESCE(is_agent,0), COALESCE(public_name_mode,'default'), COALESCE(public_display_name,'') FROM users WHERE id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var p publicUserPriv
+		if rows.Scan(&id, &p.name, &p.isAgent, &p.mode, &p.alias) == nil {
+			out[id] = p
+		}
+	}
+	return out
+}
+
+func redactPublicListeners(e *ops.Env, boardID string, out []ListenerOut) {
+	if len(out) == 0 || authz.IsBoardMember(e, boardID) {
+		return
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, l := range out {
+		if !l.IsAgent && l.UserID != "" && !seen[l.UserID] {
+			seen[l.UserID] = true
+			ids = append(ids, l.UserID)
+		}
+	}
+	priv := loadPublicUserPriv(e, ids)
+	for i := range out {
+		if out[i].IsAgent || out[i].UserID == "" {
+			continue
+		}
+		p, ok := priv[out[i].UserID]
+		if !ok || p.isAgent {
+			continue
+		}
+		name := p.name
+		if name == "" {
+			name = out[i].Name
+		}
+		shown, anon := auth.PublicIdentity(name, p.mode, p.alias)
+		out[i].Name = shown
+		if anon {
+			out[i].UserID = ""
+			out[i].Label = shown
+		} else if p.mode == "alias" {
+			out[i].Label = shown
+		}
+	}
+}
+
+func redactPublicTreeCards(e *ops.Env, boardID string, lists []TreeList) {
+	if len(lists) == 0 || authz.IsBoardMember(e, boardID) {
+		return
+	}
+	seen := map[string]bool{}
+	var ids []string
+	addID := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, tl := range lists {
+		for _, c := range tl.Cards {
+			for _, m := range c.Members {
+				if !m.IsAgent {
+					addID(m.ID)
+				}
+			}
+			if c.ClaimedBy != nil {
+				addID(*c.ClaimedBy)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	priv := loadPublicUserPriv(e, ids)
+	for li := range lists {
+		for ci := range lists[li].Cards {
+			c := &lists[li].Cards[ci]
+			for mi := range c.Members {
+				m := &c.Members[mi]
+				if m.IsAgent || m.ID == "" {
+					continue
+				}
+				p, ok := priv[m.ID]
+				if !ok || p.isAgent {
+					continue
+				}
+				name := p.name
+				if name == "" {
+					name = m.Name
+				}
+				shown, anon := auth.PublicIdentity(name, p.mode, p.alias)
+				m.Name = shown
+				if anon {
+					m.ID = ""
+				}
+			}
+			if c.ClaimedBy != nil && *c.ClaimedBy != "" {
+				if p, ok := priv[*c.ClaimedBy]; ok && !p.isAgent {
+					name := p.name
+					if name == "" && c.ClaimedByName != nil {
+						name = *c.ClaimedByName
+					}
+					shown, anon := auth.PublicIdentity(name, p.mode, p.alias)
+					if anon {
+						c.ClaimedBy = nil
+					}
+					s := shown
+					c.ClaimedByName = &s
+				}
+			}
+		}
+	}
 }
 
 func boardTree(e *ops.Env, in TreeIn) (TreeOut, error) {
@@ -142,5 +280,6 @@ func boardTree(e *ops.Env, in TreeIn) (TreeOut, error) {
 			out.Lists[i].Cards = append(out.Lists[i].Cards, c)
 		}
 	}
+	redactPublicTreeCards(e, in.ID, out.Lists)
 	return out, nil
 }

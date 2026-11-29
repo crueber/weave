@@ -1,11 +1,14 @@
 package cards
 
 import (
+	"context"
 	"database/sql"
 	"strings"
+	"sync"
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/ops"
 )
@@ -14,6 +17,55 @@ import (
 // copy their data when a card is cloned (duplicate, from-template, recurrence).
 // They run inside the clone transaction.
 var DuplicateHooks []func(e *ops.Env, tx *sql.Tx, srcID, dstID string) error
+
+type cloneRollbackKey struct{}
+
+type cloneRollbackList struct {
+	mu  sync.Mutex
+	fns []func()
+}
+
+// RegisterCloneRollback registers a cleanup function (such as deleting copied attachment files)
+// to execute in LIFO order if the enclosing clone transaction fails or rolls back.
+func RegisterCloneRollback(ctx context.Context, fn func()) {
+	if ctx == nil || fn == nil {
+		return
+	}
+	rb, ok := ctx.Value(cloneRollbackKey{}).(*cloneRollbackList)
+	if !ok || rb == nil {
+		return
+	}
+	rb.mu.Lock()
+	rb.fns = append(rb.fns, fn)
+	rb.mu.Unlock()
+}
+
+func runCloneRollbacks(rb *cloneRollbackList) {
+	rb.mu.Lock()
+	fns := rb.fns
+	rb.fns = nil
+	rb.mu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		fns[i]()
+	}
+}
+
+func runCloneTxEnv(e *ops.Env, fn func(*ops.Env, *sql.Tx) error) error {
+	rb := &cloneRollbackList{}
+	ce := *e
+	ce.Ctx = context.WithValue(e.Ctx, cloneRollbackKey{}, rb)
+	committed := false
+	defer func() {
+		if !committed {
+			runCloneRollbacks(rb)
+		}
+	}()
+	if err := e.DB.Tx(ce.Ctx, func(tx *sql.Tx) error { return fn(&ce, tx) }); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
 
 type cloneOpts struct {
 	Name       string
@@ -33,6 +85,23 @@ type cloneOpts struct {
 // cloneCard copies a card into a list inside tx and returns the new id, plus what the column's archive-after rule
 // archived to make room (emit it with boards.EmitAutoArchived after the commit).
 func cloneCard(e *ops.Env, tx *sql.Tx, src Card, o cloneOpts) (string, boards.LandResult, error) {
+	if e.Ctx.Value(cloneRollbackKey{}) == nil {
+		rb := &cloneRollbackList{}
+		ce := *e
+		ce.Ctx = context.WithValue(e.Ctx, cloneRollbackKey{}, rb)
+		done := false
+		defer func() {
+			if !done {
+				runCloneRollbacks(rb)
+			}
+		}()
+		return cloneCardBody(&ce, tx, src, o, &done)
+	}
+	done := true
+	return cloneCardBody(e, tx, src, o, &done)
+}
+
+func cloneCardBody(e *ops.Env, tx *sql.Tx, src Card, o cloneOpts, done *bool) (string, boards.LandResult, error) {
 	var landed boards.LandResult
 	boardID, _, err := listRef(e.Ctx, tx, o.ListID)
 	if err != nil {
@@ -107,6 +176,7 @@ func cloneCard(e *ops.Env, tx *sql.Tx, src Card, o cloneOpts) (string, boards.La
 			}
 		}
 	}
+	*done = true
 	return id, landed, nil
 }
 
@@ -143,16 +213,16 @@ func cardDuplicate(e *ops.Env, in DuplicateIn) (Card, error) {
 	}
 	var newID string
 	var landed boards.LandResult
-	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+	err = runCloneTxEnv(e, func(ce *ops.Env, tx *sql.Tx) error {
 		after := ""
 		if !src.IsDraft {
 			after = src.ID
 		}
-		pos, err := positionFor(e.Ctx, tx, src.ListID, "", after, "", nil)
+		pos, err := positionFor(ce.Ctx, tx, src.ListID, "", after, "", nil)
 		if err != nil {
 			return err
 		}
-		newID, landed, err = cloneCard(e, tx, src, cloneOpts{Name: name, ListID: src.ListID, Position: pos, DueDate: src.DueDate, Recurrence: src.Recurrence, IsDraft: src.IsDraft})
+		newID, landed, err = cloneCard(ce, tx, src, cloneOpts{Name: name, ListID: src.ListID, Position: pos, DueDate: src.DueDate, Recurrence: src.Recurrence, IsDraft: src.IsDraft})
 		return err
 	})
 	if err != nil {
@@ -218,9 +288,9 @@ func templateSave(e *ops.Env, in TemplateSaveIn) (Card, error) {
 	}
 	proj := boardProject(e.Ctx, e.DB, boardID)
 	var newID string
-	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+	err = runCloneTxEnv(e, func(ce *ops.Env, tx *sql.Tx) error {
 		var err error
-		newID, _, err = cloneCard(e, tx, src, cloneOpts{Name: name, ListID: src.ListID, Position: 0, IsTemplate: true, TemplateOf: &proj}) // a template never lands
+		newID, _, err = cloneCard(ce, tx, src, cloneOpts{Name: name, ListID: src.ListID, Position: 0, IsTemplate: true, TemplateOf: &proj}) // a template never lands
 		return err
 	})
 	if err != nil {
@@ -277,12 +347,12 @@ func fromTemplate(e *ops.Env, in FromTemplateIn) (Card, error) {
 	}
 	var newID string
 	var landed boards.LandResult
-	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-		pos, err := positionFor(e.Ctx, tx, in.ListID, "", "", "", in.Position)
+	err = runCloneTxEnv(e, func(ce *ops.Env, tx *sql.Tx) error {
+		pos, err := positionFor(ce.Ctx, tx, in.ListID, "", "", "", in.Position)
 		if err != nil {
 			return err
 		}
-		newID, landed, err = cloneCard(e, tx, tpl, cloneOpts{Name: name, ListID: in.ListID, Position: pos})
+		newID, landed, err = cloneCard(ce, tx, tpl, cloneOpts{Name: name, ListID: in.ListID, Position: pos})
 		return err
 	})
 	if err != nil {
@@ -369,6 +439,10 @@ func loadDrafts(e *ops.Env, boardID string) ([]boards.Draft, error) {
 func inboxList(e *ops.Env, in InboxIn) (InboxOut, error) {
 	if err := authz.RequireBoard(e, in.BoardID, authz.View); err != nil {
 		return InboxOut{}, err
+	}
+	// Public viewers (signed in or anonymous non-members) never see board drafts, matching CanSeeInbox.
+	if !authz.IsBoardMember(e, in.BoardID) {
+		return InboxOut{}, ops.NotFound("inbox")
 	}
 	out := InboxOut{Items: []Card{}}
 	_ = e.DB.QueryRowContext(e.Ctx, `SELECT has_inbox FROM boards WHERE id=?`, in.BoardID).Scan(&out.Enabled)
@@ -606,8 +680,27 @@ func shareView(e *ops.Env, in ShareViewIn) (SharedCard, error) {
 		return out, err
 	}
 	rows.Close()
-	if out.Members, err = strs(e, e.DB, `SELECT u.name FROM card_memberships m JOIN users u ON u.id=m.user_id WHERE m.card_id=?`, id); err != nil {
+	mrows, err := e.DB.QueryContext(e.Ctx, `SELECT u.name, COALESCE(u.is_agent,0), COALESCE(u.public_name_mode,'default'), COALESCE(u.public_display_name,'')
+		FROM card_memberships m JOIN users u ON u.id=m.user_id WHERE m.card_id=? ORDER BY u.name, u.id`, id)
+	if err != nil {
 		return out, err
 	}
+	for mrows.Next() {
+		var name, mode, alias string
+		var isAgent bool
+		if err := mrows.Scan(&name, &isAgent, &mode, &alias); err != nil {
+			mrows.Close()
+			return out, err
+		}
+		if !isAgent {
+			name, _ = auth.PublicIdentity(name, mode, alias)
+		}
+		out.Members = append(out.Members, name)
+	}
+	if err := mrows.Err(); err != nil {
+		mrows.Close()
+		return out, err
+	}
+	mrows.Close()
 	return out, nil
 }

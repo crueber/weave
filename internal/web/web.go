@@ -127,7 +127,8 @@ func (c *Ctx) Fail(err error) {
 		return
 	}
 	// a full page someone navigated to (a link, a bookmark) gets a real page in the layout, not a bare toast
-	if (status == 403 || status == 404) && !c.IsHTMX() && c.R.Method == "GET" && c.Env != nil && c.Env.User != nil && pageNavigation(c.R.URL.Path) {
+	isPublicPage := strings.HasPrefix(c.R.URL.Path, "/public/") || strings.HasPrefix(c.R.URL.Path, "/p/") || strings.HasPrefix(c.R.URL.Path, "/share/")
+	if (status == 403 || status == 404) && !c.IsHTMX() && c.R.Method == "GET" && ((c.Env != nil && c.Env.User != nil) || isPublicPage) && pageNavigation(c.R.URL.Path) {
 		title := "Not found"
 		if status == 403 {
 			title = "Not allowed"
@@ -140,7 +141,7 @@ func (c *Ctx) Fail(err error) {
 		if r, sz := utf8.DecodeRuneInString(msg); r != utf8.RuneError && sz > 0 {
 			msg = string(unicode.ToUpper(r)) + msg[sz:]
 		}
-		if err := c.RenderBlock("web_error.html", "page", map[string]any{"Title": title, "Msg": msg, "NotFound": status == 404}); err == nil {
+		if err := c.RenderBlock("web_error.html", "page", map[string]any{"Title": title, "Msg": msg, "NotFound": status == 404, "Anon": c.Env == nil || c.Env.User == nil}); err == nil {
 			return
 		}
 		fmt.Fprintf(c.W, `<p>%s</p>`, template.HTMLEscapeString(msg))

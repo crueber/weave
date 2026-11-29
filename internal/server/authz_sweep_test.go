@@ -470,6 +470,8 @@ var publicOps = map[string]string{
 	"auth.terms.get": "login page", "auth.terms.accept": "login flow (pending token)", "config.public": "branding", "config.logo.get": "branding",
 	"system.health": "health check", "system.version": "version",
 	"card.share.view": "anonymous read via the share token", "board.public.get": "anonymous read via the public token",
+	"project.public.get":       "anonymous read via the public project token",
+	"project.public.board.get": "anonymous read of an included board via the public project token",
 }
 
 // selfOps may succeed for any authenticated caller: they act on the caller's own data or return
@@ -634,6 +636,8 @@ var ownerUnverified = map[string]bool{
 	// the seeded card is on one board: placing it on that board again is a conflict and removing its only board is
 	// refused (cards/multiboard_test.go covers both ops with a second board, per persona)
 	"card.place": true, "card.unplace": true,
+	// public project routes take a project public token (not the seeded board public token); tested in public_project_test.go
+	"project.public.get": true, "project.public.board.get": true,
 }
 
 // Every registered web route: anonymous callers get nothing from non-public pages; no caller outside

@@ -894,3 +894,65 @@ func TestFanoutMoveCardsClosesElsewhere(t *testing.T) {
 		t.Fatal("Bravo's room heard nothing")
 	}
 }
+
+// Cross-board relocation (card.move from board A to board B) must never put another board's board or column ids
+// into event Data on EITHER board's actions row, SSE hub publish, or webhook payload (origin and fan-out alike).
+func TestCrossBoardRelocationScrubsForeignBoardAndListIDs(t *testing.T) {
+	w := newPlaceWorld(t)
+	// Create a card placed ONLY on brdA, then relocate it to brdB as alice (editor on both).
+	cid := w.call(t, "alice", "card.create", map[string]any{"listId": "colA1", "name": "Nomad"})
+	_ = w.collect(t)
+
+	w.call(t, "alice", "card.move", map[string]any{"id": cid, "listId": "colB1"})
+	s := w.collect(t)
+
+	// Board A (source): must NOT contain brdB or colB1 anywhere in actions, hub, or webhooks.
+	aActs := s.actsOn("brdA")
+	if len(aActs) == 0 {
+		t.Fatal("expected source-side action on brdA")
+	}
+	for _, a := range aActs {
+		if strings.Contains(a.data+a.envelope, "brdB") || strings.Contains(a.data+a.envelope, "colB") {
+			t.Fatalf("brdA action leaked destination ids: data=%s env=%s", a.data, a.envelope)
+		}
+	}
+	for _, ev := range s.hubIn("board:brdA") {
+		b, _ := json.Marshal(ev.Data)
+		if strings.Contains(string(b), "brdB") || strings.Contains(string(b), "colB") {
+			t.Fatalf("brdA hub event leaked destination ids: %s", string(b))
+		}
+	}
+
+	// Board B (destination): must NOT contain brdA or colA1 anywhere in actions, hub, or webhooks.
+	bActs := s.actsOn("brdB")
+	if len(bActs) == 0 {
+		t.Fatal("expected destination-side action on brdB")
+	}
+	for _, a := range bActs {
+		if strings.Contains(a.data+a.envelope, "brdA") || strings.Contains(a.data+a.envelope, "colA") {
+			t.Fatalf("brdB action leaked source ids: data=%s env=%s", a.data, a.envelope)
+		}
+	}
+	for _, ev := range s.hubIn("board:brdB") {
+		b, _ := json.Marshal(ev.Data)
+		if strings.Contains(string(b), "brdA") || strings.Contains(string(b), "colA") {
+			t.Fatalf("brdB hub event leaked source ids: %s", string(b))
+		}
+	}
+
+	// Even if an event is emitted directly with foreign fromBoardId/movedToBoardId/fromListId on the origin copy,
+	// perBoard scrubs them from the origin copy (i == 0) too.
+	ops.Emit(w.root, ops.Event{
+		Type:    "cardMove",
+		BoardID: "brdB",
+		CardID:  cid,
+		Name:    "card.moved",
+		Data:    map[string]any{"fromBoardId": "brdA", "movedToBoardId": "brdA", "fromListId": "colA1", "toListId": "colB1"},
+	})
+	s2 := w.collect(t)
+	for _, a := range s2.actsOn("brdB") {
+		if strings.Contains(a.data+a.envelope, "brdA") || strings.Contains(a.data+a.envelope, "colA") {
+			t.Fatalf("origin copy did not scrub foreign ids: data=%s env=%s", a.data, a.envelope)
+		}
+	}
+}

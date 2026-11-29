@@ -125,6 +125,9 @@ type Op struct {
 	In, Out reflect.Type
 	Handler func(*Env, any) (any, error)
 	Binary  bool // response is a file stream (Out must be *Stream)
+	// Destructive marks mutating ops that delete, revoke, reassign, or bulk-rewrite state
+	// so the CLI and MCP require explicit confirmation regardless of verb naming.
+	Destructive bool
 	// MaxBody caps the request body in bytes (0 = DefaultMaxBody); set it only on upload/import ops.
 	MaxBody int64
 }
@@ -139,8 +142,11 @@ const (
 
 // Stream is returned by download ops. Callers may supply either Data or Reader
 // (if Reader is non-nil, the server streams from it and closes it).
+// ETag and CacheControl are optional HTTP caching hints honored by serveOp.
 type Stream struct {
 	Name, ContentType string
+	ETag              string
+	CacheControl      string
 	Data              []byte
 	Reader            io.ReadCloser
 }
@@ -264,13 +270,15 @@ type Schema struct {
 	Fields  []Field `json:"fields"`
 	// Binary marks a file-stream response (downloads); clients save it instead of parsing JSON.
 	Binary bool `json:"binary,omitempty"`
+	// Destructive marks mutating ops that require confirmation in the CLI and MCP.
+	Destructive bool `json:"destructive,omitempty"`
 	// MaxBytes is the request body cap of upload/import ops (Op.MaxBody); absent = the 2 MiB default.
 	MaxBytes int64 `json:"maxBytes,omitempty"`
 }
 
 func (o *Op) Schema() Schema {
 	s := Schema{Name: o.Name, Tag: o.Tag, Summary: o.Summary, Method: o.Method, Path: o.Path, UI: o.UI,
-		Auth: [...]string{"user", "public", "admin"}[o.Auth], Binary: o.Binary, MaxBytes: o.MaxBody}
+		Auth: [...]string{"user", "public", "admin"}[o.Auth], Binary: o.Binary, Destructive: o.Destructive, MaxBytes: o.MaxBody}
 	for i := 0; i < o.In.NumField(); i++ {
 		f := o.In.Field(i)
 		if !f.IsExported() {

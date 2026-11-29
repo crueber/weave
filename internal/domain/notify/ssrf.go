@@ -15,16 +15,19 @@ import (
 )
 
 // Destination policy for notification services (shoutrrr URLs). Anyone who can add a service can
-// choose where the server connects, so loopback, link-local (cloud metadata) and unspecified
-// destinations are refused, both when a service is saved and again, with a fresh DNS lookup of
-// every returned address, immediately before each send. Ordinary LAN addresses (RFC 1918) stay
-// allowed because self-hosted ntfy/gotify are the typical targets.
+// choose where the server connects, so loopback, link-local (cloud metadata), unspecified,
+// 0.0.0.0/8, broadcast, multicast, and embedded NAT64/6to4 blocked destinations are refused, both
+// when a service is saved and again, with a fresh DNS lookup of every returned address, immediately
+// before each send. Ordinary LAN addresses (RFC 1918) stay allowed by default because self-hosted
+// ntfy/gotify are the typical targets.
 //
 //	WEAVE_NOTIFY_BLOCK_PRIVATE=true   also refuse RFC 1918 / ULA / CGNAT destinations (default false)
 //	WEAVE_NOTIFY_ALLOW_HOSTS=a,b,c    hostnames, IPs or CIDRs that are always allowed (overrides every block)
 //
-// Residual risk: shoutrrr dials on its own, so a DNS name that changes between our lookup and its
-// connection (rebinding) or an HTTP redirect to a blocked address is not stopped by this check.
+// HTTP-based self-hosted targets (generic, ntfy, gotify) dial through strictClient (resolve, check
+// every IP, dial the checked IP literal, no proxy, redirects capped at 3 hops and re-checked).
+// Residual risk: other shoutrrr schemes that use http.DefaultClient or raw net.Dial still rely on
+// the pre-send checkDestination lookup.
 
 // ErrDestinationNotAllowed is returned for a blocked destination.
 var ErrDestinationNotAllowed = errors.New("notification destination is not allowed")
@@ -208,7 +211,7 @@ func checkDestination(ctx context.Context, raw string) error {
 			return ErrDestinationNotAllowed
 		}
 		if ip := net.ParseIP(strings.Trim(t.host, "[]")); ip != nil {
-			if bad, _ := p.blockedIP(ip); bad {
+			if p.strictBlocked(ip) {
 				return ErrDestinationNotAllowed
 			}
 			continue
@@ -223,7 +226,7 @@ func checkDestination(ctx context.Context, raw string) error {
 			continue
 		}
 		for _, ip := range ips {
-			if bad, _ := p.blockedIP(ip); bad {
+			if p.strictBlocked(ip) {
 				return ErrDestinationNotAllowed
 			}
 		}
@@ -239,7 +242,7 @@ func deliver(ctx context.Context, svcURL, title, body string) error {
 		return ops.Invalid(GenericDeliveryError)
 	}
 	if err := Sender(svcURL, title, body); err != nil {
-		log.Println("notify: service send to", destinationHost(svcURL)+":", err)
+		log.Println("notify: service send to", destinationHost(svcURL)+":", transportErr(err))
 		return ops.Invalid(GenericDeliveryError)
 	}
 	return nil

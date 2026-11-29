@@ -401,6 +401,14 @@
       delete st.drafts[cardInModal()];
       selectTab('comments', true); expandSection('discussion');
       ta.focus({ preventScroll: true });
+      // scroll the newly posted comment (newest-first at the top of #x-comments) into view
+      requestAnimationFrame(function () {
+        var newest = document.querySelector('#x-comments .x-comment');
+        if (newest && newest.scrollIntoView) {
+          var reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+          newest.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+        }
+      });
       // the activity feed gained an entry (reload if already loaded; otherwise it loads fresh on tab activation)
       var act = document.getElementById('cm-panel-activity');
       if (act && act.dataset.loaded) loadActivity(true);

@@ -9,6 +9,7 @@ import (
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/realtime"
 )
@@ -553,4 +554,183 @@ func autoWatch(ctx context.Context, q querier, cardID, userID, pref string) {
 // (users.subscribe_to_card_when_commenting) is on. cardextras calls it after comment.create commits; no authz.
 func AutoWatchComment(e *ops.Env, cardID, userID string) {
 	autoWatch(e.Ctx, e.DB, cardID, userID, "subscribe_to_card_when_commenting")
+}
+
+type pubUserPriv struct {
+	orig    string
+	shown   string
+	anon    bool
+	isAgent bool
+}
+
+// isCardMember reports whether the caller is a real member of at least one viewable
+// board placement of the card (as opposed to only viewing it via a public board).
+func isCardMember(e *ops.Env, a authz.CardAccess) bool {
+	if e.User == nil {
+		return false
+	}
+	if authz.IsBoardMember(e, a.BoardID) {
+		return true
+	}
+	for b := range a.Boards {
+		if b != a.BoardID && authz.IsBoardMember(e, b) {
+			return true
+		}
+	}
+	return false
+}
+
+func loadPublicUserPriv(e *ops.Env, ids []string) map[string]pubUserPriv {
+	out := make(map[string]pubUserPriv, len(ids))
+	if len(ids) == 0 {
+		return out
+	}
+	seen := make(map[string]struct{}, len(ids))
+	uniq := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			uniq = append(uniq, id)
+		}
+	}
+	for start := 0; start < len(uniq); start += cardBatchSize {
+		chunk := uniq[start:min(start+cardBatchSize, len(uniq))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := e.DB.QueryContext(e.Ctx, `SELECT id, COALESCE(name,''), COALESCE(is_agent,0), COALESCE(public_name_mode,'default'), COALESCE(public_display_name,'') FROM users WHERE id IN (`+inPlaceholders(len(chunk))+`)`, args...)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var id, name, mode, alias string
+			var isAgent int
+			if rows.Scan(&id, &name, &isAgent, &mode, &alias) == nil {
+				if isAgent != 0 {
+					out[id] = pubUserPriv{orig: name, shown: name, isAgent: true}
+				} else {
+					shown, anon := auth.PublicIdentity(name, mode, alias)
+					out[id] = pubUserPriv{orig: name, shown: shown, anon: anon}
+				}
+			}
+		}
+		rows.Close()
+	}
+	return out
+}
+
+func isAnonymousPublicUser(e *ops.Env, userID string) bool {
+	if userID == "" {
+		return false
+	}
+	u, ok := loadPublicUserPriv(e, []string{userID})[userID]
+	return ok && !u.isAgent && u.anon
+}
+
+// redactPublicCards applies per-user public_name_mode/public_display_name redaction
+// to card user references for non-member viewers of a public board.
+func redactPublicCards(e *ops.Env, list []Card) {
+	if len(list) == 0 {
+		return
+	}
+	var ids []string
+	for _, c := range list {
+		if c.CreatorUserID != nil && *c.CreatorUserID != "" {
+			ids = append(ids, *c.CreatorUserID)
+		}
+		if c.ClaimedBy != nil && *c.ClaimedBy != "" {
+			ids = append(ids, *c.ClaimedBy)
+		}
+		ids = append(ids, c.MemberIDs...)
+	}
+	priv := loadPublicUserPriv(e, ids)
+	if len(priv) == 0 {
+		return
+	}
+	for i := range list {
+		c := &list[i]
+		if c.CreatorUserID != nil {
+			if u, ok := priv[*c.CreatorUserID]; ok && !u.isAgent && u.anon {
+				c.CreatorUserID = nil
+			}
+		}
+		if c.ClaimedBy != nil {
+			if u, ok := priv[*c.ClaimedBy]; ok && !u.isAgent {
+				shown := u.shown
+				c.ClaimedByName = &shown
+				if u.anon {
+					c.ClaimedBy = nil
+				}
+			}
+		}
+		if len(c.MemberIDs) > 0 {
+			filtered := make([]string, 0, len(c.MemberIDs))
+			for _, id := range c.MemberIDs {
+				if u, ok := priv[id]; ok && !u.isAgent && u.anon {
+					continue
+				}
+				filtered = append(filtered, id)
+			}
+			c.MemberIDs = filtered
+		}
+	}
+}
+
+func redactPublicUserOpts(e *ops.Env, users []UserOpt) []UserOpt {
+	if len(users) == 0 {
+		return users
+	}
+	ids := make([]string, 0, len(users))
+	for _, u := range users {
+		if u.ID != "" {
+			ids = append(ids, u.ID)
+		}
+	}
+	priv := loadPublicUserPriv(e, ids)
+	if len(priv) == 0 {
+		return users
+	}
+	for i := range users {
+		u := &users[i]
+		if p, ok := priv[u.ID]; ok && !p.isAgent {
+			u.Name = p.shown
+			if p.anon {
+				u.ID = ""
+				u.Username = ""
+			} else if p.shown != p.orig {
+				u.Username = ""
+			}
+		}
+	}
+	return users
+}
+
+func redactPublicEditors(e *ops.Env, list []EditHolder) []EditHolder {
+	if len(list) == 0 {
+		return list
+	}
+	ids := make([]string, 0, len(list))
+	for _, h := range list {
+		if h.UserID != "" {
+			ids = append(ids, h.UserID)
+		}
+	}
+	priv := loadPublicUserPriv(e, ids)
+	if len(priv) == 0 {
+		return list
+	}
+	for i := range list {
+		h := &list[i]
+		if p, ok := priv[h.UserID]; ok && !p.isAgent {
+			h.Name = p.shown
+			if p.anon {
+				h.UserID = ""
+			}
+		}
+	}
+	return list
 }

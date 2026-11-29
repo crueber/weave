@@ -1,6 +1,9 @@
 package cardextras
 
 import (
+	"database/sql"
+
+	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/events"
 	"github.com/crueber/weave/internal/ops"
 )
@@ -65,15 +68,15 @@ type Badges struct {
 }
 
 // CardBadges returns face-of-card summaries for many cards in a handful of queries, showing each card's own
-// custom-field groups plus its home board's board-wide groups.
-// It performs no permission check: callers pass cards the user may already see.
+// custom-field groups plus the board-wide groups of the caller's viewable context board (never a hidden home board).
 func CardBadges(e *ops.Env, cardIDs []string) (map[string]Badges, error) {
 	return cardBadges(e, "", cardIDs)
 }
 
 // CardBadgesOn returns face-of-card summaries for many cards as seen on boardID (when boardID is non-empty,
-// only card-level custom-field groups and boardID's board-wide groups are included; empty falls back to home board).
-// It performs no permission check: callers pass cards the user may already see on boardID.
+// only card-level custom-field groups and boardID's board-wide groups for cards placed on boardID are included;
+// empty uses each card's viewable context board via authz.CardAccesses).
+// It performs no permission check on boardID itself: callers pass cards the user may already see on boardID.
 func CardBadgesOn(e *ops.Env, boardID string, cardIDs []string) (map[string]Badges, error) {
 	return cardBadges(e, boardID, cardIDs)
 }
@@ -142,13 +145,18 @@ func cardBadges(e *ops.Env, boardID string, cardIDs []string) (map[string]Badges
 		}
 		rows.Close()
 
-		fieldFilter := ` AND (g.board_id IS NULL OR g.board_id=(SELECT board_id FROM cards WHERE id=v.card_id))`
-		fieldArgs := args
+		var fieldFilter string
+		var fieldArgs []any
+		var access map[string]authz.CardAccess
 		if boardID != "" {
-			fieldFilter = ` AND (g.board_id IS NULL OR g.board_id=?)`
+			fieldFilter = ` AND (g.board_id IS NULL OR (g.board_id=? AND EXISTS(SELECT 1 FROM card_placements p WHERE p.card_id=v.card_id AND p.board_id=g.board_id)))`
 			fieldArgs = append(append([]any{}, args...), boardID)
+		} else {
+			access = authz.CardAccesses(e, chunk, "")
+			fieldFilter = ` AND (g.board_id IS NULL OR EXISTS(SELECT 1 FROM card_placements p WHERE p.card_id=v.card_id AND p.board_id=g.board_id))`
+			fieldArgs = args
 		}
-		rows, err = e.DB.QueryContext(e.Ctx, `SELECT v.card_id,COALESCE(g.name,bg.name,''),f.name,f.type,COALESCE(v.content,'')
+		rows, err = e.DB.QueryContext(e.Ctx, `SELECT v.card_id,g.board_id,COALESCE(g.name,bg.name,''),f.name,f.type,COALESCE(v.content,'')
 			FROM custom_field_values v JOIN custom_fields f ON f.id=v.field_id JOIN custom_field_groups g ON g.id=v.group_id
 			LEFT JOIN base_custom_field_groups bg ON bg.id=g.base_group_id
 			WHERE f.show_on_front_of_card=1 AND v.card_id IN `+in+fieldFilter+` AND v.content IS NOT NULL AND v.content<>''
@@ -158,10 +166,16 @@ func cardBadges(e *ops.Env, boardID string, cardIDs []string) (map[string]Badges
 		}
 		for rows.Next() {
 			var id string
+			var gBoard sql.NullString
 			var ff FrontField
-			if err := rows.Scan(&id, &ff.GroupName, &ff.Name, &ff.Type, &ff.Content); err != nil {
+			if err := rows.Scan(&id, &gBoard, &ff.GroupName, &ff.Name, &ff.Type, &ff.Content); err != nil {
 				rows.Close()
 				return nil, err
+			}
+			if boardID == "" && gBoard.Valid {
+				if a, ok := access[id]; !ok || a.BoardID != gBoard.String {
+					continue
+				}
 			}
 			b := get(id)
 			b.Fields = append(b.Fields, ff)

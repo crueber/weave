@@ -1,0 +1,99 @@
+{{define "title"}}{{.Data.P.Name}} - Weave{{end}}
+{{define "topbar-page"}}{{with .Data}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
+  <li class="crumb-cur"><a href="{{.BasePrefix}}" title="{{.P.Name}}">{{.P.Name}}</a></li>
+</ol></nav><span class="boards-badge pub-ro-badge">Public &middot; Read-only</span>{{end}}{{end}}
+{{define "page"}}{{with .Data}}<link rel="stylesheet" href="/static/projects_ui.css">
+<section class="projects-page projects-public" data-project-id="{{.P.ID}}"{{if .P.PublicLiveActivity}} data-live-mode="public" data-live-url="{{.BasePrefix}}/events"{{end}} data-tiles-url="{{.BasePrefix}}/tiles" data-card-href="{{.BasePrefix}}/boards/{boardId}/cards/{cardId}" data-card-sheet="1" data-board-href="{{.BasePrefix}}/boards/{boardId}" data-avatar-href="{{.BasePrefix}}/avatars/{userId}">
+  <header class="projects-hero{{if .P.BackgroundType}} has-bg{{end}}{{if eq .P.BackgroundType "image"}} has-image{{end}}">
+    <div class="projects-hero-band" style="{{projects_pub_hero .P}}" aria-hidden="true"></div>
+    <div class="projects-hero-tools">
+      <a class="projects-hero-btn" href="{{.BasePrefix}}/calendar">Calendar</a>
+      {{if .CanWorkspace}}<a class="projects-hero-btn" href="/projects/{{.P.ID}}">Open workspace</a>{{end}}
+    </div>
+    <div class="projects-hero-body">
+      <div class="projects-hero-inner">
+        <span class="pub-hero-eyebrow">Public project &middot; {{if eq .P.PublicLevel "full"}}Full read-only{{else}}Summary view{{end}}</span>
+        <h1 title="{{.P.Name}}"><span class="projects-hero-title">{{.P.Name}}</span></h1>
+        {{if .P.Description}}<p class="projects-desc">{{.P.Description}}</p>{{end}}
+      </div>
+      <div id="projects-pulse-wrap" class="projects-pulse-wrap">{{if .Pulse}}{{template "projects-pub-pulse" dict "Pulse" .Pulse "Prefix" .BasePrefix}}{{end}}</div>
+    </div>
+  </header>
+  <div class="projects-boards">
+    <div class="projects-boards-head">
+      <h2>Boards</h2>
+      {{if .P.PublicLiveActivity}}<div class="plive-bar" role="group" aria-label="Live activity controls">
+        <button type="button" class="plive-pill" id="plive-pause-btn" data-plive-pause aria-pressed="false" title="Pause or resume live activity updates"><span class="plive-dot is-live" id="plive-status-dot" aria-hidden="true"></span><span id="plive-pause-lbl">Live</span></button>
+        <button type="button" class="plive-pill" id="plive-agents-btn" data-plive-agents aria-pressed="false" title="Mute or show agent activity updates">Agents: On</button>
+        <button type="button" class="plive-pill plive-refresh" id="plive-refresh-btn" data-plive-refresh hidden>Refresh stats</button>
+      </div>{{end}}
+    </div>
+    {{template "projects-pub-boards-grid" .}}
+    {{if not .Boards}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No public boards here yet</h3><p>This project does not have any publicly listed boards right now.</p></div>{{end}}
+  </div>
+</section>
+{{if .P.PublicLiveActivity}}<div id="plive-root" class="plive" role="region" aria-label="Live project activity" hidden></div>
+<div id="plive-sr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<script src="/static/projects_live.js" defer></script>{{end}}{{end}}{{end}}
+
+{{define "projects-pub-boards-grid"}}<div class="projects-grid" id="projects-boards-grid">
+      {{range .Boards}}{{template "projects-pub-board-tile" dict "Board" . "Prefix" $.BasePrefix}}{{end}}
+    </div>{{end}}
+
+{{define "projects-pub-tiles-refresh"}}{{template "projects-pub-boards-grid" .Data}}<div id="projects-pulse-wrap" class="projects-pulse-wrap" hx-swap-oob="outerHTML">{{if .Data.Pulse}}{{template "projects-pub-pulse" dict "Pulse" .Data.Pulse "Prefix" .Data.BasePrefix}}{{end}}</div>{{end}}
+
+{{define "projects-pub-board-tile"}}{{$b := .Board}}{{$t := $b.Tile}}{{$pre := .Prefix}}<a class="projects-board pb" data-board-id="{{$b.ID}}" href="{{$pre}}/boards/{{$b.ID}}"{{if $b.Style}} style="{{$b.Style}}"{{end}}>
+  <span class="pb-head"><span class="pb-name" title="{{$b.Name}}">{{$b.Name}}</span>{{if and $t $t.Listening}}<span class="pb-listen" aria-hidden="true" title="{{$t.Listening}} {{if eq $t.Listening 1}}agent{{else}}agents{{end}} listening">{{template "auth_robot"}}{{$t.Listening}} listening</span>{{end}}</span>
+  {{- if $t}}{{if $t.Empty}}
+  <span class="pb-empty">No cards yet</span>
+  {{- else}}
+  <span class="sr-only">: {{$t.Summary}}</span>
+  <span class="pb-body" aria-hidden="true">
+    <span class="pb-big"><b>{{$t.Open}}</b><small>open</small></span>
+    <span class="pb-rows">{{range $t.Rows}}<span class="pb-row pb-{{.Kind}}"><span class="pb-lbl" title="{{.Label}}">{{.Label}}</span>{{if ne .Kind "more"}}<span class="pb-bar"><i style="{{.Width}}"></i></span>{{end}}<span class="pb-n">{{.Cards}}</span></span>{{end}}</span>
+  </span>
+  {{- if or $t.Overdue $t.DueSoon $t.Claimed}}
+  <span class="pb-chips" aria-hidden="true">
+    {{- if $t.Overdue}}<span class="chip chip-danger"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1.5 15 14H1L8 1.5zm-.75 4.5v4h1.5V6h-1.5zm0 5v1.5h1.5V11h-1.5z"/></svg>{{$t.Overdue}} overdue</span>{{end}}
+    {{- if $t.DueSoon}}<span class="chip chip-warn"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1zm0 1.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM7.25 4h1.5v3.7l2.4 1.4-.75 1.3-3.15-1.85V4z"/></svg>{{$t.DueSoon}} due this week</span>{{end}}
+    {{- if $t.Claimed}}<span class="chip">{{template "auth_robot"}}{{$t.Claimed}} claimed</span>{{end}}
+  </span>{{end}}
+  <span class="pb-foot" aria-hidden="true">
+    {{- if $t.Avatars}}<span class="pb-people">{{range $t.Avatars}}{{if or .Anon (not .ID)}}<span class="avatar avatar-sm avatar-ph" title="{{.Name}}" aria-hidden="true">?</span>{{else}}<img class="avatar avatar-sm" src="{{$pre}}/avatars/{{.ID}}" alt="" title="{{.Name}}" width="22" height="22" loading="lazy" decoding="async">{{end}}{{end}}{{if $t.MoreMembers}}<span class="pb-plus">+{{$t.MoreMembers}}</span>{{end}}</span>{{end}}
+    {{- if $t.Spark}}<span class="pb-spark" title="{{$t.SparkTitle}}">{{range $t.Spark}}{{if .Zero}}<i class="z"></i>{{else}}<i style="{{.H}}"></i>{{end}}{{end}}</span>{{end}}
+    {{- if $t.Ago}}<time class="pb-ago" datetime="{{$t.At}}">active {{$t.Ago}}</time>{{end}}
+  </span>
+  {{- end}}{{end}}
+</a>{{end}}
+
+{{define "projects-pub-pulse"}}{{$p := .Pulse}}{{$pre := .Prefix}}<section class="projects-pulse" aria-label="Project pulse">
+  <span class="sr-only">Project pulse: {{$p.Summary}}</span>
+  <div class="pp-head" aria-hidden="true">
+    <span class="pp-eyebrow">Project pulse</span>
+    <span class="pp-boards">{{$p.Boards}} {{if eq $p.Boards 1}}board{{else}}boards{{end}}</span>
+    {{- if $p.Listening}}<span class="pb-listen" title="{{$p.Listening}} {{if eq $p.Listening 1}}agent{{else}}agents{{end}} listening">{{template "auth_robot"}}{{$p.Listening}} listening</span>{{end}}
+    {{- if $p.Spark}}<span class="pp-activity" title="{{$p.SparkTitle}}"><span class="pb-spark pp-spark">{{range $p.Spark}}{{if .Zero}}<i class="z"></i>{{else}}<i style="{{.H}}"></i>{{end}}{{end}}</span><span class="pp-act-lbl">{{$p.SparkTotal}} (7d)</span></span>{{end}}
+  </div>
+  <div class="pp-metrics" aria-hidden="true">
+    {{- if $p.Open}}<span class="pp-stat"><b>{{$p.Open}}</b><small>open</small></span>{{end}}
+    {{- if $p.Done}}<span class="pp-stat pp-stat-done"><b>{{$p.Done}}</b><small>done ({{$p.CompletePct}}%)</small></span>{{end}}
+    {{- if $p.Closed7d}}<span class="pp-stat pp-stat-vel"><b>{{$p.Closed7d}}</b><small>closed (7d)</small></span>{{end}}
+  </div>
+  {{- if $p.Total}}
+  <div class="pp-progress" aria-hidden="true" title="{{$p.Done}} done of {{$p.Total}} total cards ({{$p.CompletePct}}%)">
+    {{- if $p.Done}}<i class="pp-seg-done" style="{{$p.DoneWidth}}"></i>{{end}}
+    {{- if $p.Open}}<i class="pp-seg-open" style="{{$p.OpenWidth}}"></i>{{end}}
+  </div>{{end}}
+  {{- if or $p.Overdue $p.DueSoon $p.Claimed $p.Avatars $p.Ago}}
+  <div class="pp-foot" aria-hidden="true">
+    {{- if or $p.Overdue $p.DueSoon $p.Claimed}}<div class="pb-chips">
+      {{- if $p.Overdue}}<span class="chip chip-danger"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1.5 15 14H1L8 1.5zm-.75 4.5v4h1.5V6h-1.5zm0 5v1.5h1.5V11h-1.5z"/></svg>{{$p.Overdue}} overdue</span>{{end}}
+      {{- if $p.DueSoon}}<span class="chip chip-warn"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1zm0 1.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM7.25 4h1.5v3.7l2.4 1.4-.75 1.3-3.15-1.85V4z"/></svg>{{$p.DueSoon}} due this week</span>{{end}}
+      {{- if $p.Claimed}}<span class="chip">{{template "auth_robot"}}{{$p.Claimed}} claimed</span>{{end}}
+    </div>{{end}}
+    <div class="pp-meta">
+      {{- if $p.Avatars}}<span class="pb-people">{{range $p.Avatars}}{{if or .Anon (not .ID)}}<span class="avatar avatar-sm avatar-ph" title="{{.Name}}" aria-hidden="true">?</span>{{else}}<img class="avatar avatar-sm" src="{{$pre}}/avatars/{{.ID}}" alt="" title="{{.Name}}" width="22" height="22" loading="lazy" decoding="async">{{end}}{{end}}{{if $p.MoreMembers}}<span class="pb-plus">+{{$p.MoreMembers}}</span>{{end}}</span>{{end}}
+      {{- if $p.Ago}}<time class="pb-ago" datetime="{{$p.At}}">active {{$p.Ago}}</time>{{end}}
+    </div>
+  </div>{{end}}
+</section>{{end}}

@@ -1,12 +1,17 @@
 package boards
 
 import (
+	"context"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crueber/weave/internal/authz"
+	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/ops"
+	"github.com/crueber/weave/internal/realtime"
 )
 
 // BoardStats is the at-a-glance state of one board: what the project page tiles show and what board.stats returns.
@@ -42,6 +47,7 @@ type ColumnStat struct {
 type StatMember struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Anon bool   `json:"anon,omitempty"`
 }
 
 // Cards returns the number of counted cards (open + done).
@@ -49,6 +55,56 @@ func (s BoardStats) Cards() int { return s.Open + s.Done }
 
 // statsWindow is the look-ahead for dueSoon and the look-back of Activity7d.
 const statsWindow = 7 * 24 * time.Hour
+
+var (
+	statsNowMu sync.RWMutex
+	statsNowFn = time.Now
+)
+
+func statsNow() time.Time {
+	statsNowMu.RLock()
+	fn := statsNowFn
+	statsNowMu.RUnlock()
+	return fn()
+}
+
+// SetStatsNowForTest overrides the clock used by Stats and ProjectStats and returns a restore func.
+func SetStatsNowForTest(fn func() time.Time) func() {
+	statsNowMu.Lock()
+	prev := statsNowFn
+	if fn == nil {
+		statsNowFn = time.Now
+	} else {
+		statsNowFn = fn
+	}
+	statsNowMu.Unlock()
+	return func() {
+		statsNowMu.Lock()
+		statsNowFn = prev
+		statsNowMu.Unlock()
+	}
+}
+
+// dueDateBounds computes timezone-aware local date boundaries for overdue and due-soon classification:
+//   - date-only due_date (YYYY-MM-DD, len 10): < today is overdue; >= today && <= soonEnd is due soon
+//   - timestamped due_date (RFC3339, len > 10): < todayStartUTC is overdue; >= todayStartUTC && < soonEndExclUTC is due soon
+func dueDateBounds(now time.Time, loc *time.Location) (today, soonEnd, todayStartUTC, soonEndExclUTC string) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	nowLoc := now.In(loc)
+	todayStart := time.Date(nowLoc.Year(), nowLoc.Month(), nowLoc.Day(), 0, 0, 0, 0, loc)
+	today = todayStart.Format("2006-01-02")
+	soonEnd = todayStart.AddDate(0, 0, 7).Format("2006-01-02")
+	todayStartUTC = todayStart.UTC().Format(time.RFC3339)
+	soonEndExclUTC = todayStart.AddDate(0, 0, 8).UTC().Format(time.RFC3339)
+	return
+}
+
+const (
+	overdueCondSQL = `c.is_closed=0 AND COALESCE(c.due_date,'')<>'' AND COALESCE(c.is_due_completed,0)=0 AND ((length(c.due_date)=10 AND c.due_date<?) OR (length(c.due_date)>10 AND julianday(c.due_date)<julianday(?)))`
+	dueSoonCondSQL = `c.is_closed=0 AND COALESCE(c.due_date,'')<>'' AND COALESCE(c.is_due_completed,0)=0 AND ((length(c.due_date)=10 AND c.due_date>=? AND c.due_date<=?) OR (length(c.due_date)>10 AND julianday(c.due_date)>=julianday(?) AND julianday(c.due_date)<julianday(?)))`
+)
 
 // Stats computes BoardStats for the given boards in a constant number of queries, whatever the number of boards
 // (access via authz.BoardLevels, one boards+last-activity query, one grouped lists x cards query, one bounded
@@ -61,7 +117,6 @@ const statsWindow = 7 * 24 * time.Hour
 // non-agent people with a direct or group membership; Activity7d = activity-log rows (any recorded action) per
 // rolling 24-hour window, oldest first, the last entry being the past 24 hours.
 func Stats(e *ops.Env, boardIDs []string) (map[string]BoardStats, error) {
-	out := map[string]BoardStats{}
 	lv := authz.BoardLevels(e, boardIDs)
 	var ids []string
 	seen := map[string]bool{}
@@ -71,6 +126,23 @@ func Stats(e *ops.Env, boardIDs []string) (map[string]BoardStats, error) {
 			ids = append(ids, id)
 		}
 	}
+	uid := ""
+	if e.User != nil {
+		uid = e.User.UserID
+	}
+	loc := auth.UserLocation(e.Ctx, e.DB, uid)
+	return statsForBoards(e.Ctx, e.DB, e.Hub, ids, false, loc, statsNow())
+}
+
+// StatsForBoards computes BoardStats for pre-validated boardIDs (used by both authz-checked Stats
+// and token-validated public project pages). When publicPrivacy is true, member names follow each
+// user's public display preference (default / alias / anonymous) and anonymous user IDs are hidden.
+func StatsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, ids []string, publicPrivacy bool) (map[string]BoardStats, error) {
+	return statsForBoards(ctx, d, hub, ids, publicPrivacy, auth.DefaultLocation(), statsNow())
+}
+
+func statsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, ids []string, publicPrivacy bool, loc *time.Location, now time.Time) (map[string]BoardStats, error) {
+	out := map[string]BoardStats{}
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -80,11 +152,12 @@ func Stats(e *ops.Env, boardIDs []string) (map[string]BoardStats, error) {
 		args[i] = id
 	}
 	with := func(pre ...any) []any { return append(append([]any{}, pre...), args...) }
-	now := time.Now().UTC()
+	now = now.UTC()
 	nowS := now.Format(time.RFC3339)
+	today, soonEnd, todayStartUTC, soonEndExclUTC := dueDateBounds(now, loc)
 
 	// 1. the boards, with the newest activity (MAX on the actions_board index: one index probe per board).
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT b.id,b.name,b.position,COALESCE((SELECT MAX(a.created_at) FROM actions a WHERE a.board_id=b.id),'')
+	rows, err := d.QueryContext(ctx, `SELECT b.id,b.name,b.position,COALESCE((SELECT MAX(a.created_at) FROM actions a WHERE a.board_id=b.id),'')
 		FROM boards b WHERE b.id IN (`+in+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -100,15 +173,16 @@ func Stats(e *ops.Env, boardIDs []string) (map[string]BoardStats, error) {
 	rows.Close()
 
 	// 2. every active/closed column with its card counts (one grouped pass over all the boards).
-	rows, err = e.DB.QueryContext(e.Ctx, `SELECT l.board_id,l.id,COALESCE(l.name,''),l.type,
+	rows, err = d.QueryContext(ctx, `SELECT l.board_id,l.id,COALESCE(l.name,''),l.type,
 		COUNT(c.id),
 		COALESCE(SUM(c.is_closed=0),0),
-		COALESCE(SUM(c.is_closed=0 AND COALESCE(c.due_date,'')<>'' AND c.due_date<? AND COALESCE(c.is_due_completed,0)=0),0),
-		COALESCE(SUM(c.is_closed=0 AND c.due_date>=? AND c.due_date<? AND COALESCE(c.is_due_completed,0)=0),0),
+		COALESCE(SUM(`+overdueCondSQL+`),0),
+		COALESCE(SUM(`+dueSoonCondSQL+`),0),
 		COALESCE(SUM(c.claimed_by IS NOT NULL AND c.claimed_until>=?),0)
 		FROM lists l LEFT JOIN card_placements p ON p.list_id=l.id LEFT JOIN cards c ON c.id=p.card_id AND c.is_draft=0 AND c.is_template=0
 		WHERE l.board_id IN (`+in+`) AND l.type IN ('active','closed')
-		GROUP BY l.id ORDER BY l.board_id, l.position, l.id`, with(nowS, nowS, now.Add(statsWindow).Format(time.RFC3339), nowS)...)
+		GROUP BY l.id ORDER BY l.board_id, l.position, l.id`,
+		with(today, todayStartUTC, today, soonEnd, todayStartUTC, soonEndExclUTC, nowS)...)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +209,7 @@ func Stats(e *ops.Env, boardIDs []string) (map[string]BoardStats, error) {
 	rows.Close()
 
 	// 3. activity per rolling 24-hour window over the last 7 days (range scan on actions(board_id,created_at)).
-	rows, err = e.DB.QueryContext(e.Ctx, `SELECT board_id, CAST(julianday(?)-julianday(created_at) AS INTEGER), COUNT(*)
+	rows, err = d.QueryContext(ctx, `SELECT board_id, CAST(julianday(?)-julianday(created_at) AS INTEGER), COUNT(*)
 		FROM actions WHERE board_id IN (`+in+`) AND created_at>=? AND created_at<=? GROUP BY 1,2`,
 		append(with(nowS), now.Add(-statsWindow).Format(time.RFC3339), nowS)...)
 	if err != nil {
@@ -157,20 +231,27 @@ func Stats(e *ops.Env, boardIDs []string) (map[string]BoardStats, error) {
 
 	// 4. members: direct and through user groups, people only (agents show up as claimed/listening instead).
 	person := `u.is_agent=0 AND u.is_deactivated=0 AND u.deleted_at IS NULL`
-	rows, err = e.DB.QueryContext(e.Ctx, `SELECT m.board_id,u.id,u.name FROM board_memberships m JOIN users u ON u.id=m.user_id
+	rows, err = d.QueryContext(ctx, `SELECT m.board_id,u.id,u.name,COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,'') FROM board_memberships m JOIN users u ON u.id=m.user_id
 		WHERE m.board_id IN (`+in+`) AND `+person+`
-		UNION SELECT m.board_id,u.id,u.name FROM board_memberships m JOIN user_group_members g ON g.group_id=m.group_id JOIN users u ON u.id=g.user_id
+		UNION SELECT m.board_id,u.id,u.name,COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,'') FROM board_memberships m JOIN user_group_members g ON g.group_id=m.group_id JOIN users u ON u.id=g.user_id
 		WHERE m.board_id IN (`+in+`) AND `+person+`
 		ORDER BY 1, 3 COLLATE NOCASE, 2`, append(with(), args...)...)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var bid string
+		var bid, mode, alias string
 		var m StatMember
-		if err := rows.Scan(&bid, &m.ID, &m.Name); err != nil {
+		if err := rows.Scan(&bid, &m.ID, &m.Name, &mode, &alias); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if publicPrivacy {
+			shown, anon := auth.PublicIdentity(m.Name, mode, alias)
+			m.Name, m.Anon = shown, anon
+			if anon {
+				m.ID = ""
+			}
 		}
 		if s, ok := out[bid]; ok {
 			s.Members++
@@ -187,9 +268,9 @@ func Stats(e *ops.Env, boardIDs []string) (map[string]BoardStats, error) {
 	rows.Close()
 
 	// 5. listeners (in memory, not stored: 0 after a restart until agents reconnect).
-	if e.Hub != nil {
+	if hub != nil {
 		for id, s := range out {
-			s.Listening = len(e.Hub.Listeners.ForBoard(id))
+			s.Listening = len(hub.Listeners.ForBoard(id))
 			out[id] = s
 		}
 	}
@@ -211,6 +292,172 @@ func ActivityLess(a, b BoardStats) bool {
 	return a.BoardID < b.BoardID
 }
 
+// ProjectPulse is the rolled-up, deduplicated at-a-glance state of every viewable board in a project.
+// Cards placed on multiple boards in the project are counted once; members, listeners and 7-day activity are deduplicated too.
+type ProjectPulse struct {
+	ProjectID      string       `json:"projectId"`
+	Boards         int          `json:"boards" desc:"number of viewable boards in the project"`
+	ActiveBoards   int          `json:"activeBoards" desc:"viewable boards that hold at least one card"`
+	Open           int          `json:"open" desc:"distinct open cards across viewable boards"`
+	Done           int          `json:"done" desc:"distinct closed cards across viewable boards"`
+	Closed7d       int          `json:"closed7d" desc:"distinct cards closed in the last 7 days across viewable boards (including archived)"`
+	Overdue        int          `json:"overdue" desc:"distinct open cards past their due date and not marked complete"`
+	DueSoon        int          `json:"dueSoon" desc:"distinct open cards due within 7 days, not marked complete"`
+	Claimed        int          `json:"claimed" desc:"distinct cards with a live claim (lease not expired)"`
+	Listening      int          `json:"listening" desc:"distinct listeners on the project's viewable boards right now"`
+	Members        int          `json:"members" desc:"distinct active human members across the project's viewable boards"`
+	MemberSample   []StatMember `json:"memberSample" desc:"up to 5 of those members, by name"`
+	LastActivityAt string       `json:"lastActivityAt,omitempty" desc:"time of the newest activity-log entry across viewable boards (RFC3339)"`
+	Activity7d     []int        `json:"activity7d" desc:"deduplicated activity-log entries per 24 hours over the last 7 days, oldest first"`
+}
+
+// ProjectStats computes rolled-up, deduplicated pulse metrics across the viewable boards of a project.
+func ProjectStats(e *ops.Env, projectID string, boardIDs []string) (ProjectPulse, error) {
+	lv := authz.BoardLevels(e, boardIDs)
+	var ids []string
+	seen := map[string]bool{}
+	for _, id := range boardIDs {
+		if !seen[id] && lv[id] >= authz.View {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	uid := ""
+	if e.User != nil {
+		uid = e.User.UserID
+	}
+	loc := auth.UserLocation(e.Ctx, e.DB, uid)
+	return projectStatsForBoards(e.Ctx, e.DB, e.Hub, projectID, ids, false, loc, statsNow())
+}
+
+// ProjectStatsForBoards computes rolled-up project pulse metrics for pre-validated boardIDs.
+func ProjectStatsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, projectID string, ids []string, publicPrivacy bool) (ProjectPulse, error) {
+	return projectStatsForBoards(ctx, d, hub, projectID, ids, publicPrivacy, auth.DefaultLocation(), statsNow())
+}
+
+func projectStatsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, projectID string, ids []string, publicPrivacy bool, loc *time.Location, now time.Time) (ProjectPulse, error) {
+	out := ProjectPulse{ProjectID: projectID, MemberSample: []StatMember{}, Activity7d: make([]int, 7), Boards: len(ids)}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	in := "?" + strings.Repeat(",?", len(ids)-1)
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	with := func(pre ...any) []any { return append(append([]any{}, pre...), args...) }
+	now = now.UTC()
+	nowS := now.Format(time.RFC3339)
+	ago7S := now.Add(-statsWindow).Format(time.RFC3339)
+	today, soonEnd, todayStartUTC, soonEndExclUTC := dueDateBounds(now, loc)
+
+	// 1. distinct cards across active and closed columns of the viewable boards (multi-board cards counted once).
+	if err := d.QueryRowContext(ctx, `SELECT
+		COUNT(DISTINCT CASE WHEN c.is_closed=0 THEN c.id END),
+		COUNT(DISTINCT CASE WHEN c.is_closed=1 THEN c.id END),
+		COUNT(DISTINCT CASE WHEN `+overdueCondSQL+` THEN c.id END),
+		COUNT(DISTINCT CASE WHEN `+dueSoonCondSQL+` THEN c.id END),
+		COUNT(DISTINCT CASE WHEN c.claimed_by IS NOT NULL AND c.claimed_until>=? THEN c.id END),
+		COUNT(DISTINCT p.board_id)
+		FROM card_placements p
+		JOIN lists l ON l.id=p.list_id AND l.type IN ('active','closed')
+		JOIN cards c ON c.id=p.card_id AND c.is_draft=0 AND c.is_template=0
+		WHERE p.board_id IN (`+in+`)`, with(today, todayStartUTC, today, soonEnd, todayStartUTC, soonEndExclUTC, nowS)...).Scan(
+		&out.Open, &out.Done, &out.Overdue, &out.DueSoon, &out.Claimed, &out.ActiveBoards); err != nil {
+		return out, err
+	}
+
+	// 2. distinct cards closed in the last 7 days (including archived cards so weekly velocity stays accurate).
+	if err := d.QueryRowContext(ctx, `SELECT COUNT(DISTINCT c.id)
+		FROM card_placements p
+		JOIN lists l ON l.id=p.list_id AND l.type IN ('active','closed','archive')
+		JOIN cards c ON c.id=p.card_id AND c.is_draft=0 AND c.is_template=0
+		WHERE p.board_id IN (`+in+`) AND c.is_closed=1 AND c.closed_at>=? AND c.closed_at<=?`,
+		append(append([]any{}, args...), ago7S, nowS)...).Scan(&out.Closed7d); err != nil {
+		return out, err
+	}
+
+	// 3. newest activity and deduplicated 7-day sparkline across viewable boards (fanned-out origin_id counted once).
+	if err := d.QueryRowContext(ctx, `SELECT COALESCE(MAX(created_at),'') FROM actions WHERE board_id IN (`+in+`)`, args...).Scan(&out.LastActivityAt); err != nil {
+		return out, err
+	}
+	rows, err := d.QueryContext(ctx, `SELECT CAST(julianday(?)-julianday(created_at) AS INTEGER), COUNT(DISTINCT COALESCE(origin_id, id))
+		FROM actions WHERE board_id IN (`+in+`) AND created_at>=? AND created_at<=? GROUP BY 1`,
+		append(with(nowS), ago7S, nowS)...)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var ago, n int
+		if err := rows.Scan(&ago, &n); err != nil {
+			rows.Close()
+			return out, err
+		}
+		ago = min(max(ago, 0), 6)
+		out.Activity7d[6-ago] += n
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return out, err
+	}
+	rows.Close()
+
+	// 4. distinct active human members across the viewable boards.
+	person := `u.is_agent=0 AND u.is_deactivated=0 AND u.deleted_at IS NULL`
+	rows, err = d.QueryContext(ctx, `SELECT u.id,u.name,COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,'') FROM board_memberships m JOIN users u ON u.id=m.user_id
+		WHERE m.board_id IN (`+in+`) AND `+person+`
+		UNION SELECT u.id,u.name,COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,'') FROM board_memberships m JOIN user_group_members g ON g.group_id=m.group_id JOIN users u ON u.id=g.user_id
+		WHERE m.board_id IN (`+in+`) AND `+person+`
+		ORDER BY 2 COLLATE NOCASE, 1`, append(with(), args...)...)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var mode, alias string
+		var m StatMember
+		if err := rows.Scan(&m.ID, &m.Name, &mode, &alias); err != nil {
+			rows.Close()
+			return out, err
+		}
+		if publicPrivacy {
+			shown, anon := auth.PublicIdentity(m.Name, mode, alias)
+			m.Name, m.Anon = shown, anon
+			if anon {
+				m.ID = ""
+			}
+		}
+		out.Members++
+		if len(out.MemberSample) < 5 {
+			out.MemberSample = append(out.MemberSample, m)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return out, err
+	}
+	rows.Close()
+
+	// 5. distinct live listeners across viewable boards.
+	if hub != nil {
+		lseen := map[string]bool{}
+		for _, id := range ids {
+			for _, l := range hub.Listeners.ForBoard(id) {
+				key := l.UserID + "|" + l.Label + "|" + l.Since
+				if !lseen[key] {
+					lseen[key] = true
+					out.Listening++
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// ProjectStatsIn is project.stats's input.
+type ProjectStatsIn struct {
+	ProjectID string `path:"projectId" desc:"project id"`
+}
+
 // StatsIn is board.stats's input.
 type StatsIn struct {
 	ProjectID string `path:"projectId" desc:"project id"`
@@ -221,6 +468,30 @@ func init() {
 	ops.Register(ops.Op{Name: "board.stats", Summary: "At-a-glance numbers for the boards of a project (or one board), most recently active first, as on the project page tiles. Cards count as on the board view (no drafts or Inbox cards, templates, archive or trash). Counts only, never card names; boards you cannot open are left out",
 		Method: "GET", Path: "/projects/{projectId}/boards/stats",
 		UI: "GET /projects/{id}"}, boardStats)
+	ops.Register(ops.Op{Name: "project.stats", Summary: "Rolled-up, deduplicated project pulse across every viewable board of a project (distinct open/done/overdue/dueSoon/claimed cards, weekly closures, 7-day activity sparkline, members, live listeners). Counts only, never card names",
+		Method: "GET", Path: "/projects/{projectId}/stats",
+		UI: "GET /projects/{id}"}, projectStatsOp)
+}
+
+func projectStatsOp(e *ops.Env, in ProjectStatsIn) (ProjectPulse, error) {
+	if err := authz.RequireProject(e, in.ProjectID, authz.View); err != nil {
+		return ProjectPulse{}, err
+	}
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id FROM boards WHERE project_id=? AND is_template=0 ORDER BY position, id`, in.ProjectID)
+	if err != nil {
+		return ProjectPulse{}, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return ProjectPulse{}, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	return ProjectStats(e, in.ProjectID, ids)
 }
 
 func boardStats(e *ops.Env, in StatsIn) ([]BoardStats, error) {

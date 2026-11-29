@@ -47,6 +47,7 @@ type ProjectCaps struct {
 	// Agents prompt text), project.delete, project.manager.add/remove, project base custom fields, background images,
 	// project labels, board.move (board order).
 	CanManage             bool
+	CanShare              bool // project.setPublic (public project link)
 	CanCreateBoard        bool // board.create / board.instantiate / board.import and the template gallery (CanCreateBoard)
 	CanFavorite           bool // project.favorite / unfavorite
 	CanConnectAgent       bool // agent.prompt with scope project
@@ -56,7 +57,7 @@ type ProjectCaps struct {
 // Project computes ProjectCaps for the caller.
 func Project(e *ops.Env, projectID string) ProjectCaps {
 	l := ProjectLevel(e, projectID)
-	pc := ProjectCaps{ProjectID: projectID, Level: l, CanView: l >= View, CanManage: l >= Manage}
+	pc := ProjectCaps{ProjectID: projectID, Level: l, CanView: l >= View, CanManage: l >= Manage, CanShare: l >= Manage}
 	pc.CanFavorite = pc.CanView && e.User != nil
 	pc.CanConnectAgent = pc.CanView && e.User != nil
 	pc.CanCreateBoard = pc.CanView && canCreateBoardAt(e, projectID, l)
@@ -140,8 +141,9 @@ type BoardCaps struct {
 	// Settings page and its sections.
 	CanOpenSettings     bool // GET /boards/{id}/settings (IsBoardMember)
 	CanEditLabels       bool // label.create / labelgroup.create and editing the listed labels (RequireBoardLabels)
-	CanManageMembers    bool // board.member.add/update/remove
-	CanShare            bool // board.setPublic (public link)
+	CanManageMembers       bool // board.member.add/update/remove
+	CanShare               bool // board.setPublic (public link)
+	CanTogglePublicExclude bool // board.update publicExcluded (project Manage: project managers decide which boards appear on the project's public link)
 	CanPublishTemplate  bool // board.template.publish
 	CanApplyTemplate    bool // board.template.apply (board Manage)
 	CanManageAgents     bool // agent.create for this board, agent.access grants on it
@@ -249,6 +251,7 @@ func Board(e *ops.Env, boardID string) BoardCaps {
 	bc.CanManageWebhooks = canManageBoardWebhooks(e, l)
 	bc.CanManageNotify, bc.CanEditPrompt, bc.CanDelete = bc.CanManage, bc.CanManage, bc.CanManage
 	bc.CanReorder = bc.CanManage && f.isPM
+	bc.CanTogglePublicExclude = bc.CanManage && f.isPM
 	if signedIn {
 		var projLevel Level
 		switch {

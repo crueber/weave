@@ -250,7 +250,7 @@ func init() {
 			publish(e, "backgroundImage.deleted", in.ID, map[string]string{"id": in.ImageID})
 			if cleared {
 				if p, err := Get(e, in.ID); err == nil {
-					publish(e, "project.updated", in.ID, p)
+					publish(e, "project.updated", in.ID, p.EventView())
 				}
 			}
 			return DeleteOut{in.ImageID}, nil

@@ -79,7 +79,7 @@ type MediaIn struct {
 	Type    string `query:"type" desc:"Filter: all (default) | image | video | doc"`
 }
 
-const attSelect = `SELECT a.id,a.card_id,c.name,a.creator_user_id,u.name,a.type,a.name,a.url,a.mime,COALESCE(a.size,0),a.is_image,a.width,a.height,
+const attSelect = `SELECT a.id,a.card_id,c.name,a.creator_user_id,u.name,COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,''),a.type,a.name,a.url,a.mime,COALESCE(a.size,0),a.is_image,a.width,a.height,
 	COALESCE(c.cover_attachment_id=a.id,0),a.created_at,a.file
 	FROM attachments a JOIN cards c ON c.id=a.card_id LEFT JOIN users u ON u.id=a.creator_user_id`
 
@@ -88,34 +88,38 @@ type attScanRow struct {
 	file sql.NullString
 }
 
-func scanAttRow(r *sql.Rows) (attScanRow, error) {
-	var row attScanRow
-	a := &row.item
-	var cr, cn, urlv, mime sql.NullString
-	var w, h sql.NullInt64
-	var img, cover int
-	err := r.Scan(&a.ID, &a.CardID, &a.CardName, &cr, &cn, &a.Type, &a.Name, &urlv, &mime, &a.Size, &img, &w, &h, &cover, &a.CreatedAt, &row.file)
-	a.CreatorID, a.CreatorName, a.URL, a.Mime = strp(cr), strp(cn), strp(urlv), strp(mime)
-	a.IsImage, a.IsCover = img != 0, cover != 0
-	if w.Valid {
-		v := int(w.Int64)
-		a.Width = &v
+func attRowScanner(redactPublic bool) func(*sql.Rows) (attScanRow, error) {
+	return func(r *sql.Rows) (attScanRow, error) {
+		var row attScanRow
+		a := &row.item
+		var cr, cn, urlv, mime sql.NullString
+		var w, h sql.NullInt64
+		var img, cover, isAgent int
+		var mode, alias string
+		err := r.Scan(&a.ID, &a.CardID, &a.CardName, &cr, &cn, &isAgent, &mode, &alias, &a.Type, &a.Name, &urlv, &mime, &a.Size, &img, &w, &h, &cover, &a.CreatedAt, &row.file)
+		a.CreatorID, a.CreatorName = publicUserIdentity(redactPublic, cr, cn, isAgent, mode, alias)
+		a.URL, a.Mime = strp(urlv), strp(mime)
+		a.IsImage, a.IsCover = img != 0, cover != 0
+		if w.Valid {
+			v := int(w.Int64)
+			a.Width = &v
+		}
+		if h.Valid {
+			v := int(h.Int64)
+			a.Height = &v
+		}
+		if a.Mime != nil && strings.HasPrefix(*a.Mime, "video/") {
+			a.IsVideo = true
+		}
+		if a.Type == "file" {
+			a.DownloadURL = "/attachments/" + a.ID + "/download/" + url.PathEscape(a.Name)
+		}
+		return row, err
 	}
-	if h.Valid {
-		v := int(h.Int64)
-		a.Height = &v
-	}
-	if a.Mime != nil && strings.HasPrefix(*a.Mime, "video/") {
-		a.IsVideo = true
-	}
-	if a.Type == "file" {
-		a.DownloadURL = "/attachments/" + a.ID + "/download/" + url.PathEscape(a.Name)
-	}
-	return row, err
 }
 
-func loadAttachments(e *ops.Env, q string, args ...any) ([]AttachmentItem, error) {
-	rows, err := query(e.Ctx, e.DB, scanAttRow, q, args...)
+func loadAttachments(e *ops.Env, redactPublic bool, q string, args ...any) ([]AttachmentItem, error) {
+	rows, err := query(e.Ctx, e.DB, attRowScanner(redactPublic), q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +138,7 @@ func loadAttachments(e *ops.Env, q string, args ...any) ([]AttachmentItem, error
 }
 
 func getAttachment(e *ops.Env, id string) (AttachmentItem, error) {
-	l, err := loadAttachments(e, attSelect+` WHERE a.id=?`, id)
+	l, err := loadAttachments(e, false, attSelect+` WHERE a.id=?`, id)
 	if err != nil {
 		return AttachmentItem{}, err
 	}
@@ -230,10 +234,14 @@ func attachmentPath(e *ops.Env, rel string) (string, bool) {
 func init() {
 	ops.Register(ops.Op{Name: "attachment.list", Summary: "List a card's attachments", Method: "GET", Path: "/cards/{cardId}/attachments",
 		Auth: ops.AuthPublic, UI: "GET /ui/cards/{id}/attachments"}, func(e *ops.Env, in CardIDIn) ([]AttachmentItem, error) {
-		if _, err := authz.RequireCard(e, in.CardID, authz.View); err != nil {
+		boardID, err := authz.RequireCard(e, in.CardID, authz.View)
+		if err != nil {
 			return nil, err
 		}
-		return loadAttachments(e, attSelect+` WHERE a.card_id=? ORDER BY a.created_at,a.id`, in.CardID)
+		if hiddenToViewer(e, in.CardID, boardID) {
+			return nil, ops.NotFound("card")
+		}
+		return loadAttachments(e, !isCardMemberID(e, in.CardID, boardID), attSelect+` WHERE a.card_id=? ORDER BY a.created_at,a.id`, in.CardID)
 	})
 
 	ops.Register(ops.Op{Name: "attachment.create", Summary: "Attach a file (multipart upload) or a link to a card", Method: "POST", MaxBody: 257 << 20, Path: "/cards/{cardId}/attachments",
@@ -451,6 +459,6 @@ func init() {
 		default:
 			return nil, ops.Invalid("type must be all, image, video or doc")
 		}
-		return loadAttachments(e, q+` ORDER BY a.created_at DESC,a.id DESC LIMIT 1000`, in.BoardID)
+		return loadAttachments(e, !authz.IsBoardMember(e, in.BoardID), q+` ORDER BY a.created_at DESC,a.id DESC LIMIT 1000`, in.BoardID)
 	})
 }

@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"html/template"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // register webp decoder
@@ -129,12 +133,26 @@ func boardBgDir(e *ops.Env, boardID string) (string, error) {
 
 func thumbOf(file string) string { return file + ".thumb.jpg" }
 
+type bgDims struct {
+	w, h int
+}
+
+// bgDimsCache caches decoded (width, height) by absolute file path so rendering board settings
+// does not re-open and DecodeConfig every background image on disk. Uploaded files are immutable
+// (each upload gets a fresh db.NewID()) and entries are evicted on delete.
+var bgDimsCache sync.Map // fullPath (string) -> bgDims
+
 func boardBgDims(e *ops.Env, file string) (int, int) {
 	d, err := filesDir(e)
 	if err != nil {
 		return 0, 0
 	}
-	f, err := os.Open(filepath.Join(d, file))
+	fullPath := filepath.Join(d, file)
+	if v, ok := bgDimsCache.Load(fullPath); ok {
+		dims := v.(bgDims)
+		return dims.w, dims.h
+	}
+	f, err := os.Open(fullPath)
 	if err != nil {
 		return 0, 0
 	}
@@ -143,6 +161,7 @@ func boardBgDims(e *ops.Env, file string) (int, int) {
 	if err != nil {
 		return 0, 0
 	}
+	bgDimsCache.Store(fullPath, bgDims{w: cfg.Width, h: cfg.Height})
 	return cfg.Width, cfg.Height
 }
 
@@ -179,6 +198,7 @@ func removeBoardBackgroundFiles(files []string) {
 	dirs := map[string]bool{}
 	for _, f := range files {
 		_ = os.Remove(f)
+		bgDimsCache.Delete(f)
 		dirs[filepath.Dir(f)] = true
 	}
 	for d := range dirs {
@@ -226,11 +246,61 @@ func readBoardBackgroundFile(e *ops.Env, boardID, imageID, variant string) (*ops
 	default:
 		return nil, ops.Invalid("variant must be original or thumbnail")
 	}
-	data, err := os.ReadFile(filepath.Join(root, name))
+	f, err := os.Open(filepath.Join(root, name))
 	if err != nil {
 		return nil, ops.NotFound("background image file")
 	}
-	return &ops.Stream{Name: imageID + filepath.Ext(name), ContentType: ct, Data: data}, nil
+	return &ops.Stream{
+		Name:         imageID + filepath.Ext(name),
+		ContentType:  ct,
+		ETag:         fmt.Sprintf(`"bg-%s-%s"`, imageID, variant),
+		CacheControl: "private, max-age=86400, immutable",
+		Reader:       f,
+	}, nil
+}
+
+func bgETagMatches(inm, etag string) bool {
+	if inm == "" || etag == "" {
+		return false
+	}
+	norm := func(s string) string {
+		return strings.TrimPrefix(strings.TrimSpace(s), "W/")
+	}
+	want := norm(etag)
+	for _, part := range strings.Split(inm, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || norm(p) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// writeBackgroundStream serves a board background image stream with ETag, If-None-Match 304 handling,
+// Cache-Control, and streaming io.Copy (always closing st.Reader when present).
+func writeBackgroundStream(w http.ResponseWriter, r *http.Request, st *ops.Stream, cacheControl string) {
+	if st.Reader != nil {
+		defer st.Reader.Close()
+	}
+	if cacheControl == "" {
+		cacheControl = st.CacheControl
+	}
+	if cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+	}
+	if st.ETag != "" {
+		w.Header().Set("ETag", st.ETag)
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && bgETagMatches(r.Header.Get("If-None-Match"), st.ETag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", st.ContentType)
+	if st.Reader != nil {
+		_, _ = io.Copy(w, st.Reader)
+	} else {
+		_, _ = w.Write(st.Data)
+	}
 }
 
 func makeBoardBgThumb(src image.Image) ([]byte, error) {
@@ -310,6 +380,7 @@ func registerBoardBackgroundOps() {
 			return BackgroundImage{}, err
 		}
 		b := img.Bounds()
+		bgDimsCache.Store(filepath.Join(root, rel), bgDims{w: b.Dx(), h: b.Dy()})
 		out := BackgroundImage{ID: id, BoardID: in.ID, Size: int64(len(in.File.Data)), Width: b.Dx(), Height: b.Dy(), CreatedAt: now}
 		emit(e, "backgroundImageCreate", "backgroundImage.created", in.ID, map[string]any{"id": id, "boardId": in.ID})
 		if in.Apply {
@@ -350,9 +421,11 @@ func registerBoardBackgroundOps() {
 			return Deleted{}, err
 		}
 		if root, err := filesDir(e); err == nil {
-			_ = os.Remove(filepath.Join(root, file))
+			full := filepath.Join(root, file)
+			_ = os.Remove(full)
+			bgDimsCache.Delete(full)
 			_ = os.Remove(filepath.Join(root, thumbOf(file)))
-			_ = os.Remove(filepath.Dir(filepath.Join(root, file)))
+			_ = os.Remove(filepath.Dir(full))
 		}
 		emit(e, "backgroundImageDelete", "backgroundImage.deleted", in.ID, map[string]any{"id": in.ImageID})
 		if cleared {
@@ -378,7 +451,7 @@ func init() {
 			if b.BackgroundImageID == nil || *b.BackgroundImageID == "" {
 				return ""
 			}
-			if strings.HasPrefix(pageURL, "/public/") {
+			if strings.HasPrefix(pageURL, "/public/") || strings.HasPrefix(pageURL, "/p/") {
 				return pageURL + "/background-image?v=" + *b.BackgroundImageID
 			}
 			return "/boards/" + b.ID + "/background-images/" + *b.BackgroundImageID + "/original"

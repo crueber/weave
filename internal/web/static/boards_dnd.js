@@ -193,6 +193,32 @@
     }
   }
 
+  // ---------- keyboard: < and > push a card one list left or right ----------
+  B.nudgeCard = function (tile, dir) {
+    if (!tile || !lists() || !B.canEdit() || S || G.active) return false;
+    var box = tile.parentNode, col = box && box.closest('.boards-col');
+    if (!box || !col) return false;
+    var cols = openCols(), targetCol = null;
+    if (isInbox(col)) {
+      if (dir > 0 && cols.length) targetCol = cols[0];
+    } else {
+      var ci = cols.indexOf(col);
+      if (ci >= 0) targetCol = cols[ci + dir] || null;
+    }
+    if (!targetCol) {
+      B.announce(dir < 0 ? 'Already in the first list' : 'Already in the last list');
+      return false;
+    }
+    var tb = targetCol.querySelector('.boards-cards');
+    if (!tb) return false;
+    var home = { parent: box, next: tile.nextElementSibling };
+    tb.insertBefore(tile, tb.querySelector('.boards-empty-list') || null);
+    var a = link(tile);
+    if (a) { a.focus({ preventScroll: true }); tile.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    commit('card', tile, home);
+    return true;
+  };
+
   // ---------- keyboard: Space grabs, arrows move, Space drops ----------
   var G = B.grab;
   function link(el) { return el.querySelector('.boards-tile-link'); }

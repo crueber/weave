@@ -286,3 +286,90 @@ func TestBoardStatsOpOrderAndAccess(t *testing.T) {
 	}
 	mustFail(t, testutil.As(e, viewer), "board.stats", boards.StatsIn{ProjectID: "p1", BoardID: old.ID}, "not_found")
 }
+
+func TestStatsDueTodayNotOverdueAndTimezones(t *testing.T) {
+	e := fixture(t)
+	b := newBoard(t, e, "TZ Board")
+	todo := addList(t, e, b.ID, "Todo")
+	call[boards.Member](t, e, "board.member.add", boards.MemberAddIn{BoardID: b.ID, UserID: editor.UserID, Role: "editor"})
+
+	// 1. At 2026-11-28T18:54:00Z in UTC: due "2026-11-28" is DueSoon (NOT Overdue); "2026-11-27" is Overdue.
+	restore := boards.SetStatsNowForTest(func() time.Time {
+		return time.Date(2026, 11, 28, 18, 54, 0, 0, time.UTC)
+	})
+	t.Cleanup(restore)
+
+	if _, err := e.DB.Exec(`UPDATE users SET timezone='UTC' WHERE id=?`, admin.UserID); err != nil {
+		t.Fatal(err)
+	}
+	insertStatCard(t, e, b.ID, statCard{list: todo.ID, due: "2026-11-28"})           // due today (date-only) -> DueSoon
+	insertStatCard(t, e, b.ID, statCard{list: todo.ID, due: "2026-11-28T00:00:00Z"}) // due today (UTC midnight) -> DueSoon
+	insertStatCard(t, e, b.ID, statCard{list: todo.ID, due: "2026-11-27"})           // due yesterday -> Overdue
+	insertStatCard(t, e, b.ID, statCard{list: todo.ID, due: "2026-12-05"})           // due +7d -> DueSoon
+	insertStatCard(t, e, b.ID, statCard{list: todo.ID, due: "2026-12-06"})           // due +8d -> neither
+
+	st, err := boards.Stats(e, []string{b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := st[b.ID]; s.Overdue != 1 || s.DueSoon != 3 {
+		t.Fatalf("UTC board stats at 18:54Z: overdue=%d dueSoon=%d, want 1 and 3", s.Overdue, s.DueSoon)
+	}
+	pp, err := boards.ProjectStats(e, "p1", []string{b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pp.Overdue != 1 || pp.DueSoon != 3 {
+		t.Fatalf("UTC project stats at 18:54Z: overdue=%d dueSoon=%d, want 1 and 3", pp.Overdue, pp.DueSoon)
+	}
+
+	// 2. Timezone boundary: clean board with a single card due "2026-11-28" (date-only).
+	b2 := newBoard(t, e, "Boundary Board")
+	l2 := addList(t, e, b2.ID, "Todo")
+	call[boards.Member](t, e, "board.member.add", boards.MemberAddIn{BoardID: b2.ID, UserID: editor.UserID, Role: "editor"})
+	insertStatCard(t, e, b2.ID, statCard{list: l2.ID, due: "2026-11-28"})
+
+	// 2026-11-29T05:30:00Z == 2026-11-28 23:30 America/Chicago (still Nov 28) vs Nov 29 in UTC.
+	boards.SetStatsNowForTest(func() time.Time {
+		return time.Date(2026, 11, 29, 5, 30, 0, 0, time.UTC)
+	})
+	if _, err := e.DB.Exec(`UPDATE users SET timezone='America/Chicago' WHERE id=?`, editor.UserID); err != nil {
+		t.Fatal(err)
+	}
+	stChi, err := boards.Stats(testutil.As(e, editor), []string{b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stChi[b2.ID]; s.Overdue != 0 || s.DueSoon != 1 {
+		t.Fatalf("America/Chicago 23:30 on Nov 28: overdue=%d dueSoon=%d, want 0 and 1", s.Overdue, s.DueSoon)
+	}
+	stUTC, err := boards.Stats(e, []string{b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stUTC[b2.ID]; s.Overdue != 1 || s.DueSoon != 0 {
+		t.Fatalf("UTC 05:30 on Nov 29: overdue=%d dueSoon=%d, want 1 and 0", s.Overdue, s.DueSoon)
+	}
+
+	// 2026-11-28T15:30:00Z == 2026-11-29 00:30 Asia/Tokyo (already Nov 29) vs Nov 28 in UTC.
+	boards.SetStatsNowForTest(func() time.Time {
+		return time.Date(2026, 11, 28, 15, 30, 0, 0, time.UTC)
+	})
+	if _, err := e.DB.Exec(`UPDATE users SET timezone='Asia/Tokyo' WHERE id=?`, editor.UserID); err != nil {
+		t.Fatal(err)
+	}
+	stTyo, err := boards.Stats(testutil.As(e, editor), []string{b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stTyo[b2.ID]; s.Overdue != 1 || s.DueSoon != 0 {
+		t.Fatalf("Asia/Tokyo 00:30 on Nov 29: overdue=%d dueSoon=%d, want 1 and 0", s.Overdue, s.DueSoon)
+	}
+	stUTC2, err := boards.Stats(e, []string{b2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stUTC2[b2.ID]; s.Overdue != 0 || s.DueSoon != 1 {
+		t.Fatalf("UTC 15:30 on Nov 28: overdue=%d dueSoon=%d, want 0 and 1", s.Overdue, s.DueSoon)
+	}
+}

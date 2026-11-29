@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -318,6 +319,345 @@ func TestNotificationServices(t *testing.T) {
 	}
 	if _, err := ops.Call(w.bob, "notification_service.delete", &notify.IDIn{ID: svc.ID}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBoardNotificationServiceURLMasking(t *testing.T) {
+	stubDNS(t, map[string][]string{"host": {"93.184.216.34"}, "gotify.example.com": {"93.184.216.34"}})
+	w := seed(t)
+	// Make alice a board owner so a second board manager (non-creator) can list/update board services too.
+	x(t, w.admin, `UPDATE board_memberships SET role='owner' WHERE board_id='b1' AND user_id='alice'`)
+
+	cases := []struct {
+		raw      string
+		want     string
+		hasCreds bool
+		leaks    []string
+	}{
+		{
+			raw:      "discord://secret@123456789",
+			want:     "discord://***@123456789",
+			hasCreds: true,
+			leaks:    []string{"secret"},
+		},
+		{
+			raw:      "generic://u:p@host/?token=xyz&disabletls=yes",
+			want:     "generic://***@host/?token=***&disabletls=yes",
+			hasCreds: true,
+			leaks:    []string{"u:p", "xyz"},
+		},
+		{
+			raw:      "telegram://123456:BOTSECRET@telegram?chats=@room",
+			want:     "telegram://***@telegram?chats=@room",
+			hasCreds: true,
+			leaks:    []string{"123456", "BOTSECRET"},
+		},
+		{
+			raw:      "gotify://gotify.example.com/myAppToken?disabletls=yes",
+			want:     "gotify://gotify.example.com/***?disabletls=yes",
+			hasCreds: true,
+			leaks:    []string{"myAppToken"},
+		},
+		{
+			raw:      "slack://AAAAAAAAA/BBBBBBBBB/cccccccccccccccccccccccc",
+			want:     "slack://***/***/***",
+			hasCreds: true,
+			leaks:    []string{"AAAAAAAAA", "BBBBBBBBB", "cccccccccccccccccccccccc"},
+		},
+		{
+			raw:      "generic://host/plain?disabletls=yes",
+			want:     "generic://host/plain?disabletls=yes",
+			hasCreds: false,
+		},
+	}
+
+	var ids []string
+	for i, tc := range cases {
+		svc, err := ops.Typed[notify.ServiceOut](w.admin, "notification_service.create", notify.ServiceCreateIn{
+			URL: tc.raw, BoardID: "b1", Format: "text",
+		})
+		if err != nil {
+			t.Fatalf("create board service %q: %v", tc.raw, err)
+		}
+		if svc.URL != tc.raw || svc.CreatedBy != "admin" || svc.HasCredentials != tc.hasCreds || svc.URLMasked {
+			t.Fatalf("create[%d] = %+v, want raw URL, createdBy=admin, hasCredentials=%v, urlMasked=false", i, svc, tc.hasCreds)
+		}
+		ids = append(ids, svc.ID)
+	}
+
+	// Personal service for bob stays unmasked when bob lists his own services.
+	personalURL := "discord://myownsecret@987654321"
+	if _, err := ops.Typed[notify.ServiceOut](w.bob, "notification_service.create", notify.ServiceCreateIn{
+		URL: personalURL, Format: "text",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bobPersonal, err := ops.Typed[notify.ServiceListOut](w.bob, "notification_service.list", notify.ServiceListIn{})
+	if err != nil || len(bobPersonal.Items) != 1 || bobPersonal.Items[0].URL != personalURL || !bobPersonal.Items[0].HasCredentials || bobPersonal.Items[0].URLMasked {
+		t.Fatalf("personal service list = %+v %v, want unmasked %q with hasCredentials=true", bobPersonal, err, personalURL)
+	}
+
+	// Creator (admin) sees real URLs + HasCredentials + URLMasked=false.
+	creatorList, err := ops.Typed[notify.ServiceListOut](w.admin, "notification_service.list", notify.ServiceListIn{BoardID: "b1"})
+	if err != nil || len(creatorList.Items) != len(cases) {
+		t.Fatalf("creator board service list = %+v %v", creatorList, err)
+	}
+	for i, tc := range cases {
+		it := creatorList.Items[i]
+		if it.URL != tc.raw || it.HasCredentials != tc.hasCreds || it.URLMasked || it.CreatedBy != "admin" {
+			t.Errorf("creator board service[%d] = %+v, want raw=%q hasCredentials=%v urlMasked=false createdBy=admin", i, it, tc.raw, tc.hasCreds)
+		}
+	}
+
+	// Second board manager (alice, non-creator) sees masked URLs + HasCredentials + URLMasked=true for credential-bearing URLs.
+	aliceList, err := ops.Typed[notify.ServiceListOut](w.alice, "notification_service.list", notify.ServiceListIn{BoardID: "b1"})
+	if err != nil || len(aliceList.Items) != len(cases) {
+		t.Fatalf("alice board service list = %+v %v", aliceList, err)
+	}
+	for i, tc := range cases {
+		it := aliceList.Items[i]
+		if it.URL != tc.want || it.HasCredentials != tc.hasCreds || it.URLMasked != tc.hasCreds {
+			t.Errorf("alice board service[%d] = %+v, want masked=%q hasCredentials=%v urlMasked=%v", i, it, tc.want, tc.hasCreds, tc.hasCreds)
+		}
+		for _, leak := range tc.leaks {
+			if strings.Contains(it.URL, leak) {
+				t.Errorf("alice board service[%d] URL leaked %q: %q", i, leak, it.URL)
+			}
+		}
+	}
+
+	checkStored := func(id, wantURL, wantOwner, wantFmt string) {
+		t.Helper()
+		var storedURL, storedOwner, storedFmt string
+		if err := w.admin.DB.QueryRow(`SELECT url, COALESCE(created_by,''), format FROM notification_services WHERE id=?`, id).Scan(&storedURL, &storedOwner, &storedFmt); err != nil {
+			t.Fatal(err)
+		}
+		if storedURL != wantURL || storedOwner != wantOwner || storedFmt != wantFmt {
+			t.Fatalf("stored(%s) = (url=%q, created_by=%q, format=%q), want (%q, %q, %q)", id, storedURL, storedOwner, storedFmt, wantURL, wantOwner, wantFmt)
+		}
+	}
+
+	// Submitting a masked URL (either exact or edited host/path keeping '***') is rejected with validation error
+	// and leaves the stored credential completely untouched.
+	for _, attempt := range []struct {
+		who *ops.Env
+		id  string
+		url string
+		raw string
+	}{
+		{w.alice, ids[0], cases[0].want, cases[0].raw},
+		{w.alice, ids[0], "discord://***@999999999", cases[0].raw},
+		{w.alice, ids[1], "generic://***@host/other?token=***&disabletls=yes", cases[1].raw},
+		{w.admin, ids[0], cases[0].want, cases[0].raw},
+	} {
+		u := attempt.url
+		_, err := ops.Call(attempt.who, "notification_service.update", &notify.ServiceUpdateIn{ID: attempt.id, URL: &u})
+		oe, ok := err.(*ops.Error)
+		if !ok || oe.Code != "validation" {
+			t.Fatalf("update with masked URL %q by %s: err=%v, want validation error", attempt.url, attempt.who.User.UserID, err)
+		}
+		checkStored(attempt.id, attempt.raw, "admin", "text")
+	}
+
+	// Updating format with URL: nil or URL: "" or whitespace succeeds and leaves the stored credential unchanged.
+	fmtMD := "markdown"
+	updNil, err := ops.Typed[notify.ServiceOut](w.alice, "notification_service.update", notify.ServiceUpdateIn{
+		ID: ids[0], Format: &fmtMD,
+	})
+	if err != nil {
+		t.Fatalf("update format with nil URL: %v", err)
+	}
+	if updNil.URL != cases[0].want || !updNil.HasCredentials || !updNil.URLMasked || updNil.Format != "markdown" {
+		t.Fatalf("update with nil URL = %+v", updNil)
+	}
+	checkStored(ids[0], cases[0].raw, "admin", "markdown")
+
+	emptyURL := "   "
+	fmtHTML := "html"
+	updEmpty, err := ops.Typed[notify.ServiceOut](w.alice, "notification_service.update", notify.ServiceUpdateIn{
+		ID: ids[0], URL: &emptyURL, Format: &fmtHTML,
+	})
+	if err != nil {
+		t.Fatalf("update format with blank URL: %v", err)
+	}
+	if updEmpty.URL != cases[0].want || !updEmpty.HasCredentials || !updEmpty.URLMasked || updEmpty.Format != "html" {
+		t.Fatalf("update with blank URL = %+v", updEmpty)
+	}
+	checkStored(ids[0], cases[0].raw, "admin", "html")
+
+	// Supplying a new full URL (without '***') updates the URL and transfers created_by to the manager who supplied it.
+	newDiscord := "discord://newsecret@555555555"
+	updNew, err := ops.Typed[notify.ServiceOut](w.alice, "notification_service.update", notify.ServiceUpdateIn{
+		ID: ids[0], URL: &newDiscord,
+	})
+	if err != nil {
+		t.Fatalf("update with new full URL: %v", err)
+	}
+	if updNew.URL != newDiscord || !updNew.HasCredentials || updNew.URLMasked || updNew.CreatedBy != "alice" {
+		t.Fatalf("update with new full URL = %+v", updNew)
+	}
+	checkStored(ids[0], newDiscord, "alice", "html")
+
+	// Admin (now non-creator of ids[0]) now sees alice's new URL masked.
+	adminAfter, err := ops.Typed[notify.ServiceListOut](w.admin, "notification_service.list", notify.ServiceListIn{BoardID: "b1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adminAfter.Items[0].URL != "discord://***@555555555" || !adminAfter.Items[0].URLMasked || !adminAfter.Items[0].HasCredentials {
+		t.Fatalf("admin should now see alice's updated URL masked: %+v", adminAfter.Items[0])
+	}
+
+	// UI check: creator sees real URL in required input; second manager sees display-only masked URL + empty optional input.
+	serveAs := func(env *ops.Env) *http.ServeMux {
+		mux := http.NewServeMux()
+		web.Mount(mux, func(r *http.Request) *ops.Env { c := *env; c.Ctx = r.Context(); c.Req = r; return &c })
+		return mux
+	}
+	recAdmin := httptest.NewRecorder()
+	serveAs(w.admin).ServeHTTP(recAdmin, httptest.NewRequest("GET", "/ui/boards/b1/notification-services", nil))
+	if recAdmin.Code != 200 || !strings.Contains(recAdmin.Body.String(), `value="`+cases[2].raw+`" required`) {
+		t.Fatalf("creator UI should render editable real URL: code=%d body=%s", recAdmin.Code, recAdmin.Body.String())
+	}
+	recAlice := httptest.NewRecorder()
+	serveAs(w.alice).ServeHTTP(recAlice, httptest.NewRequest("GET", "/ui/boards/b1/notification-services", nil))
+	aliceHTML := recAlice.Body.String()
+	if recAlice.Code != 200 || !strings.Contains(aliceHTML, `<code>`+cases[2].want+`</code>`) ||
+		!strings.Contains(aliceHTML, `placeholder="Enter full URL to replace (leave blank to keep current)"`) ||
+		strings.Contains(aliceHTML, "BOTSECRET") {
+		t.Fatalf("non-creator UI mismatch: code=%d body=%s", recAlice.Code, aliceHTML)
+	}
+	// Non-creator submits the UI form with blank url and changed format: preserves stored credential.
+	form := url.Values{"boardId": {"b1"}, "url": {""}, "format": {"markdown"}}
+	postReq := httptest.NewRequest("POST", "/ui/notification-services/"+ids[2], strings.NewReader(form.Encode()))
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postReq.Header.Set("HX-Request", "true")
+	recPost := httptest.NewRecorder()
+	serveAs(w.alice).ServeHTTP(recPost, postReq)
+	if recPost.Code != 200 {
+		t.Fatalf("UI format update with empty URL failed: code=%d body=%s", recPost.Code, recPost.Body.String())
+	}
+	checkStored(ids[2], cases[2].raw, "admin", "markdown")
+
+	// Non-creator submitting a masked URL through the UI form is rejected (422) and leaves DB untouched.
+	badForm := url.Values{"boardId": {"b1"}, "url": {"telegram://***@telegram?chats=@evil"}, "format": {"html"}}
+	badReq := httptest.NewRequest("POST", "/ui/notification-services/"+ids[2], strings.NewReader(badForm.Encode()))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badReq.Header.Set("HX-Request", "true")
+	recBad := httptest.NewRecorder()
+	serveAs(w.alice).ServeHTTP(recBad, badReq)
+	if recBad.Code != 422 {
+		t.Fatalf("UI masked URL edit should fail with 422, got %d: %s", recBad.Code, recBad.Body.String())
+	}
+	checkStored(ids[2], cases[2].raw, "admin", "markdown")
+
+	// Re-saving an unchanged URL must NOT transfer created_by to another board manager.
+	sameURL := cases[1].raw
+	if _, err := ops.Typed[notify.ServiceOut](w.alice, "notification_service.update", notify.ServiceUpdateIn{
+		ID: ids[1], URL: &sameURL,
+	}); err != nil {
+		t.Fatalf("unchanged URL save failed: %v", err)
+	}
+	checkStored(ids[1], cases[1].raw, "admin", "text")
+
+	// Legacy board service (created_by = NULL, pre-0611): masked for everyone, UI offers explicit Replace URL path,
+	// blank save preserves credentials, and replacing the URL assigns created_by.
+	if _, err := w.admin.DB.Exec(`UPDATE notification_services SET created_by=NULL WHERE id=?`, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	legList, err := ops.Typed[notify.ServiceListOut](w.admin, "notification_service.list", notify.ServiceListIn{BoardID: "b1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legSvc notify.ServiceOut
+	for _, it := range legList.Items {
+		if it.ID == ids[1] {
+			legSvc = it
+		}
+	}
+	if !legSvc.URLMasked || legSvc.CreatedBy != "" || legSvc.URL != cases[1].want {
+		t.Fatalf("legacy board service should be masked for everyone: %+v", legSvc)
+	}
+	recLeg := httptest.NewRecorder()
+	serveAs(w.admin).ServeHTTP(recLeg, httptest.NewRequest("GET", "/ui/boards/b1/notification-services", nil))
+	if !strings.Contains(recLeg.Body.String(), "Legacy service") || !strings.Contains(recLeg.Body.String(), "Replace URL") {
+		t.Fatalf("legacy service UI missing replace-URL guidance: %s", recLeg.Body.String())
+	}
+	repURL := "gotify://gotify.example.com/NEWTOK999"
+	repOut, err := ops.Typed[notify.ServiceOut](w.admin, "notification_service.update", notify.ServiceUpdateIn{
+		ID: ids[1], URL: &repURL,
+	})
+	if err != nil {
+		t.Fatalf("replacing legacy service URL failed: %v", err)
+	}
+	if repOut.URL != repURL || repOut.URLMasked || repOut.CreatedBy != "admin" {
+		t.Fatalf("replaced legacy service = %+v", repOut)
+	}
+	checkStored(ids[1], repURL, "admin", "text")
+
+	// Deleting a board service returns masked URL to non-creator and real URL to creator.
+	delNonCreator, err := ops.Typed[notify.ServiceOut](w.admin, "notification_service.delete", notify.IDIn{ID: ids[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delNonCreator.URL != "discord://***@555555555" || !delNonCreator.URLMasked {
+		t.Fatalf("delete by non-creator returned = %+v", delNonCreator)
+	}
+	delCreator, err := ops.Typed[notify.ServiceOut](w.admin, "notification_service.delete", notify.IDIn{ID: ids[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delCreator.URL != repURL || delCreator.URLMasked {
+		t.Fatalf("delete by creator returned = %+v", delCreator)
+	}
+}
+
+func TestWebhookUpdateRejectsModifiedMaskedURL(t *testing.T) {
+	stubDNS(t, map[string][]string{"host": {"93.184.216.34"}})
+	w := seed(t)
+	x(t, w.admin, `UPDATE board_memberships SET role='owner' WHERE board_id='b1' AND user_id='alice'`)
+
+	rawURL := "https://u:p@host/hook?token=tok1"
+	exactMasked := "https://***@host/hook?token=***"
+	wh, err := ops.Typed[notify.WebhookOut](w.admin, "webhook.create", notify.WebhookCreateIn{
+		Name: "h", URL: rawURL, BoardID: "b1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both exact masked URL and modified masked URL containing '***' are rejected with validation error (unified rule).
+	for _, bad := range []string{exactMasked, "https://***@host/other?token=***"} {
+		for _, env := range []*ops.Env{w.alice, w.admin} {
+			_, err = ops.Call(env, "webhook.update", &notify.WebhookUpdateIn{ID: wh.ID, URL: &bad})
+			if oe, ok := err.(*ops.Error); !ok || oe.Code != "validation" {
+				t.Fatalf("webhook.update(%q) as %s: err=%v, want validation error", bad, env.User.UserID, err)
+			}
+		}
+	}
+	// Re-saving unchanged full URL does NOT transfer created_by.
+	if _, err := ops.Typed[notify.WebhookOut](w.alice, "webhook.update", notify.WebhookUpdateIn{
+		ID: wh.ID, URL: &rawURL,
+	}); err != nil {
+		t.Fatalf("webhook.update unchanged URL: %v", err)
+	}
+	var storedCreator string
+	_ = w.admin.DB.QueryRow(`SELECT COALESCE(created_by,'') FROM webhooks WHERE id=?`, wh.ID).Scan(&storedCreator)
+	if storedCreator != "admin" {
+		t.Fatalf("unchanged URL save transferred webhook created_by to %q", storedCreator)
+	}
+	// Empty URL keeps existing URL unchanged.
+	empty := ""
+	renamed := "h2"
+	if _, err := ops.Typed[notify.WebhookOut](w.alice, "webhook.update", notify.WebhookUpdateIn{
+		ID: wh.ID, Name: &renamed, URL: &empty,
+	}); err != nil {
+		t.Fatalf("webhook.update with empty URL: %v", err)
+	}
+	var stored string
+	if err := w.admin.DB.QueryRow(`SELECT url FROM webhooks WHERE id=?`, wh.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != rawURL {
+		t.Fatalf("stored webhook URL = %q, want %q", stored, rawURL)
 	}
 }
 

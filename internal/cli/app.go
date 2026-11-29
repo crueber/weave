@@ -40,16 +40,19 @@ type App struct {
 
 	SkillEnv *skillEnv // test hook: injected OS, home and PATH for `weave skill`
 
-	Timeout time.Duration
-	DryRun  bool
-	Yes     bool
-	NoColor bool
+	Timeout         time.Duration
+	DryRun          bool
+	Yes             bool
+	NoColor         bool
+	AllowHostChange bool
+	Debug           bool
 
-	catalog   *Catalog
-	self      *Identity
-	candCache map[string]candEntry
-	pre       struct{ url, token, profile string }
-	ctx       context.Context
+	catalog           *Catalog
+	self              *Identity
+	candCache         map[string]candEntry
+	pre               struct{ url, token, profile string }
+	allowHostMismatch bool
+	ctx               context.Context
 
 	// listener and agent workers resolve names, write streams and read the catalog concurrently
 	catMu, candMu, selfMu sync.Mutex
@@ -101,6 +104,12 @@ func (a *App) scanPre(args []string) []string {
 			i++
 		case "no-color":
 			a.NoColor = true
+			i++
+		case "allow-host-change":
+			a.AllowHostChange = true
+			i++
+		case "debug":
+			a.Debug = true
 			i++
 		default:
 			return args[i:]
@@ -253,6 +262,23 @@ func (a *App) configure(p *Parsed, ownsTimeout bool) error {
 	}
 	old := a.Cfg
 	a.Cfg = resolveConfig(url, token, prof)
+	if p.Bool("allow-host-change") {
+		a.AllowHostChange = true
+	}
+	if p.Bool("debug") {
+		a.Debug = true
+	}
+	if a.Cfg.HostMismatch {
+		if a.AllowHostChange {
+			a.Cfg.Token = a.Cfg.ProfileToken
+			a.Cfg.HostMismatch = false
+		} else if !a.allowHostMismatch {
+			if a.Cfg.ProfileURL == "" {
+				return usageErr(fmt.Sprintf("refusing to send saved API key from unpinned profile %q to %s (no URL saved in profile); pass --token / WEAVE_TOKEN or --allow-host-change", a.Cfg.Profile, a.Cfg.URL))
+			}
+			return usageErr(fmt.Sprintf("refusing to send saved API key for %s to %s; pass --token / WEAVE_TOKEN or --allow-host-change", a.Cfg.ProfileURL, a.Cfg.URL))
+		}
+	}
 	if old.URL != a.Cfg.URL {
 		a.catalog, a.self, a.candCache = nil, nil, nil
 	}

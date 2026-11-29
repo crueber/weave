@@ -101,7 +101,7 @@ func hookStage(stage string) error {
 
 func registerTemplateApplyOp() {
 	ops.Register(ops.Op{Name: "board.template.apply", Summary: "Apply a built-in or published template to an existing board (board manager): adds the template's columns on the left, moves every card into its first open column (closed cards stay closed), removes the old, now empty columns (removeOldColumns=false keeps them), adds missing labels, label groups and custom-field groups (never replaces), optionally the board settings and sample cards. dryRun previews; confirm=true applies. No automatic undo",
-		Method: "POST", Path: "/boards/{id}/template/apply", UI: ui("POST", "/boards/{id}/template/apply")}, templateApply)
+		Method: "POST", Path: "/boards/{id}/template/apply", Destructive: true, UI: ui("POST", "/boards/{id}/template/apply")}, templateApply)
 }
 
 func labelKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

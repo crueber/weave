@@ -2,15 +2,21 @@ package admin_test
 
 import (
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/crueber/weave/internal/config"
-	_ "github.com/crueber/weave/internal/domain/admin"
+	"github.com/crueber/weave/internal/domain/admin"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/testutil"
+	"github.com/crueber/weave/internal/web"
+
+	_ "github.com/crueber/weave/internal/all"
 )
 
 func call(t *testing.T, e *ops.Env, name string) any {
@@ -23,8 +29,8 @@ func call(t *testing.T, e *ops.Env, name string) any {
 }
 
 func TestSystemOps(t *testing.T) {
-	admin := &ops.Principal{UserID: "a", Role: "admin"}
-	e := testutil.Env(t, admin)
+	adm := &ops.Principal{UserID: "a", Role: "admin"}
+	e := testutil.Env(t, adm)
 	dir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(dir, "files"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "files", "x"), make([]byte, 100), 0o644)
@@ -36,7 +42,17 @@ func TestSystemOps(t *testing.T) {
 	if reflect.ValueOf(st).FieldByName("FilesBytes").Int() != 100 {
 		t.Fatalf("storage = %+v", st)
 	}
-	call(t, e, "admin.stats")
+	stats := call(t, e, "admin.stats").(admin.StatsOut)
+	if stats.WebhookQueue.Queued < 0 || stats.WebhookQueue.PendingRetries < 0 {
+		t.Fatalf("unexpected negative webhook queue stats: %+v", stats.WebhookQueue)
+	}
+	mux := http.NewServeMux()
+	web.Mount(mux, func(r *http.Request) *ops.Env { c := *e; c.Ctx = r.Context(); c.Req = r; return &c })
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/admin", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Webhook queue") {
+		t.Fatalf("GET /admin: status=%d body missing Webhook queue", rec.Code)
+	}
 
 	bk := call(t, e, "admin.backup").(*ops.Stream)
 	if bk.Reader == nil {

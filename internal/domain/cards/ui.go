@@ -13,6 +13,7 @@ import (
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/config"
+	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/web"
@@ -37,11 +38,12 @@ func init() {
 		},
 		"cards_done": func(b *bool) bool { return b != nil && *b },
 		"cards_overdue": func(s *string) bool {
-			if s == nil {
+			if s == nil || strings.TrimSpace(*s) == "" {
 				return false
 			}
-			t, err := parseTime(*s)
-			return err == nil && t.Before(time.Now())
+			loc := auth.DefaultLocation()
+			day := localDayOf(*s, loc)
+			return day != "" && day < localToday(calNow(), loc)
 		},
 		"cards_when": func(s any) string {
 			var v string
@@ -399,6 +401,15 @@ func buildModal(c *web.Ctx, id, mode string, locker *EditHolder) (modalData, err
 	if el, err := ops.Typed[EditListOut](c.Env, "card.edit.list", IDIn{id}); err == nil {
 		d.Editors = el.Editors
 	}
+	if a, err := authz.CardAccessFor(c.Env, id, d.Card.BoardID); err == nil && !isCardMember(c.Env, a) {
+		d.Opts.CardMembers = redactPublicUserOpts(c.Env, d.Opts.CardMembers)
+		d.Opts.Members = redactPublicUserOpts(c.Env, d.Opts.Members)
+		d.Editors = redactPublicEditors(c.Env, d.Editors)
+		if d.Locker != nil {
+			redacted := redactPublicEditors(c.Env, []EditHolder{*d.Locker})
+			d.Locker = &redacted[0]
+		}
+	}
 	// links are built from the configured public URL, never from the client-controlled Host header
 	if cfg, _ := c.Env.Svc["config"].(config.Config); strings.TrimSpace(cfg.BaseURL) != "" {
 		d.Origin = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
@@ -495,41 +506,93 @@ func inboxCount(c *web.Ctx, b boards.Board) int {
 	return n
 }
 
+type calChip struct {
+	CalendarCard
+	Tip calTiming
+}
+
 type calDay struct {
 	Date    string
 	Num     int
 	InMonth bool
 	Today   bool
-	Cards   []CalendarCard
+	Cards   []calChip
 }
 
 func uiCalendar(c *web.Ctx) error {
 	board := c.R.PathValue("id")
-	out, err := ops.Typed[CalendarOut](c.Env, "card.calendar", CalendarIn{BoardID: board, Month: c.R.URL.Query().Get("month")})
+	if err := authz.RequireBoard(c.Env, board, authz.View); err != nil {
+		return err
+	}
+	cr, err := boards.BoardCrumb(c.R.Context(), c.Env.DB, board)
+	if err != nil {
+		return err
+	}
+	loc := viewerLocation(c.Env, false)
+	today := localToday(calNow(), loc)
+	col := ""
+	if cr.Board.Color != nil {
+		col = *cr.Board.Color
+	}
+	if c.R.URL.Query().Get("view") == "day" {
+		dayDate, err := time.Parse("2006-01-02", strings.TrimSpace(c.R.URL.Query().Get("date")))
+		if err != nil {
+			dayDate, _ = time.Parse("2006-01-02", today)
+		}
+		dayStr := dayDate.Format("2006-01-02")
+		nextDayStr := dayDate.AddDate(0, 0, 1).Format("2006-01-02")
+		prevDayStr := dayDate.AddDate(0, 0, -1).Format("2006-01-02")
+		bmeta := map[string]projBoardMeta{board: {ID: board, Name: cr.Board.Name, Color: col}}
+		items, total, truncated, err := loadProjectDayCards(c.Env, []string{board}, bmeta, dayStr, loc, today, false)
+		if err != nil {
+			return err
+		}
+		return c.Render("cards_calendar.html", map[string]any{
+			"Board": cr.Board, "ProjectName": cr.ProjectName, "BoardID": board, "View": "day",
+			"Date": dayStr, "DayTitle": dayDate.Format("Monday, January 2, 2006"), "Month": dayDate.Format("2006-01"),
+			"PrevDay": prevDayStr, "NextDay": nextDayStr, "TodayDate": today,
+			"DayItems": items, "Total": total, "Shown": len(items), "Truncated": truncated, "Inbox": inboxCount(c, cr.Board),
+		})
+	}
+	out, err := loadProjectCalendar(c.Env, "", cr.ProjectName,
+		[]projBoardMeta{{ID: board, Name: cr.Board.Name, Color: col, CanEdit: authz.BoardLevel(c.Env, board) >= authz.Edit}},
+		[]string{board}, strings.TrimSpace(c.R.URL.Query().Get("month")), loc)
 	if err != nil {
 		return err
 	}
 	first, _ := time.Parse("2006-01", out.Month)
 	from, _ := time.Parse("2006-01-02", out.From)
 	to, _ := time.Parse("2006-01-02", out.To)
-	byDay := map[string][]CalendarCard{}
-	for _, cd := range out.Cards {
-		day := strings.SplitN(cd.CalendarDate, "T", 2)[0]
-		byDay[day] = append(byDay[day], cd)
+	toCalChip := func(p ProjectCalCard) calChip {
+		return calChip{
+			CalendarCard: CalendarCard{
+				ID: p.ID, Name: p.Name, DueDate: p.DueDate, ClosedAt: p.ClosedAt, CalendarDate: p.CalendarDate,
+				IsDueCompleted: p.IsDueCompleted, IsClosed: p.IsClosed, IsArchived: p.IsArchived, ListID: p.ListID, Colors: p.Colors,
+			},
+			Tip: buildCalTiming(p.IsClosed, p.IsArchived, p.DueDate, p.ClosedAt, today, loc, "", p.Name),
+		}
 	}
-	today := time.Now().UTC().Format("2006-01-02")
+	byDay := map[string][]calChip{}
+	for _, cd := range out.Cards {
+		day := localDayOf(cd.CalendarDate, loc)
+		byDay[day] = append(byDay[day], toCalChip(cd))
+	}
 	var days []calDay
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 		k := d.Format("2006-01-02")
 		days = append(days, calDay{Date: k, Num: d.Day(), InMonth: d.Month() == first.Month(), Today: k == today, Cards: byDay[k]})
 	}
-	cr, err := boards.BoardCrumb(c.R.Context(), c.Env.DB, board)
-	if err != nil {
-		return err
+	unsched := make([]calChip, 0, min(len(out.Unscheduled), 50))
+	for _, cd := range out.Unscheduled {
+		if len(unsched) >= 50 {
+			break
+		}
+		unsched = append(unsched, toCalChip(cd))
 	}
 	return c.Render("cards_calendar.html", map[string]any{
-		"Board": cr.Board, "ProjectName": cr.ProjectName, "BoardID": board, "Title": first.Format("January 2006"), "Prev": first.AddDate(0, -1, 0).Format("2006-01"), "Next": first.AddDate(0, 1, 0).Format("2006-01"),
-		"Weekdays": []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}, "Days": days, "Unscheduled": out.Unscheduled,
+		"Board": cr.Board, "ProjectName": cr.ProjectName, "BoardID": board, "View": "month", "TodayDate": today,
+		"Title": first.Format("January 2006"), "Prev": first.AddDate(0, -1, 0).Format("2006-01"), "Next": first.AddDate(0, 1, 0).Format("2006-01"),
+		"Weekdays": []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}, "Days": days, "Unscheduled": unsched,
 		"Inbox": inboxCount(c, cr.Board),
 	})
 }

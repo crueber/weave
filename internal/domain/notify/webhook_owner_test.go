@@ -430,3 +430,143 @@ func TestBoardWebhookCap(t *testing.T) {
 		t.Fatalf("cap off: %v", err)
 	}
 }
+
+func TestWebhookVisibilityAndErrorRedaction(t *testing.T) {
+	w := hookSeed(t)
+	fakeNet(t, nil)
+
+	// Admin creates a global webhook, a project webhook, and a board webhook on b1 (admin manages p1)
+	// pointing at a closed loopback port (allowed for admin; fails with a raw transport error).
+	adminGlobal, err := ops.Typed[notify.WebhookOut](w.admin, "webhook.create", notify.WebhookCreateIn{Name: "global", URL: "http://127.0.0.1:1/g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminProj, err := ops.Typed[notify.WebhookOut](w.admin, "webhook.create", notify.WebhookCreateIn{Name: "proj", URL: "http://127.0.0.1:1/p", ProjectID: "p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminBoard, err := ops.Typed[notify.WebhookOut](w.admin, "webhook.create", notify.WebhookCreateIn{Name: "board", URL: "http://127.0.0.1:1/b", BoardID: "b1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Board manager olga sees the board webhook, never the global or project webhooks.
+	olgaList, err := ops.Typed[notify.WebhookListOut](w.olga, "webhook.list", notify.WebhookListIn{})
+	if err != nil || len(olgaList.Items) != 1 || olgaList.Items[0].ID != adminBoard.ID {
+		t.Fatalf("olga list = %+v %v, want only adminBoard", olgaList, err)
+	}
+	for _, hidden := range []string{adminGlobal.ID, adminProj.ID} {
+		for _, op := range []string{"webhook.test", "webhook.delete", "webhook.deliveries"} {
+			var arg any = &notify.IDIn{ID: hidden}
+			if op == "webhook.deliveries" {
+				arg = &notify.DeliveriesIn{ID: hidden}
+			}
+			if _, err := ops.Call(w.olga, op, arg); status(err) != 404 {
+				t.Fatalf("olga %s on %s: %v, want 404", op, hidden, err)
+			}
+		}
+		if _, err := ops.Call(w.olga, "webhook.update", &notify.WebhookUpdateIn{ID: hidden, Name: sp("x")}); status(err) != 404 {
+			t.Fatalf("olga update on %s: %v, want 404", hidden, err)
+		}
+	}
+
+	// Admin pings the admin-created board webhook: admin sees the real transport error, while
+	// non-admin board manager olga sees only GenericDeliveryError (in both deliveries and test).
+	da, err := ops.Typed[notify.DeliveryOut](w.admin, "webhook.test", notify.IDIn{ID: adminBoard.ID})
+	if err != nil || da.State != "failed" || da.Error == "" || da.Error == notify.GenericDeliveryError {
+		t.Fatalf("admin ping on adminBoard: %+v %v", da, err)
+	}
+	dl, err := ops.Typed[notify.DeliveriesOut](w.olga, "webhook.deliveries", notify.DeliveriesIn{ID: adminBoard.ID})
+	if err != nil || len(dl.Items) == 0 || dl.Items[0].Error != notify.GenericDeliveryError {
+		t.Fatalf("olga deliveries error should be redacted: %+v %v", dl, err)
+	}
+	do, err := ops.Typed[notify.DeliveryOut](w.olga, "webhook.test", notify.IDIn{ID: adminBoard.ID})
+	if err != nil || do.State != "failed" || do.Error != notify.GenericDeliveryError {
+		t.Fatalf("olga test error should be redacted: %+v %v", do, err)
+	}
+
+	// Editing the admin-created board webhook as non-admin olga enforces strict destination policy,
+	// so keeping http://127.0.0.1:1/b is rejected with 422.
+	if _, err := ops.Call(w.olga, "webhook.update", &notify.WebhookUpdateIn{ID: adminBoard.ID, Name: sp("renamed")}); status(err) != 422 {
+		t.Fatalf("olga editing loopback admin board webhook: %v, want 422", err)
+	}
+}
+
+func TestWebhookURLCredentialMasking(t *testing.T) {
+	w := hookSeed(t)
+	fakeNet(t, nil)
+
+	// Add a second non-admin board owner (bob) on b1 so two non-admin managers exist.
+	x(t, w.admin, `UPDATE board_memberships SET role='owner' WHERE board_id='b1' AND user_id='bob'`)
+
+	rawURL := "https://alice:s3cr3t@good.test/hook?token=tok1&API_KEY=k2&secret=s3&password=p4&pass=p5&auth=a6&sig=sg7&signature=sg8&apikey=k9&access_token=at10&key=k11&keep=visible"
+	wantMasked := "https://***@good.test/hook?token=***&API_KEY=***&secret=***&password=***&pass=***&auth=***&sig=***&signature=***&apikey=***&access_token=***&key=***&keep=visible"
+
+	created, err := ops.Typed[notify.WebhookOut](w.olga, "webhook.create", notify.WebhookCreateIn{
+		Name: "creds", URL: rawURL, BoardID: "b1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Creator sees the full URL.
+	if created.URL != rawURL {
+		t.Fatalf("creator create URL = %q, want %q", created.URL, rawURL)
+	}
+	olgaList, err := ops.Typed[notify.WebhookListOut](w.olga, "webhook.list", notify.WebhookListIn{BoardID: "b1"})
+	if err != nil || len(olgaList.Items) != 1 || olgaList.Items[0].URL != rawURL {
+		t.Fatalf("creator list URL = %+v %v, want %q", olgaList, err, rawURL)
+	}
+
+	// System admin managing the board sees the full URL.
+	adminList, err := ops.Typed[notify.WebhookListOut](w.admin, "webhook.list", notify.WebhookListIn{BoardID: "b1"})
+	if err != nil || len(adminList.Items) != 1 || adminList.Items[0].URL != rawURL {
+		t.Fatalf("admin list URL = %+v %v, want %q", adminList, err, rawURL)
+	}
+
+	// Non-creator non-admin board manager (bob) sees masked userinfo and sensitive query params.
+	bobList, err := ops.Typed[notify.WebhookListOut](w.bob, "webhook.list", notify.WebhookListIn{BoardID: "b1"})
+	if err != nil || len(bobList.Items) != 1 {
+		t.Fatalf("bob list = %+v %v", bobList, err)
+	}
+	if bobList.Items[0].URL != wantMasked {
+		t.Fatalf("bob list URL = %q, want %q", bobList.Items[0].URL, wantMasked)
+	}
+	for _, secret := range []string{"alice", "s3cr3t", "tok1", "k2", "s3", "p4", "p5", "a6", "sg7", "sg8", "k9", "at10", "k11"} {
+		if strings.Contains(bobList.Items[0].URL, secret) {
+			t.Fatalf("masked webhook URL leaked %q: %q", secret, bobList.Items[0].URL)
+		}
+	}
+
+	// Non-creator submitting the masked URL back (or any '***' URL) is rejected with 422, leaving stored URL intact.
+	if _, err := ops.Call(w.bob, "webhook.update", &notify.WebhookUpdateIn{
+		ID: created.ID, Name: sp("renamed"), URL: sp(wantMasked),
+	}); status(err) != 422 {
+		t.Fatalf("bob update with masked URL: want 422, got %v", err)
+	}
+	// Non-creator updating non-URL fields with blank/omitted URL preserves the stored URL and creator.
+	upd, err := ops.Typed[notify.WebhookOut](w.bob, "webhook.update", notify.WebhookUpdateIn{
+		ID: created.ID, Name: sp("renamed"), URL: sp(""),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upd.URL != wantMasked || !upd.URLMasked || !upd.HasCredentials {
+		t.Fatalf("bob update URL = %+v, want masked=%q", upd, wantMasked)
+	}
+	var stored, storedCreator string
+	if err := w.admin.DB.QueryRow(`SELECT url, COALESCE(created_by,'') FROM webhooks WHERE id=?`, created.ID).Scan(&stored, &storedCreator); err != nil {
+		t.Fatal(err)
+	}
+	if stored != rawURL || storedCreator != "olga" {
+		t.Fatalf("stored after non-creator blank-URL update = (%q, %q), want (%q, olga)", stored, storedCreator, rawURL)
+	}
+
+	// Delete returns masked URL to non-creator.
+	del, err := ops.Typed[notify.WebhookOut](w.bob, "webhook.delete", notify.IDIn{ID: created.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if del.URL != wantMasked {
+		t.Fatalf("bob delete URL = %q, want %q", del.URL, wantMasked)
+	}
+}

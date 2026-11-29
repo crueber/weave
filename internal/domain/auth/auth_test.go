@@ -7,6 +7,8 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -176,12 +178,25 @@ func TestUsersRules(t *testing.T) {
 	// prefs
 	th, ed, to := "dark", "markdown", 30
 	b := true
-	p := call[*User](t, me, "user.preferences.update", PrefsIn{ID: "me", Theme: &th, DefaultEditorMode: &ed, AutoLogoutMinutes: &to, SubscribeOwnCards: &b})
-	if *p.Theme != "dark" || p.DefaultEditorMode != "markdown" || *p.AutoLogoutMinutes != 30 || !p.SubscribeOwnCards {
+	tz, toastSec := "America/Chicago", 15
+	p := call[*User](t, me, "user.preferences.update", PrefsIn{ID: "me", Theme: &th, DefaultEditorMode: &ed, AutoLogoutMinutes: &to, SubscribeOwnCards: &b, Timezone: &tz, LiveToastSeconds: &toastSec})
+	if *p.Theme != "dark" || p.DefaultEditorMode != "markdown" || *p.AutoLogoutMinutes != 30 || !p.SubscribeOwnCards || p.Timezone != "America/Chicago" || p.LiveToastSeconds != 15 {
 		t.Fatalf("prefs %+v", p)
+	}
+	if loc := UserLocation(me.Ctx, me.DB, up.UserID); loc.String() != "America/Chicago" {
+		t.Fatalf("UserLocation = %s, want America/Chicago", loc)
+	}
+	if got := UserLiveToastSeconds(me.Ctx, me.DB, up.UserID); got != 15 {
+		t.Fatalf("UserLiveToastSeconds = %d, want 15", got)
 	}
 	bad := "neon"
 	wantErr(t, me, "user.preferences.update", PrefsIn{ID: "me", Theme: &bad}, 422)
+	badTZ := "Mars/Olympus"
+	wantErr(t, me, "user.preferences.update", PrefsIn{ID: "me", Timezone: &badTZ}, 422)
+	badSec := 2
+	wantErr(t, me, "user.preferences.update", PrefsIn{ID: "me", LiveToastSeconds: &badSec}, 422)
+	badSecHi := 61
+	wantErr(t, me, "user.preferences.update", PrefsIn{ID: "me", LiveToastSeconds: &badSecHi}, 422)
 	// last admin guards
 	self := admin.User.UserID
 	wantErr(t, admin, "user.deactivate", IDIn{ID: self}, 409)
@@ -219,6 +234,57 @@ func TestAvatar(t *testing.T) {
 	wantErr(t, as, "user.avatar.update", AvatarIn{ID: "me", File: &ops.File{Name: "x.txt", Data: []byte("not an image")}}, 422)
 	call[*User](t, as, "user.avatar.delete", IDIn{ID: "me"})
 	wantErr(t, as, "user.avatar.get", IDIn{ID: u.UserID}, 404)
+}
+
+func TestAvatarPathTraversal(t *testing.T) {
+	e := newEnv(t)
+	admin := mkUser(t, e, "root@x.io", "admin")
+	adminEnv := testutil.As(e, admin)
+
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	pngData := buf.Bytes()
+
+	dataRoot := dataDir(e)
+	avatarsDir := filepath.Join(dataRoot, "files", "avatars")
+	assertNoEscapedFiles := func(t *testing.T) {
+		t.Helper()
+		_ = filepath.WalkDir(dataRoot, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			rel, rerr := filepath.Rel(avatarsDir, p)
+			if rerr != nil || strings.HasPrefix(rel, "..") {
+				t.Fatalf("unexpected file written outside avatars dir: %s", p)
+			}
+			return nil
+		})
+	}
+
+	// 1. Admin attempts traversal against a non-existent traversal ID: must return 404 and write nothing.
+	wantErr(t, adminEnv, "user.avatar.update", AvatarIn{ID: "../../escape", File: &ops.File{Name: "a.png", Data: pngData}}, 404)
+	assertNoEscapedFiles(t)
+
+	// 2. Crafted self principal with traversal ID (not in DB): must return 404 and write nothing.
+	crafted := testutil.As(e, &ops.Principal{UserID: "../../escape", Role: "boardUser", Name: "evil"})
+	wantErr(t, crafted, "user.avatar.update", AvatarIn{ID: "me", File: &ops.File{Name: "a.png", Data: pngData}}, 404)
+	assertNoEscapedFiles(t)
+
+	// 3. Even if a malformed ID somehow existed in SQLite, canonical ID validation blocks any write.
+	if _, err := e.DB.Exec(`INSERT INTO users(id,email,name,role,created_at) VALUES('../../escape','evil@x.io','Evil','boardUser',?)`, db.Now()); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, crafted, "user.avatar.update", AvatarIn{ID: "me", File: &ops.File{Name: "a.png", Data: pngData}}, 422)
+	wantErr(t, adminEnv, "user.avatar.update", AvatarIn{ID: "../../escape", File: &ops.File{Name: "a.png", Data: pngData}}, 422)
+	assertNoEscapedFiles(t)
+
+	// 4. avatarPath itself rejects traversal names.
+	for _, bad := range []string{"", ".", "..", "../escape.png", "sub/file.png", `sub\file.png`, "a..b.png"} {
+		if _, err := avatarPath(avatarsDir, bad); err == nil {
+			t.Errorf("avatarPath accepted unsafe name %q", bad)
+		}
+	}
 }
 
 func TestGroups(t *testing.T) {

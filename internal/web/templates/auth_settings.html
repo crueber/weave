@@ -55,6 +55,14 @@
       <input id="as-phone" name="phone" value="{{deref $u.Phone}}" autocomplete="tel"></div>
     <div class="bs-row bs-row-stack"><span class="bs-text"><b><label for="as-org">Organization</label></b><small>Optional.</small></span>
       <input id="as-org" name="organization" value="{{deref $u.Organization}}" autocomplete="organization"></div>
+    <div class="bs-row bs-row-stack"><span class="bs-text"><b id="as-pub-mode-l">Public display</b><small id="as-pub-mode-h">How your name and avatar appear on publicly shared projects and boards. Your email address is never shown publicly.</small></span>
+      <div class="bs-seg" role="radiogroup" aria-labelledby="as-pub-mode-l" aria-describedby="as-pub-mode-h">{{$pm := or $u.PublicNameMode "default"}}
+        <label><input type="radio" name="publicNameMode" value="default"{{if eq $pm "default"}} checked{{end}}><span>Normal name</span></label>
+        <label><input type="radio" name="publicNameMode" value="alias"{{if eq $pm "alias"}} checked{{end}}><span>Custom name</span></label>
+        <label><input type="radio" name="publicNameMode" value="anonymous"{{if eq $pm "anonymous"}} checked{{end}}><span>Anonymous</span></label>
+      </div></div>
+    <div class="bs-row bs-row-stack"><span class="bs-text"><b><label for="as-pub-name">Custom public name</label></b><small>Used on public projects and boards when <b>Custom name</b> is selected above.</small></span>
+      <input id="as-pub-name" name="publicDisplayName" value="{{$u.PublicDisplayName}}" maxlength="80" placeholder="{{$u.Name}}"></div>
     <div class="bs-row"><span class="bs-text"><b>Role</b><small>Name, email and role come from your identity provider (OIDC groups) and refresh when you sign in.</small></span><span class="bs-value"><span class="boards-badge" title="{{$u.Role}}">{{authRoleLabel $u.Role}}</span></span></div>
   </form>
   <p class="bs-hint">Changes save automatically.</p>
@@ -86,6 +94,10 @@
       <select id="as-order" name="defaultProjectsOrder">{{range $o := .Orders}}<option value="{{$o}}"{{if eq $u.DefaultProjectsOrder $o}} selected{{end}}>{{$o}}</option>{{end}}</select></div>
     <div class="bs-row bs-row-stack"><span class="bs-text"><b><label for="as-idle">Auto sign-out</label></b><small>Minutes of inactivity before you are signed out. 0 means never.</small></span>
       <input id="as-idle" type="number" min="0" name="autoLogoutMinutes" value="{{if $u.AutoLogoutMinutes}}{{$u.AutoLogoutMinutes}}{{else}}0{{end}}" class="as-narrow"></div>
+    <div class="bs-row bs-row-stack"><span class="bs-text"><b><label for="as-tz">Time zone</label></b><small>Used for calendar days, completed-card buckets, and "today" / overdue counts.</small></span>
+      <select id="as-tz" name="timezone"><option value=""{{if eq $u.Timezone ""}} selected{{end}}>Server default (auto)</option>{{range $tz := .Timezones}}<option value="{{$tz}}"{{if eq $u.Timezone $tz}} selected{{end}}>{{$tz}}</option>{{end}}</select></div>
+    <div class="bs-row bs-row-stack"><span class="bs-text"><b><label for="as-toast-sec">Project notification duration</label></b><small>How long live activity notifications stay visible on project pages before fading out.</small></span>
+      <select id="as-toast-sec" name="liveToastSeconds">{{range .LiveToastOptions}}<option value="{{.Sec}}"{{if eq $u.LiveToastSeconds .Sec}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
     {{template "bs_toggle" dict "ID" "as-sub-own" "Name" "subscribeOwnCards" "Title" "Watch cards I create" "Help" "Get notified when a card you create is moved, closed, commented on or its due date changes." "On" $u.SubscribeOwnCards}}
     {{template "bs_toggle" dict "ID" "as-sub-com" "Name" "subscribeToCardWhenCommenting" "Title" "Watch when I comment" "Help" "Watch a card automatically after you comment on it. Cards you muted stay muted." "On" $u.SubscribeToCardWhenCommenting}}
     {{template "bs_toggle" dict "ID" "as-hl" "Name" "turnOffRecentCardHighlighting" "Title" "Turn off recent-card highlighting" "Help" "Stop marking cards that changed since you last looked." "On" $u.TurnOffRecentCardHighlighting}}

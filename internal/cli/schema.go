@@ -35,8 +35,9 @@ type Op struct {
 	Fields  []Field `json:"fields"`
 	// Binary: the response is a file stream (download). MaxBytes: request body cap of upload/import
 	// ops (0 = the server default of 2 MiB). Both are absent from older servers' schemas.
-	Binary   bool  `json:"binary,omitempty"`
-	MaxBytes int64 `json:"maxBytes,omitempty"`
+	Binary      bool  `json:"binary,omitempty"`
+	Destructive bool  `json:"destructive,omitempty"`
+	MaxBytes    int64 `json:"maxBytes,omitempty"`
 }
 
 // HasFile reports whether the op takes a multipart file upload (a field with in:"file").

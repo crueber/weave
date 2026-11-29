@@ -501,8 +501,8 @@ func writeCards(e *ops.Env, tx *sql.Tx, boardID string, cards []impCard, w *writ
 		}
 		var closedAt any
 		if c.Closed {
-			if c.ClosedAt != "" {
-				closedAt = c.ClosedAt
+			if ca := normDue(c.ClosedAt); ca != "" {
+				closedAt = ca
 			} else {
 				closedAt = now
 			}
@@ -637,7 +637,7 @@ func impFromDoc(d *exportDoc) impBoard {
 		ib.Labels = append(ib.Labels, impLabel{Key: l.ID, Name: l.Name, Color: l.Color, Group: l.GroupID})
 	}
 	for _, c := range d.Cards {
-		ic := impCard{Key: c.ID, ListKey: c.ListID, Name: c.Name, Desc: c.Description, Due: c.DueDate, DueDone: c.IsDueCompleted, Closed: c.IsClosed, ClosedAt: c.ClosedAt, DueOffsetDays: c.DueOffsetDays, Pos: c.Position,
+		ic := impCard{Key: c.ID, ListKey: c.ListID, Name: c.Name, Desc: c.Description, Due: c.DueDate, DueDone: c.IsDueCompleted, Closed: c.IsClosed, ClosedAt: normDue(c.ClosedAt), DueOffsetDays: c.DueOffsetDays, Pos: c.Position,
 			LabelKeys: c.LabelIDs, MemberEmails: c.MemberEmails, Values: c.CustomValues}
 		for _, tl := range c.TaskLists {
 			x := impTaskList{Name: tl.Name, ShowOnFront: tl.ShowOnFront, HideDone: tl.HideCompleted}
@@ -834,6 +834,7 @@ func splitList(s string) []string {
 }
 
 func normDue(s string) string {
+	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
 	}
@@ -855,7 +856,9 @@ func exportBoard(e *ops.Env, in ExportIn) (*ops.Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc, err := buildExport(e.Ctx, e.DB, b, exportOpts{includeCards: true, includeActivity: true})
+	// Notification services and webhooks are intentionally excluded from board exports:
+	// their URLs/secrets are write-only credentials and must never be exported into files or templates.
+	doc, err := buildExport(e.Ctx, e.DB, b, exportOpts{includeCards: true, includeActivity: true, viewer: e})
 	if err != nil {
 		return nil, err
 	}
@@ -886,6 +889,7 @@ func exportBoard(e *ops.Env, in ExportIn) (*ops.Stream, error) {
 type exportOpts struct {
 	includeCards    bool
 	includeActivity bool
+	viewer          *ops.Env
 }
 
 func buildExport(ctx context.Context, d querier, b Board, opts exportOpts) (*exportDoc, error) {
@@ -1002,7 +1006,7 @@ func buildExport(ctx context.Context, d querier, b Board, opts exportOpts) (*exp
 		}); err != nil {
 			return nil, err
 		}
-		if opts.includeActivity {
+		if opts.includeActivity && opts.viewer != nil && authz.IsBoardMember(opts.viewer, b.ID) {
 			if err := each(`SELECT cm.card_id,u.email,'',0 FROM card_memberships cm JOIN users u ON u.id=cm.user_id JOIN card_placements p ON p.card_id=cm.card_id WHERE p.board_id=?`, func(id, a, _ string, _ bool) {
 				if i, ok := idx[id]; ok {
 					doc.Cards[i].MemberEmails = append(doc.Cards[i].MemberEmails, a)
@@ -1034,13 +1038,38 @@ func buildExport(ctx context.Context, d querier, b Board, opts exportOpts) (*exp
 		if err := tlRows.Err(); err != nil {
 			return nil, err
 		}
-		if err := each(`SELECT t.task_list_id,t.name,'',t.is_completed FROM tasks t JOIN task_lists tl ON tl.id=t.task_list_id JOIN card_placements p ON p.card_id=tl.card_id WHERE p.board_id=? ORDER BY t.position`, func(tlid, name, _ string, done bool) {
+		type linkedTaskRef struct {
+			cardIdx, tlIdx, taskIdx int
+			linkedID                string
+		}
+		var linkedRefs []linkedTaskRef
+		var linkedIDs []string
+		seenLinked := map[string]bool{}
+		if err := each(`SELECT t.task_list_id,t.name,COALESCE(t.linked_card_id,''),t.is_completed FROM tasks t JOIN task_lists tl ON tl.id=t.task_list_id JOIN card_placements p ON p.card_id=tl.card_id WHERE p.board_id=? ORDER BY t.position`, func(tlid, name, linkedID string, done bool) {
 			if p, ok := tlIdx[tlid]; ok {
 				tl := &doc.Cards[p[0]].TaskLists[p[1]]
+				if linkedID != "" {
+					linkedRefs = append(linkedRefs, linkedTaskRef{p[0], p[1], len(tl.Tasks), linkedID})
+					if !seenLinked[linkedID] {
+						seenLinked[linkedID] = true
+						linkedIDs = append(linkedIDs, linkedID)
+					}
+				}
 				tl.Tasks = append(tl.Tasks, exportTask{name, done})
 			}
 		}); err != nil {
 			return nil, err
+		}
+		if len(linkedRefs) > 0 {
+			var vis map[string]authz.CardAccess
+			if opts.viewer != nil {
+				vis = authz.CardAccesses(opts.viewer, linkedIDs, "")
+			}
+			for _, ref := range linkedRefs {
+				if a, ok := vis[ref.linkedID]; !ok || a.Level < authz.View {
+					doc.Cards[ref.cardIdx].TaskLists[ref.tlIdx].Tasks[ref.taskIdx].Name = "Linked card"
+				}
+			}
 		}
 		if opts.includeActivity {
 			if err := each(`SELECT cm.card_id,cm.text,cm.created_at,0 FROM comments cm JOIN card_placements p ON p.card_id=cm.card_id WHERE p.board_id=? ORDER BY cm.created_at`, func(id, text, at string, _ bool) {

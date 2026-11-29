@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+	_ "time/tzdata"
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
@@ -50,6 +52,10 @@ type User struct {
 	TermsAcceptedAt               *string `json:"termsAcceptedAt,omitempty"`
 	CreatedAt                     string  `json:"createdAt"`
 	IsAgent                       bool    `json:"isAgent"`
+	PublicNameMode                string  `json:"publicNameMode,omitempty" desc:"how you appear on public projects and boards: default (name & avatar) | alias (custom public display name) | anonymous (Anonymous, no avatar)"`
+	PublicDisplayName             string  `json:"publicDisplayName,omitempty" desc:"custom public display name used when publicNameMode is alias (max 80 characters)"`
+	Timezone                      string  `json:"timezone,omitempty" desc:"IANA time zone for calendar & due-date boundaries (e.g. America/Chicago); empty uses server default"`
+	LiveToastSeconds              int     `json:"liveToastSeconds,omitempty" desc:"how long project live activity notifications stay on screen in seconds (0 = default 6s; range 3-60)"`
 	avatarFile                    string
 }
 
@@ -59,7 +65,71 @@ enable_favorites_by_default,is_sso,is_deactivated,
 (SELECT COUNT(*) FROM api_keys k WHERE k.user_id=users.id),
 COALESCE((SELECT prefix FROM api_keys k WHERE k.user_id=users.id ORDER BY k.created_at DESC,k.id DESC LIMIT 1),''),presence,
 last_seen_at,terms_accepted_at,created_at,is_agent,
-(SELECT expires_at FROM api_keys k WHERE k.user_id=users.id ORDER BY k.created_at DESC,k.id DESC LIMIT 1)`
+(SELECT expires_at FROM api_keys k WHERE k.user_id=users.id ORDER BY k.created_at DESC,k.id DESC LIMIT 1),
+COALESCE(public_name_mode,'default'),COALESCE(public_display_name,''),COALESCE(timezone,''),COALESCE(live_toast_seconds,0)`
+
+// DefaultLocation returns the server's configured timezone (WEAVE_TIMEZONE env var, else time.Local, else UTC).
+func DefaultLocation() *time.Location {
+	if tz := strings.TrimSpace(os.Getenv("WEAVE_TIMEZONE")); tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return loc
+		}
+	}
+	if time.Local != nil {
+		return time.Local
+	}
+	return time.UTC
+}
+
+// UserLocation returns the viewer's configured IANA timezone, falling back to DefaultLocation().
+func UserLocation(ctx context.Context, d *db.DB, userID string) *time.Location {
+	if d != nil && userID != "" {
+		var tz string
+		if err := d.QueryRowContext(ctx, `SELECT COALESCE(timezone,'') FROM users WHERE id=?`, userID).Scan(&tz); err == nil {
+			if tz = strings.TrimSpace(tz); tz != "" {
+				if loc, err := time.LoadLocation(tz); err == nil {
+					return loc
+				}
+			}
+		}
+	}
+	return DefaultLocation()
+}
+
+// UserLiveToastSeconds returns the user's configured live project notification dwell duration in seconds
+// (0 means default 6s; non-zero values are clamped to 3..60).
+func UserLiveToastSeconds(ctx context.Context, d *db.DB, userID string) int {
+	if d == nil || userID == "" {
+		return 0
+	}
+	var sec int
+	if err := d.QueryRowContext(ctx, `SELECT COALESCE(live_toast_seconds,0) FROM users WHERE id=?`, userID).Scan(&sec); err != nil {
+		return 0
+	}
+	if sec < 3 {
+		return 0
+	}
+	if sec > 60 {
+		return 60
+	}
+	return sec
+}
+
+// PublicIdentity returns the display name and whether the user chose to appear anonymous on public pages.
+func PublicIdentity(name, mode, displayName string) (shown string, anonymous bool) {
+	switch mode {
+	case "anonymous":
+		return "Anonymous", true
+	case "alias":
+		if s := strings.TrimSpace(displayName); s != "" {
+			return s, false
+		}
+	}
+	if strings.TrimSpace(name) == "" {
+		return "Member", false
+	}
+	return name, false
+}
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -69,9 +139,12 @@ func scanUser(r rowScanner) (*User, error) {
 	err := r.Scan(&u.ID, &u.Email, &u.Username, &u.Name, &u.Role, &u.avatarFile, &u.Phone, &u.Organization, &u.Language, &u.Theme, &u.CardDensity, &u.ColourBlindMode,
 		&u.AutoLogoutMinutes, &u.DefaultEditorMode, &u.DefaultHomeView, &u.DefaultProjectsOrder, &u.SubscribeOwnCards, &u.SubscribeToCardWhenCommenting,
 		&u.TurnOffRecentCardHighlighting, &u.EnableFavoritesByDefault, &u.IsSSO, &u.IsDeactivated, &u.APIKeyCount, &u.APIKeyPrefix,
-		&u.Presence, &lastSeen, &u.TermsAcceptedAt, &u.CreatedAt, &u.IsAgent, &u.APIKeyExpiresAt)
+		&u.Presence, &lastSeen, &u.TermsAcceptedAt, &u.CreatedAt, &u.IsAgent, &u.APIKeyExpiresAt, &u.PublicNameMode, &u.PublicDisplayName, &u.Timezone, &u.LiveToastSeconds)
 	if err != nil {
 		return nil, err
+	}
+	if u.PublicNameMode == "" {
+		u.PublicNameMode = "default"
 	}
 	u.HasAPIKey = u.APIKeyCount > 0
 	u.APIKeyExpired = keyExpired(u.APIKeyExpiresAt)
@@ -188,9 +261,11 @@ type ListIn struct {
 	IncludeDeactivated bool   `query:"includeDeactivated" desc:"admin only: include deactivated accounts"`
 }
 type UpdateIn struct {
-	ID           string  `path:"id" desc:"user id, or \"me\""`
-	Phone        *string `json:"phone"`
-	Organization *string `json:"organization"`
+	ID                string  `path:"id" desc:"user id, or \"me\""`
+	Phone             *string `json:"phone"`
+	Organization      *string `json:"organization"`
+	PublicNameMode    *string `json:"publicNameMode" desc:"default | alias | anonymous"`
+	PublicDisplayName *string `json:"publicDisplayName" desc:"custom name shown on public projects and boards when publicNameMode is alias (max 80)"`
 }
 type PrefsIn struct {
 	ID                            string  `path:"id" desc:"user id, or \"me\""`
@@ -206,6 +281,8 @@ type PrefsIn struct {
 	SubscribeToCardWhenCommenting *bool   `json:"subscribeToCardWhenCommenting"`
 	TurnOffRecentCardHighlighting *bool   `json:"turnOffRecentCardHighlighting"`
 	EnableFavoritesByDefault      *bool   `json:"enableFavoritesByDefault"`
+	Timezone                      *string `json:"timezone" desc:"IANA timezone name (e.g. America/Chicago); empty uses server default"`
+	LiveToastSeconds              *int    `json:"liveToastSeconds" desc:"project live notification display seconds (0 = default 6s, or 3-60)"`
 }
 type AvatarIn struct {
 	ID   string    `path:"id" desc:"user id, or \"me\""`
@@ -294,11 +371,23 @@ func init() {
 			return redact(e, u), nil
 		})
 
-	ops.Register(ops.Op{Name: "user.update", Summary: "Update profile fields (phone, organization); name, email and role are managed by the identity provider", Method: "PATCH", Path: "/users/{id}", UI: "POST /ui/settings/profile (self) and POST /ui/admin/users/{id} (admin)"},
+	ops.Register(ops.Op{Name: "user.update", Summary: "Update profile fields (phone, organization, public display privacy); name, email and role are managed by the identity provider", Method: "PATCH", Path: "/users/{id}", UI: "POST /ui/settings/profile (self) and POST /ui/admin/users/{id} (admin)"},
 		func(e *ops.Env, in UpdateIn) (*User, error) {
 			id, err := resolve(e, in.ID, false)
 			if err != nil {
 				return nil, err
+			}
+			if in.PublicNameMode != nil {
+				switch *in.PublicNameMode {
+				case "default", "alias", "anonymous":
+				default:
+					return nil, ops.Invalid("publicNameMode must be default, alias or anonymous")
+				}
+			}
+			if in.PublicDisplayName != nil {
+				if err := ops.CheckLen("publicDisplayName", strings.TrimSpace(*in.PublicDisplayName), 80); err != nil {
+					return nil, err
+				}
 			}
 			var sets []string
 			var args []any
@@ -309,6 +398,14 @@ func init() {
 			if in.Organization != nil {
 				sets = append(sets, "organization=?")
 				args = append(args, ptrEmpty(in.Organization))
+			}
+			if in.PublicNameMode != nil {
+				sets = append(sets, "public_name_mode=?")
+				args = append(args, *in.PublicNameMode)
+			}
+			if in.PublicDisplayName != nil {
+				sets = append(sets, "public_display_name=?")
+				args = append(args, strings.TrimSpace(*in.PublicDisplayName))
 			}
 			if len(sets) > 0 {
 				sets = append(sets, "updated_at=?")
@@ -343,6 +440,20 @@ func init() {
 			}
 			if in.AutoLogoutMinutes != nil && (*in.AutoLogoutMinutes < 0 || *in.AutoLogoutMinutes > 525600) {
 				return nil, ops.Invalid("autoLogoutMinutes out of range")
+			}
+			if in.LiveToastSeconds != nil && *in.LiveToastSeconds != 0 && (*in.LiveToastSeconds < 3 || *in.LiveToastSeconds > 60) {
+				return nil, ops.Invalid("liveToastSeconds must be 0 (default) or between 3 and 60")
+			}
+			if in.Timezone != nil {
+				tz := strings.TrimSpace(*in.Timezone)
+				if tz != "" {
+					if len(tz) > 64 || strings.EqualFold(tz, "Local") {
+						return nil, ops.Invalid("invalid timezone")
+					}
+					if _, err := time.LoadLocation(tz); err != nil {
+						return nil, ops.Invalid("unknown IANA timezone: " + tz)
+					}
+				}
 			}
 			sets, args := []string{}, []any{}
 			add := func(col string, v any) { sets = append(sets, col+"=?"); args = append(args, v) }
@@ -386,6 +497,12 @@ func init() {
 			if in.EnableFavoritesByDefault != nil {
 				add("enable_favorites_by_default", b2i(*in.EnableFavoritesByDefault))
 			}
+			if in.Timezone != nil {
+				add("timezone", strings.TrimSpace(*in.Timezone))
+			}
+			if in.LiveToastSeconds != nil {
+				add("live_toast_seconds", *in.LiveToastSeconds)
+			}
 			if len(sets) > 0 {
 				add("updated_at", db.Now())
 				args = append(args, id)
@@ -403,6 +520,17 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
+			var canonID string
+			if err := e.DB.QueryRowContext(e.Ctx, `SELECT id FROM users WHERE id=? AND deleted_at IS NULL`, id).Scan(&canonID); err != nil {
+				if db.IsNoRows(err) {
+					return nil, ops.NotFound("user")
+				}
+				return nil, err
+			}
+			if !safeAvatarID(canonID) {
+				return nil, ops.Invalid("invalid user id")
+			}
+			id = canonID
 			if in.File == nil {
 				return nil, ops.Invalid("file is required")
 			}
@@ -415,7 +543,11 @@ func init() {
 				return nil, err
 			}
 			name := id + "-" + db.Token(4) + ".png"
-			if err := os.WriteFile(filepath.Join(dir, name), png, 0o644); err != nil {
+			dest, err := avatarPath(dir, name)
+			if err != nil {
+				return nil, ops.Invalid("invalid avatar path")
+			}
+			if err := os.WriteFile(dest, png, 0o644); err != nil {
 				return nil, err
 			}
 			var oldFile string
@@ -430,7 +562,7 @@ func init() {
 				return err
 			})
 			if err != nil {
-				_ = os.Remove(filepath.Join(dir, name))
+				_ = os.Remove(dest)
 				return nil, err
 			}
 			removeAvatarFilename(e, oldFile)
@@ -472,14 +604,25 @@ func init() {
 			if e.DB.QueryRowContext(e.Ctx, `SELECT COALESCE(avatar,'') FROM users WHERE id=? AND deleted_at IS NULL`, in.ID).Scan(&f) != nil || f == "" {
 				return nil, ops.NotFound("avatar")
 			}
-			b, err := os.ReadFile(filepath.Join(dataDir(e), "files", "avatars", filepath.Base(f)))
+			base := filepath.Base(f)
+			dest, err := avatarPath(filepath.Join(dataDir(e), "files", "avatars"), base)
 			if err != nil {
 				return nil, ops.NotFound("avatar")
 			}
-			return &ops.Stream{Name: f, ContentType: "image/png", Data: b}, nil
+			b, err := os.ReadFile(dest)
+			if err != nil {
+				return nil, ops.NotFound("avatar")
+			}
+			return &ops.Stream{Name: base, ContentType: "image/png", Data: b}, nil
 		})
 
-	ops.Register(ops.Op{Name: "user.deactivate", Summary: "Deactivate a user (blocks login, revokes sessions and API key access)", Method: "POST", Path: "/users/{id}/deactivate", Auth: ops.AuthAdmin, UI: "POST /ui/admin/users/{id}/deactivate"},
+	// Deactivation is a reversible account pause: active sessions are deleted and
+	// authenticate() rejects API keys while is_deactivated=1, but API key rows are
+	// intentionally preserved so user.activate restores access without re-minting
+	// (see TestDeactivatedUsersKeysStop). For permanent credential revocation
+	// (offboarding or identity handover), use apikey.revoke (all=true), user.relink,
+	// or user.delete.
+	ops.Register(ops.Op{Name: "user.deactivate", Summary: "Deactivate a user (reversible pause: ends sessions and blocks login and API key auth while deactivated; keys are preserved for user.activate — use apikey.revoke or user.relink to permanently revoke keys)", Method: "POST", Path: "/users/{id}/deactivate", Auth: ops.AuthAdmin, Destructive: true, UI: "POST /ui/admin/users/{id}/deactivate"},
 		func(e *ops.Env, in IDIn) (*User, error) {
 			u, err := loadUser(e, in.ID)
 			if err != nil {
@@ -488,10 +631,11 @@ func init() {
 			if u.ID == e.User.UserID {
 				return nil, ops.Conflict("you cannot deactivate yourself")
 			}
+			var au AuditEntry
 			err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-				var role string
+				var name, email, role string
 				var isAgent bool
-				if err := tx.QueryRowContext(e.Ctx, `SELECT role,is_agent FROM users WHERE id=? AND deleted_at IS NULL`, u.ID).Scan(&role, &isAgent); err != nil {
+				if err := tx.QueryRowContext(e.Ctx, `SELECT name,email,role,is_agent FROM users WHERE id=? AND deleted_at IS NULL`, u.ID).Scan(&name, &email, &role, &isAgent); err != nil {
 					if db.IsNoRows(err) {
 						return ops.NotFound("user")
 					}
@@ -503,25 +647,60 @@ func init() {
 				if _, err := tx.ExecContext(e.Ctx, `UPDATE users SET is_deactivated=1,presence='offline',updated_at=? WHERE id=?`, db.Now(), u.ID); err != nil {
 					return err
 				}
-				_, err := tx.ExecContext(e.Ctx, `DELETE FROM sessions WHERE user_id=?`, u.ID)
-				return err
+				r, err := tx.ExecContext(e.Ctx, `DELETE FROM sessions WHERE user_id=?`, u.ID)
+				if err != nil {
+					return err
+				}
+				n, _ := r.RowsAffected()
+				kind := "user"
+				if isAgent {
+					kind = "agent"
+				}
+				au = AuditEntry{Action: AuditUserDeactivate, TargetKind: kind, TargetID: u.ID, TargetName: name, TargetEmail: email,
+					Details: map[string]any{"sessionsEnded": n}, Source: auditSource(e)}
+				auditActor(e.Ctx, tx, e.User, &au)
+				return writeAudit(e.Ctx, tx, &au)
 			})
 			if err != nil {
 				return nil, err
 			}
+			logAudit(au)
 			publish(e, "user.updated", u.ID)
 			return loadUser(e, u.ID)
 		})
 
-	ops.Register(ops.Op{Name: "user.activate", Summary: "Re-activate a deactivated user", Method: "POST", Path: "/users/{id}/activate", Auth: ops.AuthAdmin, UI: "POST /ui/admin/users/{id}/activate"},
+	ops.Register(ops.Op{Name: "user.activate", Summary: "Re-activate a deactivated user", Method: "POST", Path: "/users/{id}/activate", Auth: ops.AuthAdmin, Destructive: true, UI: "POST /ui/admin/users/{id}/activate"},
 		func(e *ops.Env, in IDIn) (*User, error) {
 			u, err := loadUser(e, in.ID)
 			if err != nil {
 				return nil, err
 			}
-			if _, err := e.DB.ExecContext(e.Ctx, `UPDATE users SET is_deactivated=0,updated_at=? WHERE id=?`, db.Now(), u.ID); err != nil {
+			var au AuditEntry
+			err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+				var name, email string
+				var isAgent bool
+				if err := tx.QueryRowContext(e.Ctx, `SELECT name,email,is_agent FROM users WHERE id=? AND deleted_at IS NULL`, u.ID).Scan(&name, &email, &isAgent); err != nil {
+					if db.IsNoRows(err) {
+						return ops.NotFound("user")
+					}
+					return err
+				}
+				if _, err := tx.ExecContext(e.Ctx, `UPDATE users SET is_deactivated=0,updated_at=? WHERE id=?`, db.Now(), u.ID); err != nil {
+					return err
+				}
+				kind := "user"
+				if isAgent {
+					kind = "agent"
+				}
+				au = AuditEntry{Action: AuditUserActivate, TargetKind: kind, TargetID: u.ID, TargetName: name, TargetEmail: email,
+					Details: map[string]any{}, Source: auditSource(e)}
+				auditActor(e.Ctx, tx, e.User, &au)
+				return writeAudit(e.Ctx, tx, &au)
+			})
+			if err != nil {
 				return nil, err
 			}
+			logAudit(au)
 			publish(e, "user.updated", u.ID)
 			return loadUser(e, u.ID)
 		})
@@ -536,10 +715,11 @@ func init() {
 				return nil, ops.Conflict("you cannot delete yourself")
 			}
 			var avatarFile string
+			var au AuditEntry
 			err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-				var role string
+				var name, email, role string
 				var isAgent bool
-				if err := tx.QueryRowContext(e.Ctx, `SELECT role,is_agent,COALESCE(avatar,'') FROM users WHERE id=? AND deleted_at IS NULL`, u.ID).Scan(&role, &isAgent, &avatarFile); err != nil {
+				if err := tx.QueryRowContext(e.Ctx, `SELECT name,email,role,is_agent,COALESCE(avatar,'') FROM users WHERE id=? AND deleted_at IS NULL`, u.ID).Scan(&name, &email, &role, &isAgent, &avatarFile); err != nil {
 					if db.IsNoRows(err) {
 						return ops.NotFound("user")
 					}
@@ -548,12 +728,22 @@ func init() {
 				if role == "admin" && !isAgent && countOtherAdmins(e.Ctx, tx, u.ID) == 0 {
 					return ops.Conflict("cannot delete the last administrator")
 				}
-				_, err := tx.ExecContext(e.Ctx, `DELETE FROM users WHERE id=?`, u.ID)
-				return err
+				kind := "user"
+				if isAgent {
+					kind = "agent"
+				}
+				au = AuditEntry{Action: AuditUserDelete, TargetKind: kind, TargetID: u.ID, TargetName: name, TargetEmail: email,
+					Details: map[string]any{"role": role}, Source: auditSource(e)}
+				auditActor(e.Ctx, tx, e.User, &au)
+				if _, err := tx.ExecContext(e.Ctx, `DELETE FROM users WHERE id=?`, u.ID); err != nil {
+					return err
+				}
+				return writeAudit(e.Ctx, tx, &au)
 			})
 			if err != nil {
 				return nil, err
 			}
+			logAudit(au)
 			removeAvatarFilename(e, avatarFile)
 			publish(e, "user.deleted", u.ID)
 			return u, nil

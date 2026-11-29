@@ -343,7 +343,7 @@ func init() {
 		})
 
 	ops.Register(ops.Op{Name: "project.reassign", Summary: "Give an ownerless project a new manager (admin recovery; refused while the project has an active manager; audited)",
-		Method: "POST", Path: "/projects/{id}/reassign", Auth: ops.AuthAdmin, UI: "POST /ui/admin/orphans/{id}/reassign"},
+		Method: "POST", Path: "/projects/{id}/reassign", Auth: ops.AuthAdmin, Destructive: true, UI: "POST /ui/admin/orphans/{id}/reassign"},
 		func(e *ops.Env, in ReassignIn) (Recovery, error) {
 			if err := authz.RequireProjectRecovery(e); err != nil {
 				return Recovery{}, err

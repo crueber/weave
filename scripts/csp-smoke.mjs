@@ -50,6 +50,12 @@ async function api(method, path, body) {
   return j.item ?? j;
 }
 
+// apiGone is api for cleanup: "already gone" (404) is success, every other failure still fails the step.
+async function apiGone(method, path, body) {
+  try { return await api(method, path, body); }
+  catch (e) { if (/: 404\b/.test(String(e.message))) return null; throw e; }
+}
+
 async function newPage(ctx) {
   const p = await ctx.newPage();
   await p.exposeFunction('__cspReport', d => violations.push(`[${step}] ${d}`));
@@ -288,6 +294,40 @@ await run('board: list menu, quick edit, tile hover buttons', async () => {
   await esc(p);
   await p.keyboard.press('?'); await settle(p); await esc(p);
   for (const k of ['j', 'k', 'f', 'n', 'c', 'e', 'Escape', 'Enter', 'Escape']) { await p.keyboard.press(k).catch(() => {}); await p.waitForTimeout(120); }
+});
+await run('board: > keyboard push follows focus then newly hovered tile (zero CSP violations)', async () => {
+  const before = violations.length;
+  await go(`/boards/${board.id}`);
+  const colIds = await p.evaluate(() => [...document.querySelectorAll('.boards-col[data-id]:not(.boards-inbox):not(.is-collapsed)')].map(c => c.dataset.id));
+  if (colIds.length < 2) throw new Error(`need >=2 columns for > push test, saw ${colIds.length}`);
+  const cardA = await api('POST', `/lists/${colIds[0]}/cards`, { name: 'Key push A', position: 1 });
+  const cardB = await api('POST', `/lists/${colIds[0]}/cards`, { name: 'Key push B', position: 2 });
+  try {
+    await go(`/boards/${board.id}`);
+    const tileA = p.locator(`#col-${colIds[0]} .boards-tile`, { hasText: 'Key push A' }).first();
+    const tileB = p.locator(`#col-${colIds[0]} .boards-tile`, { hasText: 'Key push B' }).first();
+    await tileA.locator('.boards-tile-link').focus();
+    await p.keyboard.press('>');
+    await p.locator(`#col-${colIds[1]} .boards-tile`, { hasText: 'Key push A' }).waitFor({ timeout: 5000 });
+    await settle(p);
+    await tileB.hover();
+    await p.keyboard.press('>');
+    await p.locator(`#col-${colIds[1]} .boards-tile`, { hasText: 'Key push B' }).waitFor({ timeout: 5000 });
+    await settle(p);
+    if (colIds.length >= 3 && (await p.locator(`#col-${colIds[2]} .boards-tile`, { hasText: 'Key push A' }).count())) {
+      throw new Error('hovering tile B moved previously focused tile A into column 3');
+    }
+    if (!(await p.locator(`#col-${colIds[1]} .boards-tile`, { hasText: 'Key push A' }).count())) {
+      throw new Error('tile A did not stay in column 2 after pushing tile B');
+    }
+    const seen = violations.slice(before);
+    if (seen.length) throw new Error(seen.join('; '));
+  } finally {
+    for (const cid of [cardA.id, cardB.id]) {
+      await apiGone('POST', `/cards/${cid}/archive`, { trash: true });
+      await apiGone('DELETE', `/cards/${cid}`);
+    }
+  }
 });
 await run('board: filter dropdowns', async () => {
   await go(`/boards/${board.id}`);

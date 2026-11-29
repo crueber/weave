@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mattn/go-isatty"
 )
 
 func shortHash(s string) string {
@@ -51,8 +53,11 @@ func atomicWrite(path string, data []byte, perm os.FileMode) error {
 }
 
 func isTTY(f *os.File) bool {
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	if f == nil {
+		return false
+	}
+	fd := f.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }
 
 // colorOK honours NO_COLOR and only colours terminals (Windows needs a VT-capable terminal).

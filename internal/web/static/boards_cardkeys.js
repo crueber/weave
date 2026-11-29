@@ -362,13 +362,13 @@
   }
 
   // ---------------------------------------------------------------- the key handler ----
-  var KEYS = { L: 1, m: 1, d: 1, p: 1, s: 1, S: 1, x: 1, A: 1, Delete: 1, Backspace: 1 };
+  var KEYS = { L: 1, m: 1, d: 1, p: 1, s: 1, S: 1, x: 1, A: 1, Delete: 1, Backspace: 1, '<': 1, '>': 1 };
   document.addEventListener('keydown', function (e) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || !KEYS[e.key]) return;
     if (W.typing(e.target) || confirmOpen()) return;
     var cm = sheet();
     if (cm) {
-      if (sheetBusy(cm) || e.key === 'L' || e.key === 'm' || e.key === 'd' || e.key === 'p') return;   // the sheet's own popovers (cards_ui.js)
+      if (sheetBusy(cm) || e.key === 'L' || e.key === 'm' || e.key === 'd' || e.key === 'p' || e.key === '<' || e.key === '>') return;   // the sheet's own popovers (cards_ui.js)
       var tag = e.target && e.target.tagName; if (tag === 'SUMMARY' && e.key === ' ') return;
       if (!cm.dataset.canEdit) { readOnly(); e.preventDefault(); return; }
       if (sheetKey(cm, e)) e.preventDefault();
@@ -379,13 +379,16 @@
     var t = B.targetTile && B.targetTile(); if (!t || !document.contains(t) || t.classList.contains('is-pending')) return;
     if (!B.canEdit()) { readOnly(); e.preventDefault(); return; }
     var k = e.key;
-    if (t.classList.contains('boards-draft')) {                 // Inbox drafts: only Delete makes sense (they are not on the board yet)
+    if (t.classList.contains('boards-draft')) {                 // Inbox drafts: Delete or > (promote into first column)
       if ((k === 'Delete' || k === 'Backspace') && !e.repeat) { e.preventDefault(); askDelete(t); }
+      else if (k === '>' && !e.repeat && B.nudgeCard) { e.preventDefault(); B.nudgeCard(t, 1); }
       return;
     }
     e.preventDefault();
-    if (e.repeat && (k === 'Delete' || k === 'Backspace' || k === 'A' || k === 'x')) return;
+    if (e.repeat && (k === 'Delete' || k === 'Backspace' || k === 'A' || k === 'x' || k === '<' || k === '>')) return;
     switch (k) {
+      case '<': if (B.nudgeCard) B.nudgeCard(t, -1); break;
+      case '>': if (B.nudgeCard) B.nudgeCard(t, 1); break;
       case 'L': openPicker(t, 'labels'); break;
       case 'm': openPicker(t, 'members'); break;
       case 'd': openPicker(t, 'due'); break;
