@@ -70,6 +70,24 @@ Board colour, column colour and filled cards are flat tints made with `color-mix
 - **Bounded "No due date" sidebar** (`.cards-cal-unsched`): occupies the 15rem right track with `position:relative` and an `inset:0` flex inner panel (`.cards-cal-unsched-in`), binding its height to the calendar grid while `.cards-cal-unsched-list` scrolls internally (collapsing to a static block with `max-height:20rem` at `<=800px`).
 - **Rich hover card & inline delta pills** (`.cal-tip`, `.cal-delta`, `cards_cal_tip.js`): a single viewport-clamped flat tooltip (`Weave.place`, `z-index:95`, `pointer-events:none`, zero gradients) driven by server-formatted `data-tip-*` attributes shows board badge, status, untruncated title, due vs. closed dates, and a semantic calendar-day delta pill (`2d late`, `On time`, `2d early`, `No due date`, `1d overdue`) across Board, Project, and Public Project calendars; Day view and Completed Agenda render `.pcal-due-ref` + `.cal-delta` inline for touch and quick retro scanning.
 
+## Page titles
+
+The browser tab title names only what the page shows. One separator (` - `) between a board and its
+project, and nothing else: no brand suffix, no page-type qualifier.
+
+| Page | `<title>` |
+|---|---|
+| Landing, dashboard, card share link | `Weave` |
+| Project page, settings, calendar (month, day, agenda) | the project name |
+| Board page, every view, board settings | `<board> - <project>` |
+| Card full page | the card name |
+| Public project / board / card | same as above; a standalone public board names only the board |
+| Login, settings, admin, search, notifications, errors | the page's own name |
+
+Templates compose it with the `title` helper (`{{title .Data.Board.Name .Data.ProjectName}}`), which
+drops empty parts and joins with ` - `; `html/template` escapes the names. The notification bell's
+`(n) ` unread prefix wraps whatever the page title is, so no title may start with `(n) `.
+
 ## Accessibility
 Visible `:focus-visible` rings on everything, AA text contrast in both themes, 3:1 input borders, reduced-motion support, responsive down to ~360px.
 

@@ -1,4 +1,4 @@
-{{define "title"}}{{.Data.ProjectName}} — {{if eq .Data.View "agenda"}}Completed Agenda{{else if eq .Data.View "day"}}{{.Data.DayTitle}}{{else}}Calendar{{end}} - Weave{{end}}
+{{define "title"}}{{title .Data.ProjectName}}{{end}}
 {{define "topbar-page"}}{{with .Data}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
   {{if not .IsPublic}}<li class="crumb-root"><a href="/">Projects</a></li>{{end}}
   <li class="crumb-proj"><a href="{{.BasePrefix}}" title="{{.ProjectName}}">{{.ProjectName}}</a></li>

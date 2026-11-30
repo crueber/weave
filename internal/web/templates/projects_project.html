@@ -1,4 +1,4 @@
-{{define "title"}}{{.Data.P.Name}} - Weave{{end}}
+{{define "title"}}{{title .Data.P.Name}}{{end}}
 {{define "page"}}<link rel="stylesheet" href="/static/projects_ui.css">
 <section class="projects-page" data-project-id="{{.Data.P.ID}}" data-live-mode="auth" data-tiles-url="/ui/projects/{{.Data.P.ID}}/tiles" data-card-href="/cards/{cardId}?board={boardId}" data-board-href="/boards/{boardId}" data-avatar-href="/avatars/{userId}"{{if .Data.LiveDwellMs}} data-dwell-ms="{{.Data.LiveDwellMs}}"{{end}}>
   <header class="projects-hero{{if .Data.P.BackgroundType}} has-bg{{end}}{{if eq .Data.P.BackgroundType "image"}} has-image{{end}}">

@@ -1,4 +1,4 @@
-{{define "title"}}Configuration - Weave{{end}}
+{{define "title"}}Configuration{{end}}
 {{define "page"}}{{template "admin_top" dict "Active" "config" "Crumb" .User.Name}}{{template "config-body" .}}{{template "admin_bottom"}}{{end}}
 
 {{define "config-body"}}{{with .Data}}<section id="adm-config" class="boards-sec" aria-labelledby="adm-config-h">

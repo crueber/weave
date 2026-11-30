@@ -1,4 +1,4 @@
-{{define "title"}}Groups - Weave{{end}}
+{{define "title"}}Groups{{end}}
 {{define "page"}}{{if .Data.IsAdmin}}{{template "admin_top" dict "Active" "groups" "Crumb" .User.Name}}{{template "groups-body" .}}{{template "admin_bottom"}}{{else}}<div class="admin-console auth-settings"><link rel="stylesheet" href="/static/boards_board.css"><link rel="stylesheet" href="/static/auth_pages.css"><link rel="stylesheet" href="/static/admin.css"><header class="bs-head"><div><h1>User groups</h1></div></header>{{template "groups-body" .}}</div>{{end}}{{end}}
 
 {{define "groups-body"}}{{with .Data}}{{$adm := .IsAdmin}}<section id="adm-groups" class="boards-sec" aria-labelledby="adm-groups-h">

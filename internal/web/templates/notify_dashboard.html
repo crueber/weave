@@ -1,4 +1,4 @@
-{{define "title"}}Dashboard - Weave{{end}}
+{{define "title"}}Weave{{end}}
 {{define "notify_cardlist"}}{{if not .}}<p class="notify-empty">Nothing here.</p>{{end}}<ul class="notify-items">{{range .}}
 <li class="notify-item"><div class="notify-body"><div class="notify-summary"><a href="/cards/{{.ID}}">{{.Name}}</a></div>
 <div class="notify-meta">{{.Project}} / {{.BoardName}} / {{.List}}{{if .DueDate}} &middot; due {{notifyTime .DueDate}}{{end}}</div></div></li>{{end}}</ul>{{end}}

@@ -1,10 +1,12 @@
-# Deploy from the pre-built image published by CI (no local build).
-#   docker login ghcr.io
-#   docker compose -f docker-compose.prod.yml --env-file .env up -d
+# Deploy from the ready-made image published to GitHub Packages (no build):
+#   curl -fsSLO https://raw.githubusercontent.com/crueber/weave/main/docker-compose.prod.yml
+#   docker compose -f docker-compose.prod.yml up -d
+# Pull the same image from another registry with WEAVE_IMAGE:
+#   WEAVE_IMAGE=registry.example.com/crueber/weave
 # SINGLE replica only (in-process realtime hub, SQLite).
 services:
   weave:
-    image: ghcr.io/crueber/weave:${WEAVE_TAG:-latest}
+    image: ${WEAVE_IMAGE:-ghcr.io/crueber/weave}:${WEAVE_TAG:-latest}
     restart: unless-stopped
     # hardening: the container needs no privileges and writes only to /data (volume) and /tmp
     # (multipart upload spill); admin.backup writes under /data.

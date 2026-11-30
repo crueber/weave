@@ -1,4 +1,4 @@
-{{define "title"}}{{.Data.Board.Name}} - Weave{{end}}
+{{define "title"}}{{title .Data.Board.Name .Data.ProjectName}}{{end}}
 {{define "page"}}{{template "boards_page_in" .Data}}{{end}}
 {{/* breadcrumbs + view switcher live in the top bar (layout slot), so the columns start right under it */}}
 {{define "topbar-page"}}{{with .Data}}{{template "boards_crumbs" dict "Board" .Board "ProjectName" .ProjectName}}{{if eq .Show "active"}}{{template "boards_views" dict "Board" .Board "View" .View "PageURL" .PageURL "Query" .Query}}{{end}}{{end}}{{end}}

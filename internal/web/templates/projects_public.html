@@ -1,4 +1,4 @@
-{{define "title"}}{{.Data.P.Name}} - Weave{{end}}
+{{define "title"}}{{title .Data.P.Name}}{{end}}
 {{define "topbar-page"}}{{with .Data}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
   <li class="crumb-cur"><a href="{{.BasePrefix}}" title="{{.P.Name}}">{{.P.Name}}</a></li>
 </ol></nav><span class="boards-badge pub-ro-badge">Public &middot; Read-only</span>{{end}}{{end}}

@@ -1,4 +1,4 @@
-{{define "title"}}{{.Data.Board.Name}}{{if .Data.PublicProjectName}} · {{.Data.PublicProjectName}}{{end}} - Weave{{end}}
+{{define "title"}}{{title .Data.Board.Name .Data.PublicProjectName}}{{end}}
 {{define "topbar-page"}}{{with .Data}}{{if .PublicProjectPrefix}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
   <li class="crumb-proj"><a href="{{.PublicProjectPrefix}}" title="{{.PublicProjectName}}">{{.PublicProjectName}}</a></li>
   <li class="crumb-cur"><span aria-current="page">{{.Board.Name}}</span></li>

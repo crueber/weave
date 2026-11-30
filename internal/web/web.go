@@ -237,6 +237,17 @@ var (
 			return strings.HasPrefix(page, "auth_admin_") || strings.HasPrefix(page, "admin_") || page == "auth_settings.html" ||
 				page == "notify_config.html" || page == "notify_webhooks.html" || page == "notify_deliveries.html"
 		},
+		// title joins the non-empty parts of a page title with " - ". Pages pass only what they
+		// name: the project, or the board and its project, or the card; app pages pass their own name.
+		"title": func(parts ...any) string {
+			out := make([]string, 0, len(parts))
+			for _, p := range parts {
+				if s := strings.TrimSpace(fmt.Sprint(p)); s != "" {
+					out = append(out, s)
+				}
+			}
+			return strings.Join(out, " - ")
+		},
 		"deref": func(s *string) string {
 			if s == nil {
 				return ""

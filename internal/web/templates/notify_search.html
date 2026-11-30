@@ -1,4 +1,4 @@
-{{define "title"}}Search - Weave{{end}}
+{{define "title"}}Search{{end}}
 {{define "notify_results"}}<div id="notify-results">
 {{if .Data.Q}}{{if not .Data.R.Items}}<p class="notify-empty">No results for "{{.Data.Q}}".</p>{{end}}{{end}}
 <ul class="notify-items">{{range .Data.R.Items}}

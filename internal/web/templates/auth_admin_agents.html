@@ -1,4 +1,4 @@
-{{define "title"}}AI agents - Weave{{end}}
+{{define "title"}}AI agents{{end}}
 {{define "page"}}<link rel="stylesheet" href="/static/agents.css">{{template "admin_top" dict "Active" "agents" "Crumb" .User.Name}}{{template "agents-body" .}}{{template "admin_bottom"}}{{end}}
 
 {{define "agents-body"}}{{with .Data}}<section id="adm-agents" class="boards-sec" aria-labelledby="adm-agents-h">

@@ -1,4 +1,4 @@
-{{define "title"}}{{.Data.P.Name}} settings - Weave{{end}}
+{{define "title"}}{{title .Data.P.Name}}{{end}}
 {{define "page"}}{{template "projects_settings_in" .Data}}{{end}}
 {{define "topbar-page"}}{{with .Data}}{{template "projects_crumbs" .P}}{{end}}{{end}}
 

@@ -1,3 +1,4 @@
+{{define "title"}}{{title .Data.Card.Name}}{{end}}
 {{define "page"}}<link rel="stylesheet" href="/static/cards_modal.css"><link rel="stylesheet" href="/static/extras_card.css"><script src="/static/cards_ui.js" defer></script><script src="/static/cards_place.js" defer></script><script src="/static/extras_card.js" defer></script><div class="cards-fullpage"><p><a href="/boards/{{.Data.Card.BoardID}}">&larr; Back to board</a></p>{{template "cards_modal_body" .}}</div>{{end}}
 
 {{/* The card sheet. Layout: top bar (crumb, saved, prev/next, actions, close) / title / status chips,

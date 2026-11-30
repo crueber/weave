@@ -1,4 +1,4 @@
-{{define "title"}}Users - Weave{{end}}
+{{define "title"}}Users{{end}}
 {{define "page"}}{{template "admin_top" dict "Active" "users" "Crumb" .User.Name}}{{template "users-body" .}}{{template "admin_bottom"}}{{end}}
 
 {{define "users-body"}}{{with .Data}}{{$d := .}}<section id="adm-users" class="boards-sec" aria-labelledby="adm-users-h">

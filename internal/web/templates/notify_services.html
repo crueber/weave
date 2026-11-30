@@ -1,4 +1,4 @@
-{{define "title"}}Notification services - Weave{{end}}
+{{define "title"}}Notification services{{end}}
 {{define "notify_services_list"}}<div id="notify-svc-list">
 {{if not .Data.Items}}<p class="notify-empty">No notification services configured.</p>{{end}}
 {{range .Data.Items}}{{$f := .Format}}<form class="notify-card notify-svc" hx-post="/ui/notification-services/{{.ID}}" hx-target="#notify-svc-list" hx-swap="outerHTML">

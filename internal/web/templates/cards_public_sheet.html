@@ -1,4 +1,4 @@
-{{define "title"}}{{.Data.Name}} · {{.Data.Project.Name}} - Weave{{end}}
+{{define "title"}}{{title .Data.Name}}{{end}}
 {{define "topbar-page"}}{{with .Data}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
   <li class="crumb-proj"><a href="{{.BasePrefix}}" title="{{.Project.Name}}">{{.Project.Name}}</a></li>
   <li><a href="{{.BasePrefix}}/boards/{{.BoardID}}" title="{{.BoardName}}">{{.BoardName}}</a></li>

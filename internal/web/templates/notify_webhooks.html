@@ -1,4 +1,4 @@
-{{define "title"}}Webhooks - Weave{{end}}
+{{define "title"}}Webhooks{{end}}
 {{define "page"}}{{template "admin_top" dict "Active" "webhooks" "Crumb" .User.Name}}{{with .Data}}
 <section id="adm-webhooks" class="boards-sec" aria-labelledby="adm-webhooks-h">
   <div class="bs-sec-head"><h2 id="adm-webhooks-h">Webhooks</h2>{{if .Saved}}{{template "adm_status" dict "Done" true "Text" (print "Webhook " .Saved)}}{{end}}</div>

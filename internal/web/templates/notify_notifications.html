@@ -1,4 +1,4 @@
-{{define "title"}}Notifications - Weave{{end}}
+{{define "title"}}Notifications{{end}}
 {{define "notify_badge"}}Inbox{{if .Data.Count}} <span class="notify-count">{{.Data.Count}}</span>{{end}}{{end}}
 {{define "notify_list"}}<div id="notify-list">
 {{if not .Data.L.Items}}<p class="notify-empty">{{if .Data.Unread}}No unread notifications.{{else}}You have no notifications yet.{{end}}</p>{{end}}

@@ -1,4 +1,4 @@
-{{define "title"}}Orphaned projects - Weave{{end}}
+{{define "title"}}Orphaned projects{{end}}
 {{define "page"}}{{template "admin_top" dict "Active" "orphans" "Crumb" .User.Name}}{{template "orphans-body" .}}{{template "admin_bottom"}}{{end}}
 
 {{/* Ownerless projects (no active manager) and the audited way to give them a new one. Only ids, names, counts and

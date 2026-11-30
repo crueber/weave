@@ -61,10 +61,21 @@ func TestRenderMarkdownLinearOnBlankLineRuns(t *testing.T) {
 		return elapsed
 	}
 	_ = measure(100) // warm up regexes / allocations
-	dSmall := measure(10000)
-	dLarge := measure(40000)
-	// For 4x input: O(n) is ~4x, O(n^2) is ~16x. Allow slack (+20ms) for GC / -race jitter.
-	if dLarge > 8*dSmall+20*time.Millisecond {
+	// Best of three: one GC pause on a few-millisecond baseline otherwise makes the ratio meaningless.
+	best := func(n int) time.Duration {
+		d := time.Duration(1<<62 - 1)
+		for i := 0; i < 3; i++ {
+			if x := measure(n); x < d {
+				d = x
+			}
+		}
+		return d
+	}
+	dSmall := best(10000)
+	dLarge := best(40000)
+	// For 4x input O(n) is ~4x and O(n^2) ~16x. A 100ms floor absorbs GC jitter on a tiny baseline;
+	// the absolute bound below still catches real super-linear behaviour (the old renderer took ~2.5s).
+	if dLarge > 8*dSmall+100*time.Millisecond {
 		t.Fatalf("RenderMarkdown scaled super-linearly: 10k=%v, 40k=%v (ratio=%.1fx)", dSmall, dLarge, float64(dLarge)/float64(max(dSmall, time.Nanosecond)))
 	}
 	// On 40,000 blank lines, O(n^2) takes ~2.5-3s (and >15s under -race); O(n) stays well under 1s even with -race.

@@ -1,4 +1,4 @@
-{{define "title"}}Single sign-on - Weave{{end}}
+{{define "title"}}Single sign-on{{end}}
 {{define "page"}}{{template "admin_top" dict "Active" "sso" "Crumb" .User.Name}}{{template "sso-body" .}}{{template "admin_bottom"}}{{end}}
 
 {{define "sso-body"}}{{with .Data}}<section id="adm-sso" class="boards-sec" aria-labelledby="adm-sso-h">
