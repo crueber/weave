@@ -12,6 +12,7 @@ OUT=${1:-$ROOT/dist/site}
 
 [ -f "$ROOT/site/index.html" ] || { echo "site/index.html is missing" >&2; exit 1; }
 [ -f "$ROOT/docs/demo.webm" ] || { echo "docs/demo.webm is missing (the site embeds it)" >&2; exit 1; }
+[ -f "$ROOT/docs/card-two-boards.gif" ] || { echo "docs/card-two-boards.gif is missing (the site embeds it)" >&2; exit 1; }
 
 [ -n "$OUT" ] || { echo "empty output directory" >&2; exit 2; }
 mkdir -p "$OUT"
@@ -22,6 +23,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 cp -R "$ROOT/site/." "$OUT/"
 cp "$ROOT/docs/demo.webm" "$OUT/demo.webm"
+cp "$ROOT/docs/card-two-boards.gif" "$OUT/card-two-boards.gif"
 touch "$OUT/.nojekyll"   # serve files as they are (no Jekyll processing)
 
 echo "staged $(find "$OUT" -type f | wc -l | tr -d ' ') files, $(du -sk "$OUT" | cut -f1) KB -> $OUT"

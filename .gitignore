@@ -6,3 +6,5 @@ data/
 .env
 /weave-cli
 /dist/
+
+__pycache__/

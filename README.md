@@ -198,6 +198,11 @@ built on the design tokens in `internal/web/static/weave.css` (see `docs/DESIGN-
   each board keeps its own column, labels and column rules, closing, archiving and deleting act on the card everywhere,
   and "Remove from this board" takes it off one board only.
 
+<p align="center">
+  <img src="docs/card-two-boards.gif" alt="One card on two boards: the support ticket Customer cannot export a board in Support Desk, the same card in Platform Sprint's In progress column, then both boards side by side with the card ringed on each" width="860">
+  <br><sub>Support escalates a ticket to engineering: the same card, not a copy. Each board keeps its own column.</sub>
+</p>
+
 | Key | Action |
 |---|---|
 | `c` / `C` | add a card to the bottom / top of the focused list |
