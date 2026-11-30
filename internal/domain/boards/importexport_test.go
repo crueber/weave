@@ -10,6 +10,29 @@ import (
 	"github.com/crueber/weave/internal/testutil"
 )
 
+func TestBoardExcludeFromOpenRoundTrip(t *testing.T) {
+	e := fixture(t)
+	b := newBoard(t, e, "Counts export")
+	l := addList(t, e, b.ID, "Waiting")
+	yes := true
+	call[boards.List](t, e, "list.update", boards.ListUpdateIn{ID: l.ID, ExcludeFromOpen: &yes})
+
+	stream := call[*ops.Stream](t, e, "board.export", boards.ExportIn{ID: b.ID, Format: "json"})
+	if !strings.Contains(string(stream.Data), `"excludeFromOpen": true`) {
+		t.Fatalf("export misses excludeFromOpen: %s", stream.Data)
+	}
+	nb := call[boards.Board](t, e, "board.import", boards.ImportIn{ProjectID: b.ProjectID, Format: "planka", Data: string(stream.Data)})
+	for _, got := range call[[]boards.List](t, e, "list.list", boards.ListListIn{BoardID: nb.ID}) {
+		if got.Name != nil && *got.Name == "Waiting" {
+			if !got.ExcludeFromOpen {
+				t.Fatal("import lost excludeFromOpen")
+			}
+			return
+		}
+	}
+	t.Fatal("imported board has no Waiting column")
+}
+
 func TestBoardExportRedactsPrivateLinkedTasks(t *testing.T) {
 	e := fixture(t)
 	now := db.Now()

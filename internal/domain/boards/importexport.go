@@ -24,7 +24,8 @@ type impList struct {
 	Key, Name, Type, Color, Desc string
 	Pos                          float64
 	WIP                          int
-	ArchiveAfter                 int // auto-archive (0 = off)
+	ArchiveAfter                 int  // auto-archive (0 = off)
+	ExcludeFromOpen              bool // leave this column out of open counts
 }
 type impGroup struct {
 	Key, Name    string
@@ -64,15 +65,15 @@ type impBoard struct {
 	Color             string // normalised #rrggbb or ""
 	BackgroundPattern string // validated pattern slug or ""
 	CardColorMode     string // pill|fill or ""
-	AgentPrompt   string // the board's own agent prompt text (normalised), "" = default
-	View          string // default view; "" = the board view (stored as kanban)
-	Flags         impFlags
-	Stated        map[string]bool // settings the document actually names (board.template.apply only applies those)
-	Lists         []impList
-	Groups        []impGroup
-	Labels        []impLabel
-	Cards         []impCard
-	FieldGroups   []FieldGroupDoc
+	AgentPrompt       string // the board's own agent prompt text (normalised), "" = default
+	View              string // default view; "" = the board view (stored as kanban)
+	Flags             impFlags
+	Stated            map[string]bool // settings the document actually names (board.template.apply only applies those)
+	Lists             []impList
+	Groups            []impGroup
+	Labels            []impLabel
+	Cards             []impCard
+	FieldGroups       []FieldGroupDoc
 }
 
 // impFlags are the board's on/off settings (they travel with exports and templates).
@@ -94,14 +95,15 @@ type exportDoc struct {
 	CustomFields []FieldGroupDoc `json:"customFields,omitempty"`
 }
 type exportList struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	Type         string  `json:"type"`
-	Color        string  `json:"color,omitempty"`
-	Description  string  `json:"description,omitempty"`
-	WIPLimit     int     `json:"wipLimit,omitempty"`
-	ArchiveAfter int     `json:"archiveAfter,omitempty"`
-	Position     float64 `json:"position"`
+	ID              string  `json:"id"`
+	Name            string  `json:"name"`
+	Type            string  `json:"type"`
+	Color           string  `json:"color,omitempty"`
+	Description     string  `json:"description,omitempty"`
+	WIPLimit        int     `json:"wipLimit,omitempty"`
+	ArchiveAfter    int     `json:"archiveAfter,omitempty"`
+	ExcludeFromOpen bool    `json:"excludeFromOpen,omitempty"`
+	Position        float64 `json:"position"`
 }
 type exportGroup struct {
 	ID           string `json:"id"`
@@ -423,7 +425,7 @@ func writeLists(ctx context.Context, tx *sql.Tx, boardID string, lists []impList
 		if keep != nil {
 			w.capped[id] = keep.(int)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO lists(id,board_id,type,position,name,color,description,wip_limit,archive_after,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, boardID, typ, pos(i, l), l.Name, nullStr(l.Color), nullStr(l.Desc), importWIP(l.WIP), keep, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO lists(id,board_id,type,position,name,color,description,wip_limit,archive_after,exclude_from_open,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, boardID, typ, pos(i, l), l.Name, nullStr(l.Color), nullStr(l.Desc), importWIP(l.WIP), keep, l.ExcludeFromOpen, now); err != nil {
 			return nil, err
 		}
 	}
@@ -628,7 +630,7 @@ func impFromDoc(d *exportDoc) impBoard {
 		CardCounter: flagOn("showCardCounter"), CardAges: flag("showCardAges"), Inbox: flag("hasInbox")}
 	for _, l := range d.Lists {
 		lc, _ := NormalizeColor(l.Color)
-		ib.Lists = append(ib.Lists, impList{Key: l.ID, Name: l.Name, Type: l.Type, Color: lc, Desc: l.Description, Pos: l.Position, WIP: l.WIPLimit, ArchiveAfter: l.ArchiveAfter})
+		ib.Lists = append(ib.Lists, impList{Key: l.ID, Name: l.Name, Type: l.Type, Color: lc, Desc: l.Description, Pos: l.Position, WIP: l.WIPLimit, ArchiveAfter: l.ArchiveAfter, ExcludeFromOpen: l.ExcludeFromOpen})
 	}
 	for _, g := range d.Groups {
 		ib.Groups = append(ib.Groups, impGroup{Key: g.ID, Name: g.Name, SingleSelect: g.SingleSelect})
@@ -905,13 +907,13 @@ func buildExport(ctx context.Context, d querier, b Board, opts exportOpts) (*exp
 	if b.AgentPrompt != "" {
 		doc.Board["agentPrompt"] = b.AgentPrompt
 	}
-	rows, err := d.QueryContext(ctx, `SELECT id,type,COALESCE(position,0),COALESCE(name,''),COALESCE(color,''),COALESCE(description,''),COALESCE(wip_limit,0),COALESCE(archive_after,0) FROM lists WHERE board_id=? ORDER BY position IS NULL, position`, b.ID)
+	rows, err := d.QueryContext(ctx, `SELECT id,type,COALESCE(position,0),COALESCE(name,''),COALESCE(color,''),COALESCE(description,''),COALESCE(wip_limit,0),COALESCE(archive_after,0),COALESCE(exclude_from_open,0) FROM lists WHERE board_id=? ORDER BY position IS NULL, position`, b.ID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var l exportList
-		if err := rows.Scan(&l.ID, &l.Type, &l.Position, &l.Name, &l.Color, &l.Description, &l.WIPLimit, &l.ArchiveAfter); err != nil {
+		if err := rows.Scan(&l.ID, &l.Type, &l.Position, &l.Name, &l.Color, &l.Description, &l.WIPLimit, &l.ArchiveAfter, &l.ExcludeFromOpen); err != nil {
 			rows.Close()
 			return nil, err
 		}

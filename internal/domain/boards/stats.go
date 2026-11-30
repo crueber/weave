@@ -20,7 +20,9 @@ import (
 type BoardStats struct {
 	BoardID        string       `json:"boardId"`
 	Name           string       `json:"name"`
-	Open           int          `json:"open" desc:"cards not closed"`
+	Open           int          `json:"open" desc:"cards not closed in columns that count as open (a live claim always counts)"`
+	NotOpen        int          `json:"notOpen" desc:"cards not closed in columns excluded from open counts (claimed cards count as open instead)"`
+	Total          int          `json:"total" desc:"counted cards: open + not open + done"`
 	Done           int          `json:"done" desc:"closed cards (moved into a closed column or closed by hand)"`
 	Overdue        int          `json:"overdue" desc:"open cards past their due date and not marked complete"`
 	DueSoon        int          `json:"dueSoon" desc:"open cards due within 7 days, not marked complete"`
@@ -36,11 +38,13 @@ type BoardStats struct {
 
 // ColumnStat is one active or closed column of a board, in board order.
 type ColumnStat struct {
-	ListID string `json:"listId"`
-	Name   string `json:"name"`
-	Type   string `json:"type" desc:"active | closed"`
-	Cards  int    `json:"cards" desc:"cards in the column (open and closed)"`
-	Open   int    `json:"open"`
+	ListID          string `json:"listId"`
+	Name            string `json:"name"`
+	Type            string `json:"type" desc:"active | closed"`
+	ExcludeFromOpen bool   `json:"excludeFromOpen" desc:"this column is excluded from open counts"`
+	Cards           int    `json:"cards" desc:"cards in the column (open and closed)"`
+	Open            int    `json:"open"`
+	NotOpen         int    `json:"notOpen"`
 }
 
 // StatMember is a board member shown on a tile (id for the avatar, name for its tooltip).
@@ -50,8 +54,8 @@ type StatMember struct {
 	Anon bool   `json:"anon,omitempty"`
 }
 
-// Cards returns the number of counted cards (open + done).
-func (s BoardStats) Cards() int { return s.Open + s.Done }
+// Cards returns the number of counted cards (open + not open + done).
+func (s BoardStats) Cards() int { return s.Open + s.NotOpen + s.Done }
 
 // statsWindow is the look-ahead for dueSoon and the look-back of Activity7d.
 const statsWindow = 7 * 24 * time.Hour
@@ -173,24 +177,28 @@ func statsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, ids []stri
 	rows.Close()
 
 	// 2. every active/closed column with its card counts (one grouped pass over all the boards).
-	rows, err = d.QueryContext(ctx, `SELECT l.board_id,l.id,COALESCE(l.name,''),l.type,
+	claimedSQL := `c.claimed_by IS NOT NULL AND c.claimed_until>=?`
+	openSQL := `c.is_closed=0 AND (l.exclude_from_open=0 OR (` + claimedSQL + `))`
+	rows, err = d.QueryContext(ctx, `SELECT l.board_id,l.id,COALESCE(l.name,''),l.type,COALESCE(l.exclude_from_open,0),
 		COUNT(c.id),
-		COALESCE(SUM(c.is_closed=0),0),
-		COALESCE(SUM(`+overdueCondSQL+`),0),
-		COALESCE(SUM(`+dueSoonCondSQL+`),0),
-		COALESCE(SUM(c.claimed_by IS NOT NULL AND c.claimed_until>=?),0)
+		COALESCE(SUM(`+openSQL+`),0),
+		COALESCE(SUM(c.is_closed=1),0),
+		COALESCE(SUM(c.is_closed=0 AND l.exclude_from_open=1 AND NOT (`+claimedSQL+`)),0),
+		COALESCE(SUM(`+overdueCondSQL+` AND (l.exclude_from_open=0 OR (`+claimedSQL+`))),0),
+		COALESCE(SUM(`+dueSoonCondSQL+` AND (l.exclude_from_open=0 OR (`+claimedSQL+`))),0),
+		COALESCE(SUM(`+claimedSQL+`),0)
 		FROM lists l LEFT JOIN card_placements p ON p.list_id=l.id LEFT JOIN cards c ON c.id=p.card_id AND c.is_draft=0 AND c.is_template=0
 		WHERE l.board_id IN (`+in+`) AND l.type IN ('active','closed')
 		GROUP BY l.id ORDER BY l.board_id, l.position, l.id`,
-		with(today, todayStartUTC, today, soonEnd, todayStartUTC, soonEndExclUTC, nowS)...)
+		with(nowS, nowS, today, todayStartUTC, nowS, today, soonEnd, todayStartUTC, soonEndExclUTC, nowS, nowS)...)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var bid string
 		var c ColumnStat
-		var overdue, soon, claimed int
-		if err := rows.Scan(&bid, &c.ListID, &c.Name, &c.Type, &c.Cards, &c.Open, &overdue, &soon, &claimed); err != nil {
+		var closed, overdue, soon, claimed int
+		if err := rows.Scan(&bid, &c.ListID, &c.Name, &c.Type, &c.ExcludeFromOpen, &c.Cards, &c.Open, &closed, &c.NotOpen, &overdue, &soon, &claimed); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -200,7 +208,9 @@ func statsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, ids []stri
 		}
 		s.PerColumn = append(s.PerColumn, c)
 		s.Open += c.Open
-		s.Done += c.Cards - c.Open
+		s.NotOpen += c.NotOpen
+		s.Done += closed
+		s.Total += c.Cards
 		s.Overdue += overdue
 		s.DueSoon += soon
 		s.Claimed += claimed
@@ -299,6 +309,8 @@ type ProjectPulse struct {
 	Boards         int          `json:"boards" desc:"number of viewable boards in the project"`
 	ActiveBoards   int          `json:"activeBoards" desc:"viewable boards that hold at least one card"`
 	Open           int          `json:"open" desc:"distinct open cards across viewable boards"`
+	NotOpen        int          `json:"notOpen" desc:"distinct open cards whose only placements are in columns excluded from open counts"`
+	Total          int          `json:"total" desc:"distinct counted cards: open + not open + done"`
 	Done           int          `json:"done" desc:"distinct closed cards across viewable boards"`
 	Closed7d       int          `json:"closed7d" desc:"distinct cards closed in the last 7 days across viewable boards (including archived)"`
 	Overdue        int          `json:"overdue" desc:"distinct open cards past their due date and not marked complete"`
@@ -352,20 +364,26 @@ func projectStatsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, pro
 	today, soonEnd, todayStartUTC, soonEndExclUTC := dueDateBounds(now, loc)
 
 	// 1. distinct cards across active and closed columns of the viewable boards (multi-board cards counted once).
+	claimedSQL := `c.claimed_by IS NOT NULL AND c.claimed_until>=?`
+	openSQL := `c.is_closed=0 AND (l.exclude_from_open=0 OR (` + claimedSQL + `))`
+	var allOpen int
 	if err := d.QueryRowContext(ctx, `SELECT
-		COUNT(DISTINCT CASE WHEN c.is_closed=0 THEN c.id END),
+		COUNT(DISTINCT CASE WHEN `+openSQL+` THEN c.id END),
 		COUNT(DISTINCT CASE WHEN c.is_closed=1 THEN c.id END),
-		COUNT(DISTINCT CASE WHEN `+overdueCondSQL+` THEN c.id END),
-		COUNT(DISTINCT CASE WHEN `+dueSoonCondSQL+` THEN c.id END),
-		COUNT(DISTINCT CASE WHEN c.claimed_by IS NOT NULL AND c.claimed_until>=? THEN c.id END),
+		COUNT(DISTINCT CASE WHEN c.is_closed=0 THEN c.id END),
+		COUNT(DISTINCT CASE WHEN `+overdueCondSQL+` AND (l.exclude_from_open=0 OR (`+claimedSQL+`)) THEN c.id END),
+		COUNT(DISTINCT CASE WHEN `+dueSoonCondSQL+` AND (l.exclude_from_open=0 OR (`+claimedSQL+`)) THEN c.id END),
+		COUNT(DISTINCT CASE WHEN `+claimedSQL+` THEN c.id END),
 		COUNT(DISTINCT p.board_id)
 		FROM card_placements p
 		JOIN lists l ON l.id=p.list_id AND l.type IN ('active','closed')
 		JOIN cards c ON c.id=p.card_id AND c.is_draft=0 AND c.is_template=0
-		WHERE p.board_id IN (`+in+`)`, with(today, todayStartUTC, today, soonEnd, todayStartUTC, soonEndExclUTC, nowS)...).Scan(
-		&out.Open, &out.Done, &out.Overdue, &out.DueSoon, &out.Claimed, &out.ActiveBoards); err != nil {
+		WHERE p.board_id IN (`+in+`)`, with(nowS, today, todayStartUTC, nowS, today, soonEnd, todayStartUTC, soonEndExclUTC, nowS, nowS)...).Scan(
+		&out.Open, &out.Done, &allOpen, &out.Overdue, &out.DueSoon, &out.Claimed, &out.ActiveBoards); err != nil {
 		return out, err
 	}
+	out.NotOpen = max(allOpen-out.Open, 0)
+	out.Total = out.Open + out.NotOpen + out.Done
 
 	// 2. distinct cards closed in the last 7 days (including archived cards so weekly velocity stays accurate).
 	if err := d.QueryRowContext(ctx, `SELECT COUNT(DISTINCT c.id)

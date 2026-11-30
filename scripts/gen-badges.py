@@ -11,7 +11,7 @@ BADGES = [  # (file, label, value, value colour)
     ("database", "database", "SQLite, built in", ACCENT),
     ("deploy", "deploy", "one container, one replica", ACCENT),
     ("cli", "CLI", "Linux · macOS · Windows", ACCENT),
-    ("agents", "agents", "CLI + Claude Code skill", ACCENT),
+    ("agents", "agents", "CLI + Agent Skill", ACCENT),
     ("stack", "built with", "Go + HTMX", ACCENT),
 ]
 CHAR = 6.6   # approx px per char at 11px Verdana/DejaVu (slightly generous so text never clips)

@@ -19,6 +19,7 @@
 .ls .cm-pl{white-space:nowrap}
 .ls-closes-h{margin:0;padding:.15rem .5rem 0;font-size:var(--text-sm);font-weight:700;color:var(--fg)}
 .ls-closes-opts{display:flex;flex-direction:column}
+.ls-excludechip{color:var(--muted)}
 .ls-closes-val{display:inline-flex;align-items:center;gap:.3em}
 .ls-closes-val .closed-mark-ico{flex:none;color:var(--success)}
 .cards-badge-closed .closed-mark-ico{flex:none}

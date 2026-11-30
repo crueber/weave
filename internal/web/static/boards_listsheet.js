@@ -238,6 +238,20 @@
       var sm = q('details[data-pop=closes]>summary'); if (sm) sm.focus({ preventScroll: true });
       // the switch may have closed or re-opened the column's cards: redraw the board behind the sheet (check marks)
       if (window.Boards && window.Boards.refresh) window.Boards.refresh(true);
+    } else if (kind === 'exclude') {
+      // "Exclude from open counts": two explicit options, so the request always sends true or false.
+      var ex = el.dataset.exclude === '1';
+      var ec = s.querySelector('[data-ls-exclude]'); if (ec) ec.hidden = !ex;
+      s.querySelectorAll('[data-ls-exclude-val]').forEach(function (n) { n.textContent = ex ? 'Excluded' : 'Included'; });
+      s.querySelectorAll('[data-exclude]').forEach(function (f) {
+        var on = f.dataset.exclude === (ex ? '1' : '0'), b = f.querySelector('button');
+        if (!b) return;
+        b.classList.toggle('is-on', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
+        var t = b.querySelector('.cm-tick'); if (t) t.textContent = on ? '✓' : '';
+      });
+      closePops();
+      var sm3 = q('details[data-pop=exclude]>summary'); if (sm3) sm3.focus({preventScroll: true});
+      if (window.Boards && window.Boards.refresh) window.Boards.refresh(true);
     } else if (kind === 'wip') {
       var wi = s.querySelector('[data-ls-wip-input]'), n = el.hasAttribute('data-ls-wip-clear') ? 0 : parseInt(wi.value, 10);
       s.dataset.wip = n > 0 ? n : 0; renderChips();

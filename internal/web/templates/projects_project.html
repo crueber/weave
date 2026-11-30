@@ -87,8 +87,9 @@
     {{- if .Closed7d}}<span class="pp-stat pp-stat-vel"><b>{{.Closed7d}}</b><small>closed (7d)</small></span>{{end}}
   </div>
   {{- if .Total}}
-  <div class="pp-progress" aria-hidden="true" title="{{.Done}} done of {{.Total}} total cards ({{.CompletePct}}%)">
+  <div class="pp-progress" aria-hidden="true" title="{{.Done}} done of {{.Total}} total cards ({{.CompletePct}}%){{if .NotOpen}}; {{.NotOpen}} not counted as open{{end}}">
     {{- if .Done}}<i class="pp-seg-done" style="{{.DoneWidth}}"></i>{{end}}
+    {{- if .NotOpen}}<i class="pp-seg-muted" style="{{.NotOpenWidth}}"></i>{{end}}
     {{- if .Open}}<i class="pp-seg-open" style="{{.OpenWidth}}"></i>{{end}}
   </div>{{end}}
   {{- if or .Overdue .DueSoon .Claimed .Avatars .Ago}}

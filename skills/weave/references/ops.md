@@ -1935,6 +1935,7 @@ Rename / recolour a list, set its description (brief for agents), soft WIP limit
 | `--wipLimit` | body | number |  | soft WIP limit (1-10000): the column header shows n/limit and flags it when over; advisory only, nothing is blocked; 0 removes the limit |
 | `--position` | body | number |  |  |
 | `--archiveAfter` | body | number |  | auto-archive (1-10000): the column keeps at most this many cards; whenever more land here, the ones that have been in it longest (oldest list change first) go to the board's archive, where card.restore brings them back; cards with a live claim and, for now, cards with a recurrence rule are skipped (they still count); 0 turns it off. Setting or lowering it applies at once to the cards already here: when that would archive cards, confirmArchive=true is required (409 conflict with the count otherwise; list.archivePreview counts them) |
+| `--excludeFromOpen` | body | bool |  | exclude this column's cards from open counts on the board and project pages (they still count as total and are not closed; a card with a live claim always counts as open) |
 | `--confirmArchive` | body | bool |  | with archiveAfter: confirm that the cards over the new limit are archived right now |
 | `--existingCards` | body | string |  | when type changes: flip (default) = also close the open cards already in the column (switching to closed) or re-open its closed cards (switching to active); keep = leave them as they are, the setting applies only to cards that land from now on |
 

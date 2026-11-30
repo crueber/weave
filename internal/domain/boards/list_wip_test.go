@@ -135,6 +135,8 @@ func TestListSheetRoutes(t *testing.T) {
 	other := addList(t, e, b.ID, "Done")
 	desc := "check the diff <b>carefully</b>"
 	call[boards.List](t, e, "list.update", boards.ListUpdateIn{ID: l.ID, Description: &desc, WIPLimit: ip(1)})
+	excluded := true
+	call[boards.List](t, e, "list.update", boards.ListUpdateIn{ID: l.ID, ExcludeFromOpen: &excluded})
 	addCard(t, e, b.ID, l.ID, "c1", "one", 1, "")
 	addCard(t, e, b.ID, l.ID, "c2", "two", 2, "")
 	call[boards.Member](t, e, "board.member.add", boards.MemberAddIn{BoardID: b.ID, UserID: viewer.UserID, Role: "viewer"})
@@ -145,7 +147,7 @@ func TestListSheetRoutes(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("fragment: %d %s", code, body)
 	}
-	for _, want := range []string{`id="list-sheet"`, `class="ls cm"`, `data-ls-form="name"`, `data-ls-form="desc"`, `data-pop="closes"`, `/ui/lists/` + l.ID + `/type-preview?type=closed&amp;ctx=sheet`, `data-ls-form="wip"`, `data-ls-form="sort"`, `data-ls-form="move"`, `hx-get="/ui/agent-prompt?scope=list&amp;id=` + l.ID + `"`, `data-ls-delete`, `data-ls-archive`,
+	for _, want := range []string{`id="list-sheet"`, `class="ls cm"`, `data-ls-form="name"`, `data-ls-form="desc"`, `data-pop="closes"`, `/ui/lists/` + l.ID + `/type-preview?type=closed&amp;ctx=sheet`, `data-ls-form="wip"`, `data-ls-form="exclude"`, `data-ls-exclude`, `Not counted as open`, `data-ls-form="sort"`, `data-ls-form="move"`, `hx-get="/ui/agent-prompt?scope=list&amp;id=` + l.ID + `"`, `data-ls-delete`, `data-ls-archive`,
 		`value="` + other.ID + `"`, "WIP 2/1, over the limit", `class="cards-badge ls-wipchip cards-badge-warn is-over"`, `data-ls-nav="` + other.ID + `"`, `hx-get="/ui/lists/` + l.ID + `/activity"`, `data-ls-desc-edit`, `cm-desc-view is-editable`, `&lt;b&gt;carefully&lt;/b&gt;`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sheet lacks %q", want)
@@ -170,7 +172,7 @@ func TestListSheetRoutes(t *testing.T) {
 	}
 	// board header: settings icon is a real button, WIP badge flags the column
 	_, board := get(t, m, "/boards/"+b.ID, false)
-	for _, want := range []string{`<button type="button" class="boards-menuitem boards-settings-item" role="menuitem" data-list-sheet="` + l.ID + `" data-cap="column-settings">`, `boards-wip is-over`} {
+	for _, want := range []string{`<button type="button" class="boards-menuitem boards-settings-item" role="menuitem" data-list-sheet="` + l.ID + `" data-cap="column-settings">`, `boards-wip is-over`, `boards-col-exclude`} {
 		if !strings.Contains(board, want) {
 			t.Errorf("board lacks %q", want)
 		}

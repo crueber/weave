@@ -24,9 +24,12 @@ type List struct {
 	Description *string  `json:"description,omitempty" desc:"brief for this column: what a card here asks for (agents read it)"`
 	WIPLimit    *int     `json:"wipLimit,omitempty" desc:"soft work-in-progress limit: how many cards this column should hold at most (advisory, nothing is blocked); absent = no limit"`
 	// ArchiveAfter is the auto-archive setting (lists.archive_after); independent of the WIP limit.
-	ArchiveAfter *int    `json:"archiveAfter,omitempty" desc:"auto-archive: the column keeps at most this many cards; when more land here, the ones that have been in it longest go to the board's archive (cards with a live claim and, for now, recurring cards are skipped); absent = off"`
-	CreatedAt    string  `json:"createdAt"`
-	UpdatedAt    *string `json:"updatedAt,omitempty"`
+	ArchiveAfter *int `json:"archiveAfter,omitempty" desc:"auto-archive: the column keeps at most this many cards; when more land here, the ones that have been in it longest go to the board's archive (cards with a live claim and, for now, recurring cards are skipped); absent = off"`
+	// ExcludeFromOpen keeps the column's cards out of the open counts (they still count as total and are not
+	// closed; a live claim always counts as open).
+	ExcludeFromOpen bool    `json:"excludeFromOpen" desc:"exclude this column's cards from open counts on the board and project pages; they still count in the total and are not closed; a card with a live claim always counts as open"`
+	CreatedAt       string  `json:"createdAt"`
+	UpdatedAt       *string `json:"updatedAt,omitempty"`
 	// IsSubscribed is set by list.get only: the caller's own watch state. Every other path (board.get lists, board.tree,
 	// events, exports, templates) leaves it nil, so it never travels.
 	IsSubscribed *bool `json:"isSubscribed,omitempty" desc:"list.get only: whether you watch this column"`
@@ -49,11 +52,11 @@ func checkWIP(n int) (*int, error) {
 	return &n, nil
 }
 
-const listCols = `id,board_id,type,position,name,color,description,wip_limit,archive_after,created_at,updated_at`
+const listCols = `id,board_id,type,position,name,color,description,wip_limit,archive_after,exclude_from_open,created_at,updated_at`
 
 func scanList(r interface{ Scan(...any) error }) (List, error) {
 	var l List
-	err := r.Scan(&l.ID, &l.BoardID, &l.Type, &l.Position, &l.Name, &l.Color, &l.Description, &l.WIPLimit, &l.ArchiveAfter, &l.CreatedAt, &l.UpdatedAt)
+	err := r.Scan(&l.ID, &l.BoardID, &l.Type, &l.Position, &l.Name, &l.Color, &l.Description, &l.WIPLimit, &l.ArchiveAfter, &l.ExcludeFromOpen, &l.CreatedAt, &l.UpdatedAt)
 	return l, err
 }
 
@@ -111,15 +114,16 @@ type ListCreateIn struct {
 	Position     *float64 `json:"position"`
 }
 type ListUpdateIn struct {
-	ID             string   `path:"id"`
-	Name           *string  `json:"name"`
-	Color          *string  `json:"color" desc:"column colour: #rrggbb or a preset name; empty string clears the colour"`
-	Type           *string  `json:"type" desc:"closed = close cards that land here (created in or moved to the column; moving them to an active column re-opens them), active = do not; see existingCards for the cards already in the column (list.typePreview counts them)"`
-	Description    *string  `json:"description" desc:"brief for this column: what a card that lands here asks for; empty string clears it"`
-	WIPLimit       *int     `json:"wipLimit" desc:"soft WIP limit (1-10000): the column header shows n/limit and flags it when over; advisory only, nothing is blocked; 0 removes the limit"`
-	Position       *float64 `json:"position"`
-	ArchiveAfter   *int     `json:"archiveAfter" desc:"auto-archive (1-10000): the column keeps at most this many cards; whenever more land here, the ones that have been in it longest (oldest list change first) go to the board's archive, where card.restore brings them back; cards with a live claim and, for now, cards with a recurrence rule are skipped (they still count); 0 turns it off. Setting or lowering it applies at once to the cards already here: when that would archive cards, confirmArchive=true is required (409 conflict with the count otherwise; list.archivePreview counts them)"`
-	ConfirmArchive bool     `json:"confirmArchive" desc:"with archiveAfter: confirm that the cards over the new limit are archived right now"`
+	ID              string   `path:"id"`
+	Name            *string  `json:"name"`
+	Color           *string  `json:"color" desc:"column colour: #rrggbb or a preset name; empty string clears the colour"`
+	Type            *string  `json:"type" desc:"closed = close cards that land here (created in or moved to the column; moving them to an active column re-opens them), active = do not; see existingCards for the cards already in the column (list.typePreview counts them)"`
+	Description     *string  `json:"description" desc:"brief for this column: what a card that lands here asks for; empty string clears it"`
+	WIPLimit        *int     `json:"wipLimit" desc:"soft WIP limit (1-10000): the column header shows n/limit and flags it when over; advisory only, nothing is blocked; 0 removes the limit"`
+	Position        *float64 `json:"position"`
+	ArchiveAfter    *int     `json:"archiveAfter" desc:"auto-archive (1-10000): the column keeps at most this many cards; whenever more land here, the ones that have been in it longest (oldest list change first) go to the board's archive, where card.restore brings them back; cards with a live claim and, for now, cards with a recurrence rule are skipped (they still count); 0 turns it off. Setting or lowering it applies at once to the cards already here: when that would archive cards, confirmArchive=true is required (409 conflict with the count otherwise; list.archivePreview counts them)"`
+	ExcludeFromOpen *bool    `json:"excludeFromOpen" desc:"exclude this column's cards from open counts on the board and project pages (they still count as total and are not closed; a card with a live claim always counts as open)"`
+	ConfirmArchive  bool     `json:"confirmArchive" desc:"with archiveAfter: confirm that the cards over the new limit are archived right now"`
 	// ExistingCards only matters when Type changes the column's closing setting.
 	ExistingCards string `json:"existingCards" desc:"when type changes: flip (default) = also close the open cards already in the column (switching to closed) or re-open its closed cards (switching to active); keep = leave them as they are, the setting applies only to cards that land from now on"`
 }
@@ -345,10 +349,13 @@ func registerListOps() {
 			if in.ArchiveAfter != nil {
 				l.ArchiveAfter = newKeep
 			}
+			if in.ExcludeFromOpen != nil {
+				l.ExcludeFromOpen = *in.ExcludeFromOpen
+			}
 			if in.Position != nil {
 				l.Position = in.Position
 			}
-			if _, err := tx.ExecContext(e.Ctx, `UPDATE lists SET name=?,color=?,type=?,position=?,description=?,wip_limit=?,archive_after=?,updated_at=? WHERE id=?`, l.Name, l.Color, l.Type, l.Position, l.Description, l.WIPLimit, l.ArchiveAfter, db.Now(), l.ID); err != nil {
+			if _, err := tx.ExecContext(e.Ctx, `UPDATE lists SET name=?,color=?,type=?,position=?,description=?,wip_limit=?,archive_after=?,exclude_from_open=?,updated_at=? WHERE id=?`, l.Name, l.Color, l.Type, l.Position, l.Description, l.WIPLimit, l.ArchiveAfter, l.ExcludeFromOpen, db.Now(), l.ID); err != nil {
 				return err
 			}
 			// Auto-archive applies at once to the cards already in the column whenever the request names archiveAfter

@@ -894,3 +894,19 @@ func TestCardCounterSetting(t *testing.T) {
 		t.Error("counter off: the WIP limit badge must still render for a column with a limit")
 	}
 }
+
+// The 1-5 view shortcut must be available on every board view page, not only the kanban board.
+func TestViewNumberKeysScriptOnAllBoardViews(t *testing.T) {
+	e := fixture(t)
+	b := newBoard(t, e, "Views")
+	m := mux(e)
+	for _, path := range []string{"/boards/" + b.ID, "/boards/" + b.ID + "/calendar", "/boards/" + b.ID + "/map"} {
+		code, body := get(t, m, path, false)
+		if code != 200 {
+			t.Fatalf("GET %s -> %d", path, code)
+		}
+		if !strings.Contains(body, `/static/view_keys.js`) {
+			t.Errorf("GET %s does not load the shared view-key handler", path)
+		}
+	}
+}

@@ -118,6 +118,13 @@ func TestNewProjectPulse(t *testing.T) {
 	if pp == nil || pp.CompletePct != 60 || pp.DoneWidth != "--w:60%" || pp.OpenWidth != "--w:40%" || pp.MoreMembers != 2 || pp.SparkTotal != 21 || pp.Ago != "30m ago" {
 		t.Fatalf("unexpected project pulse: %+v", pp)
 	}
+	ppNot := newProjectPulse(boards.ProjectPulse{Boards: 1, Open: 8, NotOpen: 4, Done: 12, Total: 24, Activity7d: make([]int, 7)}, now)
+	if ppNot == nil || ppNot.Total != 24 || ppNot.NotOpen != 4 || ppNot.CompletePct != 50 || ppNot.NotOpenWidth != "--w:17%" || ppNot.OpenWidth != "--w:33%" {
+		t.Fatalf("unexpected not-open pulse: %+v", ppNot)
+	}
+	if !strings.Contains(ppNot.Summary, "4 not counted as open") {
+		t.Errorf("not-open pulse summary missing the exclusion: %s", ppNot.Summary)
+	}
 	for _, want := range []string{"3 boards", "8 open cards", "12 done (60%)", "5 closed in the last 7 days", "2 overdue", "3 due this week", "1 card claimed", "2 agents listening", "7 members", "21 changes in the last 7 days", "active 30 minutes ago"} {
 		if !strings.Contains(pp.Summary, want) {
 			t.Errorf("project pulse summary missing %q: %s", want, pp.Summary)

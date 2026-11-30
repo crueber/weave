@@ -34,6 +34,7 @@
       <span class="cards-badge ls-keepchip" data-ls-keep title="Older cards are archived automatically"{{if not $d.Keep}} hidden{{end}}>{{template "archive_after_ico"}}<span data-ls-keep-text>{{if $d.Keep}}Keeps newest {{$d.Keep}}{{end}}</span></span>
       <span class="cards-badge" data-ls-count>{{$d.Total}} {{if eq $d.Total 1}}card{{else}}cards{{end}}</span>
       <span class="cards-badge ls-wipchip{{if $d.Over}} cards-badge-warn is-over{{end}}" data-ls-wip{{if not $d.WIP}} hidden{{end}}>{{if $d.Over}}<b class="ls-flag" aria-hidden="true">!</b>{{end}}<span data-ls-wip-text>{{if $d.WIP}}WIP {{$d.Total}}/{{$d.WIP}}{{if $d.Over}}, over the limit{{end}}{{end}}</span></span>
+      <span class="cards-badge ls-excludechip" data-ls-exclude title="This column's cards are excluded from open counts"{{if not $l.ExcludeFromOpen}} hidden{{end}}>Not counted as open</span>
     </div>
   </header>
 
@@ -101,10 +102,20 @@
               <form hx-patch="/ui/lists/{{$l.ID}}" hx-swap="none" data-ls-form="archive" data-keep="0" data-ls-keep-clear{{if not $d.Keep}} hidden{{end}}><input type="hidden" name="archiveAfter" value=""><button class="cm-quiet">Turn off</button></form>
               <div class="ls-closes-confirm" id="ls-archive-confirm" aria-live="polite"></div>
             </div></details></div>
+        <div class="cm-prop" data-prop="exclude"><span class="cm-pl" id="ls-pl-exclude">Open counts</span>
+          <details class="cm-pv cards-pop" data-pop="exclude"><summary class="cm-val" aria-labelledby="ls-pl-exclude" data-pl="Open counts" title="Exclude this column from open counts"><span class="cm-vtext" data-ls-exclude-val>{{if $l.ExcludeFromOpen}}Excluded{{else}}Included{{end}}</span></summary>
+            <div class="cm-popbody cards-popbody" role="group" aria-label="Open counts">
+              <p class="cm-hint">Exclude this column's cards from the board and project open counts. They still count as total and are not closed. A card with a live claim always counts as open.</p>
+              <div class="ls-closes-opts" role="group" aria-label="Exclude from open counts">
+                <form hx-patch="/ui/lists/{{$l.ID}}" hx-swap="none" data-ls-form="exclude" data-exclude="0"><input type="hidden" name="excludeFromOpen" value="false"><button type="submit" class="cm-opt{{if not $l.ExcludeFromOpen}} is-on{{end}}" role="radio" aria-checked="{{if not $l.ExcludeFromOpen}}true{{else}}false{{end}}"><span class="cm-tick" aria-hidden="true">{{if not $l.ExcludeFromOpen}}&#10003;{{end}}</span>Included</button></form>
+                <form hx-patch="/ui/lists/{{$l.ID}}" hx-swap="none" data-ls-form="exclude" data-exclude="1"><input type="hidden" name="excludeFromOpen" value="true"><button type="submit" class="cm-opt{{if $l.ExcludeFromOpen}} is-on{{end}}" role="radio" aria-checked="{{if $l.ExcludeFromOpen}}true{{else}}false{{end}}"><span class="cm-tick" aria-hidden="true">{{if $l.ExcludeFromOpen}}&#10003;{{end}}</span>Excluded</button></form>
+              </div>
+            </div></details></div>
         {{else}}
         <div class="cm-prop" data-prop="closes"><span class="cm-pl">Auto-close</span><span class="cm-pv cm-ro" data-pl="Auto-close" title="Close cards that land here"><span class="cm-vtext ls-closes-val">{{if eq $l.Type "closed"}}{{template "closed_mark_ico"}}On{{else}}Off{{end}}</span></span></div>
         <div class="cm-prop" data-prop="wip"><span class="cm-pl">WIP limit</span><span class="cm-pv cm-ro" data-pl="WIP limit"><span class="cm-vtext">{{if $d.WIP}}Max {{$d.WIP}}{{if $d.Over}} (over){{end}}{{else}}None{{end}}</span></span></div>
         <div class="cm-prop" data-prop="archive"><span class="cm-pl">Auto-archive</span><span class="cm-pv cm-ro" data-pl="Auto-archive" title="Keep the newest N cards; older cards are archived automatically"><span class="cm-vtext ls-keep-val">{{if $d.Keep}}{{template "archive_after_ico"}}Keep {{$d.Keep}}{{else}}Off{{end}}</span></span></div>
+        <div class="cm-prop" data-prop="exclude"><span class="cm-pl">Open counts</span><span class="cm-pv cm-ro" data-pl="Open counts" title="Excluded from open counts"><span class="cm-vtext" data-ls-exclude-val>{{if $l.ExcludeFromOpen}}Excluded{{else}}Included{{end}}</span></span></div>
         {{end}}
         <div class="cm-prop" data-prop="cards"><span class="cm-pl">Cards</span><span class="cm-pv cm-ro" data-pl="Cards"><span class="cm-vtext" data-ls-count-val>{{$d.Total}}</span></span></div>
         <div class="cm-prop" data-prop="created"><span class="cm-pl">Created</span><span class="cm-pv cm-ro" data-pl="Created"><span class="cm-vtext">{{cards_when $l.CreatedAt}}</span></span></div>

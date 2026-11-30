@@ -1,3 +1,4 @@
+{{define "exclude_open_ico"}}<svg class="exclude-open-ico" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M1.5 8s2.6-4.5 6.5-4.5S14.5 8 14.5 8s-2.6 4.5-6.5 4.5S1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2 2l12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>{{end}}
 {{define "boards_body_in"}}<div id="board-body" class="boards-body boards-view-{{.View}}" data-board="{{.Board.ID}}" data-body-url="{{.BodyURL}}"{{if ne .Show "active"}} hx-get="{{.BodyURL}}" hx-trigger="load" hx-swap="innerHTML"{{end}}>
 {{if eq .Show "active"}}
 {{template "boards_chips" .}}
@@ -25,6 +26,7 @@
     <h2 class="boards-col-title"{{if $p.CanEdit}} data-rename="{{$c.List.ID}}" tabindex="0" title="Click to rename"{{end}}>{{$name}}</h2>
     {{if eq $c.List.Type "closed"}}<span class="boards-col-closes" role="img" aria-label="Closes cards that land here" title="Closes cards that land here">{{template "closed_mark_ico"}}</span>{{end}}
     {{with $c.List.ArchiveAfter}}<span class="boards-col-archive" role="img" aria-label="Auto-archive: keeps the newest {{.}} cards" title="Keeps the newest {{.}} cards; older cards are archived automatically">{{template "archive_after_ico"}}</span>{{end}}
+    {{if $c.List.ExcludeFromOpen}}<span class="boards-col-exclude" role="img" aria-label="Not counted as open" title="Not counted as open (column setting: Exclude from open counts)">{{template "exclude_open_ico"}}</span>{{end}}
     {{if $c.Watching}}<span class="boards-col-watch" role="img" aria-label="You watch this column" title="You watch this column">{{template "watch_bell" true}}</span>{{end}}
     {{if $c.Listeners}}<span class="boards-listeners" tabindex="0" role="note" aria-label="Listening to {{$name}}: {{range $i, $l := $c.Listeners}}{{if $i}}, {{end}}{{$l.Label}}{{end}}"><svg class="ico" aria-hidden="true"><use href="#i-robot"/></svg>{{if gt (len $c.Listeners) 1}}<span class="boards-listeners-n">{{len $c.Listeners}}</span>{{end}}
       <span class="boards-listeners-pop" role="tooltip"><strong>Listening</strong>{{range $c.Listeners}}<span>{{if .IsAgent}}agent {{end}}{{.Label}}{{if ne .Label .Name}} <small>({{.Name}})</small>{{end}}</span>{{end}}</span></span>{{end}}

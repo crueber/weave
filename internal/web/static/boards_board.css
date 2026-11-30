@@ -405,6 +405,9 @@ label.chk{flex-direction:row;display:inline-flex;gap:.4rem;align-items:center}
 /* auto-archive (lists.archive_after): the header glyph, named for screen readers */
 .boards-col-archive{display:inline-flex;align-items:center;flex:none;color:var(--fg-2)}
 .boards-col-archive .archive-after-ico{width:.9rem;height:.9rem}
+
+.boards-col-exclude{display:inline-flex;align-items:center;flex:none;color:var(--muted)}
+.boards-col-exclude .exclude-open-ico{width:.9rem;height:.9rem}
 .boards-menu-pop .boards-watch-item,.boards-menu-pop .boards-settings-item{display:flex;align-items:center;gap:.5rem}
 .boards-watch-item .watch-ico,.boards-settings-item .ico{width:1rem;height:1rem;flex:none;color:var(--fg-2)}
 .boards-watch-item.is-on .watch-ico{color:var(--accent)}

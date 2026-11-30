@@ -529,15 +529,21 @@ func cmdListStats(a *App, args []string) int {
 			continue
 		}
 		cards, _ := lm["cards"].([]any)
+		exclude, _ := lm["excludeFromOpen"].(bool)
 		st := map[string]any{"id": str(lm, "id"), "name": str(lm, "name"), "cards": len(cards)}
 		claimed, overdue, closed := 0, 0, 0
 		for _, c := range cards {
 			cm, _ := c.(map[string]any)
-			if str(cm, "claimedBy") != "" {
+			claimedBy := str(cm, "claimedBy")
+			if claimedBy != "" {
 				claimed++
 			}
 			if v, _ := cm["isClosed"].(bool); v {
 				closed++
+			}
+			// An excluded column's cards are not open unless they are claimed.
+			if exclude && claimedBy == "" {
+				continue
 			}
 			if d := str(cm, "dueDate"); d != "" {
 				if t, err := time.Parse(time.RFC3339, d); err == nil && t.Before(now) {

@@ -225,23 +225,23 @@ jq -c '.steps[] | {name: .title}' plan.json |
     --list Backlog --from-stdin</code></pre>
           <ul class="ticks">
             <li><code>weave listen</code> resumes exactly where it stopped; <code>weave next --claim</code> pulls one card and exits 10 when the queue is empty.</li>
-            <li><code>weave skill install</code> detects Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Copilot and more, and teaches each one how to use Weave.</li>
+            <li><code>weave skill install</code> detects Codex, Cursor, Gemini CLI, OpenCode, Copilot and more, and teaches each one how to use Weave.</li>
             <li><strong>Connect an agent</strong> in the browser hands you a ready-to-paste prompt for a project, a board, a column or an unattended runner. It never contains a key.</li>
           </ul>
         </div>
 
         <div class="agent-card">
           <h3>The Weave MCP bridge</h3>
-          <p><code>weave mcp</code> is a Model Context Protocol server built into the same CLI. Claude Code, Claude Desktop, Cursor, VS Code, Gemini CLI and other MCP clients get typed tools instead of shell commands, with the same permissions as your key and nothing more.</p>
+          <p><code>weave mcp</code> is a Model Context Protocol server built into the same CLI. Cursor, VS Code, Gemini CLI and other MCP clients get typed tools instead of shell commands, with the same permissions as your key and nothing more.</p>
           <ul class="ticks">
             <li>A curated set of tools for daily work (board tree, cards, comments, claims, checklists, labels, search, attachments), plus <code>weave_ops</code> to find any other operation and <code>weave_call</code> to run it. Destructive calls need an explicit <code>confirm</code>.</li>
             <li>The Connect-an-agent prompts arrive as MCP prompts, and boards and cards as <code>weave://board/{id}</code> and <code>weave://card/{id}</code> resources.</li>
             <li>Guarded file uploads: only from allowed folders, never from credential paths such as <code>.ssh</code> or <code>.env</code>. Downloads go to a file, not into the chat.</li>
             <li>The API key is never written into the client's config; the bridge reads your <code>weave login</code> profile.</li>
           </ul>
-<pre class="code" tabindex="0" aria-label="MCP setup example"><code><span class="c"># print the entry for your client (claude-desktop,</span>
-<span class="c"># claude, cursor, vscode, gemini, codex...)</span>
-weave mcp --print-config claude-desktop
+<pre class="code" tabindex="0" aria-label="MCP setup example"><code><span class="c"># print the entry for your client (cursor,</span>
+<span class="c"># vscode, gemini, codex...)</span>
+weave mcp --print-config cursor
 <span class="c"># or merge it into the client's config for you</span>
 weave skill install --target cursor --mcp</code></pre>
 <pre class="code" tabindex="0" aria-label="Printed MCP configuration"><code>{

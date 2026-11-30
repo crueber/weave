@@ -37,6 +37,7 @@ type sparkBar struct {
 type boardTile struct {
 	Empty       bool // no cards at all: name + "No cards yet" only
 	Open, Done  int
+	NotOpen     int
 	Rows        []statRow
 	Overdue     int
 	DueSoon     int
@@ -181,7 +182,7 @@ func ago(at string, now time.Time) (short, long string) {
 
 // newTile builds a tile from a board's stats.
 func newTile(s boards.BoardStats, now time.Time) *boardTile {
-	t := &boardTile{Open: s.Open, Done: s.Done, Overdue: s.Overdue, DueSoon: s.DueSoon, Claimed: s.Claimed, Listening: s.Listening, Members: s.Members}
+	t := &boardTile{Open: s.Open, Done: s.Done, NotOpen: s.NotOpen, Overdue: s.Overdue, DueSoon: s.DueSoon, Claimed: s.Claimed, Listening: s.Listening, Members: s.Members}
 	t.Ago, t.AgoLong = ago(s.LastActivityAt, now)
 	t.At = s.LastActivityAt
 	if s.Cards() == 0 {
@@ -207,6 +208,9 @@ func newTile(s boards.BoardStats, now time.Time) *boardTile {
 	}
 	// The sentence a screen reader hears after the board name (the visual parts are aria-hidden).
 	parts := []string{plural(s.Open, "open card", "open cards")}
+	if s.NotOpen > 0 {
+		parts = append(parts, fmt.Sprintf("%d not counted as open", s.NotOpen))
+	}
 	if s.Done > 0 {
 		parts = append(parts, fmt.Sprintf("%d done", s.Done))
 	}
@@ -237,39 +241,44 @@ func newTile(s boards.BoardStats, now time.Time) *boardTile {
 
 // projectPulse is the rolled-up view model of the overall project pulse banner across all viewable boards.
 type projectPulse struct {
-	Boards      int
-	Open, Done  int
-	Total       int
-	Closed7d    int
-	CompletePct int
-	DoneWidth   template.CSS // --w:NN% (server-generated integer)
-	OpenWidth   template.CSS // --w:NN% (server-generated integer)
-	Overdue     int
-	DueSoon     int
-	Claimed     int
-	Listening   int
-	Avatars     []boards.StatMember
-	MoreMembers int
-	Members     int
-	Spark       []sparkBar
-	SparkTotal  int
-	SparkTitle  string
-	Ago         string
-	AgoLong     string
-	At          string
-	Summary     string
+	Boards              int
+	Open, NotOpen, Done int
+	Total               int
+	Closed7d            int
+	CompletePct         int
+	DoneWidth           template.CSS // --w:NN% (server-generated integer)
+	NotOpenWidth        template.CSS // --w:NN% (server-generated integer)
+	OpenWidth           template.CSS // --w:NN% (server-generated integer)
+	Overdue             int
+	DueSoon             int
+	Claimed             int
+	Listening           int
+	Avatars             []boards.StatMember
+	MoreMembers         int
+	Members             int
+	Spark               []sparkBar
+	SparkTotal          int
+	SparkTitle          string
+	Ago                 string
+	AgoLong             string
+	At                  string
+	Summary             string
 }
 
 // newProjectPulse builds the overall project pulse banner from deduplicated project-wide stats.
 // Returns nil when the project has no cards across its viewable boards (and nothing closed in the last 7 days).
 func newProjectPulse(p boards.ProjectPulse, now time.Time) *projectPulse {
-	total := p.Open + p.Done
+	total := p.Total
+	if total == 0 {
+		total = p.Open + p.NotOpen + p.Done
+	}
 	if total == 0 && p.Closed7d == 0 {
 		return nil
 	}
 	pp := &projectPulse{
 		Boards:      p.Boards,
 		Open:        p.Open,
+		NotOpen:     p.NotOpen,
 		Done:        p.Done,
 		Total:       total,
 		Closed7d:    p.Closed7d,
@@ -285,9 +294,14 @@ func newProjectPulse(p boards.ProjectPulse, now time.Time) *projectPulse {
 	pp.Ago, pp.AgoLong = ago(p.LastActivityAt, now)
 	if total > 0 {
 		donePct := (p.Done*100 + total/2) / total
+		notPct := (p.NotOpen*100 + total/2) / total
+		if donePct+notPct > 100 {
+			notPct = 100 - donePct
+		}
 		pp.CompletePct = donePct
 		pp.DoneWidth = template.CSS(fmt.Sprintf("--w:%d%%", donePct))
-		pp.OpenWidth = template.CSS(fmt.Sprintf("--w:%d%%", 100-donePct))
+		pp.NotOpenWidth = template.CSS(fmt.Sprintf("--w:%d%%", notPct))
+		pp.OpenWidth = template.CSS(fmt.Sprintf("--w:%d%%", max(100-donePct-notPct, 0)))
 	}
 	top, sum := 0, 0
 	for _, n := range p.Activity7d {
@@ -307,6 +321,9 @@ func newProjectPulse(p boards.ProjectPulse, now time.Time) *projectPulse {
 	parts := []string{plural(p.Boards, "board", "boards")}
 	if p.Open > 0 {
 		parts = append(parts, plural(p.Open, "open card", "open cards"))
+	}
+	if p.NotOpen > 0 {
+		parts = append(parts, fmt.Sprintf("%d not counted as open", p.NotOpen))
 	}
 	if p.Done > 0 {
 		parts = append(parts, fmt.Sprintf("%d done (%d%%)", p.Done, pp.CompletePct))

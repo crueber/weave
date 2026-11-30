@@ -8,7 +8,7 @@
   <a href="#configuration"><img src="docs/badges/database.svg" alt="Database: SQLite, built in"></a>
   <a href="#install"><img src="docs/badges/deploy.svg" alt="Deploy: one container, one replica"></a>
   <a href="#agent-install"><img src="docs/badges/cli.svg" alt="CLI: Linux, macOS, Windows"></a>
-  <a href="#agent-install"><img src="docs/badges/agents.svg" alt="Agents: CLI and agent skill for major coding agents"></a>
+  <a href="#agent-install"><img src="docs/badges/agents.svg" alt="Agents: CLI + Agent Skill"></a>
   <a href="docs/DESIGN.md"><img src="docs/badges/stack.svg" alt="Built with Go and HTMX"></a>
 </p>
 

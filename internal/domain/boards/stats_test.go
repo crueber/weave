@@ -28,6 +28,11 @@ type statCard struct {
 
 func insertStatCard(t *testing.T, e *ops.Env, boardID string, c statCard) {
 	t.Helper()
+	insertStatCardID(t, e, boardID, c)
+}
+
+func insertStatCardID(t *testing.T, e *ops.Env, boardID string, c statCard) string {
+	t.Helper()
 	var due, cb, cu any
 	if c.due != "" {
 		due = c.due
@@ -35,10 +40,12 @@ func insertStatCard(t *testing.T, e *ops.Env, boardID string, c statCard) {
 	if c.claimedBy != "" {
 		cb, cu = c.claimedBy, c.claimU
 	}
+	id := db.NewID()
 	if _, err := e.DB.Exec(`INSERT INTO cards(id,board_id,list_id,position,name,due_date,is_due_completed,is_closed,is_draft,is_template,claimed_by,claimed_until,list_changed_at,created_at)
-		VALUES(?,?,?,1,'secret card name',?,?,?,?,?,?,?,?,?)`, db.NewID(), boardID, c.list, due, c.dueDone, c.closed, c.draft, c.template, cb, cu, db.Now(), db.Now()); err != nil {
+		VALUES(?,?,?,1,'secret card name',?,?,?,?,?,?,?,?,?)`, id, boardID, c.list, due, c.dueDone, c.closed, c.draft, c.template, cb, cu, db.Now(), db.Now()); err != nil {
 		t.Fatal(err)
 	}
+	return id
 }
 
 func rfc(d time.Duration) string { return time.Now().UTC().Add(d).Format(time.RFC3339) }
@@ -133,6 +140,83 @@ func TestStatsTable(t *testing.T) {
 	call[boards.Member](t, e, "board.member.add", boards.MemberAddIn{BoardID: empty.ID, UserID: viewer.UserID, Role: "viewer"})
 	if st, _ := boards.Stats(testutil.As(e, viewer), []string{b.ID, empty.ID}); len(st) != 1 || st[empty.ID].BoardID != empty.ID {
 		t.Fatalf("viewer: %v", st)
+	}
+}
+
+func TestStatsExcludeFromOpen(t *testing.T) {
+	e := fixture(t)
+	b := newBoard(t, e, "Counts")
+	todo := addList(t, e, b.ID, "Todo")
+	waiting := addList(t, e, b.ID, "Waiting")
+	done := call[boards.List](t, e, "list.create", boards.ListCreateIn{BoardID: b.ID, Name: "Done", Type: "closed"})
+
+	yes := true
+	call[boards.List](t, e, "list.update", boards.ListUpdateIn{ID: waiting.ID, ExcludeFromOpen: &yes})
+	if got := call[boards.List](t, e, "list.get", boards.ListRefIn{ID: waiting.ID}); !got.ExcludeFromOpen {
+		t.Fatal("list.update did not persist excludeFromOpen")
+	}
+
+	insertStatCard(t, e, b.ID, statCard{list: todo.ID})                                                                                 // open
+	insertStatCard(t, e, b.ID, statCard{list: todo.ID, due: rfc(-48 * time.Hour)})                                                      // open, overdue
+	insertStatCard(t, e, b.ID, statCard{list: waiting.ID})                                                                              // not open
+	insertStatCard(t, e, b.ID, statCard{list: waiting.ID, due: rfc(-48 * time.Hour)})                                                   // not open, not overdue
+	insertStatCard(t, e, b.ID, statCard{list: waiting.ID, due: rfc(48 * time.Hour), claimedBy: editor.UserID, claimU: rfc(time.Hour)})  // claimed: open, due soon
+	insertStatCard(t, e, b.ID, statCard{list: waiting.ID, due: rfc(-48 * time.Hour), claimedBy: editor.UserID, claimU: rfc(time.Hour)}) // claimed: open, overdue
+	insertStatCard(t, e, b.ID, statCard{list: done.ID, closed: true})                                                                   // done
+
+	st, err := boards.Stats(e, []string{b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := st[b.ID]
+	if s.Open != 4 || s.NotOpen != 2 || s.Done != 1 || s.Total != 7 || s.Cards() != 7 {
+		t.Fatalf("counts: open=%d notOpen=%d done=%d total=%d cards=%d", s.Open, s.NotOpen, s.Done, s.Total, s.Cards())
+	}
+	if s.Overdue != 2 || s.DueSoon != 1 || s.Claimed != 2 {
+		t.Fatalf("derived: overdue=%d dueSoon=%d claimed=%d", s.Overdue, s.DueSoon, s.Claimed)
+	}
+	var w boards.ColumnStat
+	for _, c := range s.PerColumn {
+		if c.ListID == waiting.ID {
+			w = c
+		}
+	}
+	if !w.ExcludeFromOpen || w.Cards != 4 || w.Open != 2 || w.NotOpen != 2 {
+		t.Fatalf("waiting column: %+v", w)
+	}
+}
+
+func TestProjectStatsExcludeFromOpen(t *testing.T) {
+	e := fixture(t)
+	a := newBoard(t, e, "Engineering")
+	aOpen := addList(t, e, a.ID, "Open")
+	b := newBoard(t, e, "Support")
+	bExcluded := addList(t, e, b.ID, "Waiting")
+	yes := true
+	call[boards.List](t, e, "list.update", boards.ListUpdateIn{ID: bExcluded.ID, ExcludeFromOpen: &yes})
+
+	// One card on both boards: open on Engineering, excluded on Support -> open once.
+	both := insertStatCardID(t, e, a.ID, statCard{list: aOpen.ID})
+	if _, err := e.DB.Exec(`INSERT INTO card_placements(card_id,board_id,list_id,position,list_changed_at,is_home,placed_at) VALUES(?,?,?,?,?,0,?)`,
+		both, b.ID, bExcluded.ID, 1, db.Now(), db.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Only on the excluded column -> not open.
+	only := insertStatCardID(t, e, b.ID, statCard{list: bExcluded.ID})
+	// Claimed in the excluded column -> open.
+	claimed := insertStatCardID(t, e, b.ID, statCard{list: bExcluded.ID, claimedBy: editor.UserID, claimU: rfc(time.Hour)})
+	_ = only
+	_ = claimed
+
+	p, err := boards.ProjectStats(e, "p", []string{a.ID, b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Open != 2 || p.NotOpen != 1 || p.Done != 0 || p.Total != 3 {
+		t.Fatalf("pulse: open=%d notOpen=%d done=%d total=%d", p.Open, p.NotOpen, p.Done, p.Total)
+	}
+	if p.Claimed != 1 {
+		t.Fatalf("claimed=%d", p.Claimed)
 	}
 }
 
