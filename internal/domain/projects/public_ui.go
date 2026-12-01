@@ -17,11 +17,11 @@ import (
 )
 
 type publicPageData struct {
-	P             PublicProject
-	Pulse         *projectPulse
-	Boards        []boardRef
-	BasePrefix    string
-	CanWorkspace  bool // signed-in visitor who also has normal workspace access to this project
+	P            PublicProject
+	Pulse        *projectPulse
+	Boards       []boardRef
+	BasePrefix   string
+	CanWorkspace bool // signed-in visitor who also has normal workspace access to this project
 }
 
 func init() {

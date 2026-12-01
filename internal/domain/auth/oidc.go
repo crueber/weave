@@ -134,9 +134,9 @@ func mac(e *ops.Env, s string) string {
 }
 
 const (
-	oidcStateTTL        = 10 * time.Minute
+	oidcStateTTL         = 10 * time.Minute
 	oidcConsumedStateTTL = 15 * time.Minute
-	maxConsumedStates   = 10000
+	maxConsumedStates    = 10000
 )
 
 var (

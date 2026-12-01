@@ -89,23 +89,61 @@ func (a *accessCache) isMember(board string) bool {
 	return a.check(board).member
 }
 
-// projectBoards loads the caller's viewable non-template boards in projectID, refreshing ac.m.
-func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache) ([]string, map[string]boardMeta) {
-	rows, err := s.DB.QueryContext(e.Ctx, `SELECT id, name, COALESCE(color,'') FROM boards WHERE project_id=? AND is_template=0`, projectID)
-	if err != nil {
-		return nil, map[string]boardMeta{}
+// projectBoards loads the caller's viewable non-template boards in projectID, refreshing ac.m. With rollup (the
+// project page activity feed only) it also covers the sub-projects the caller can open: ProjectLevels filters the
+// subtree first, so a board of a sub-project the caller cannot open is never even read, and BoardLevels still gates
+// each board. A sub-project's board shows up as "Sub-project / Board" so the feed says where an event happened. The
+// notification bell is unaffected: it is planned per watcher in planNotifications.
+func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache, rollup bool) ([]string, map[string]boardMeta) {
+	pids := []string{projectID}
+	names := map[string]string{}
+	if rollup {
+		for _, id := range authz.VisibleSubtree(e, projectID) {
+			pids = append(pids, id)
+		}
+		if len(pids) > 1 {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(pids)-1), ",")
+			args := make([]any, 0, len(pids)-1)
+			for _, id := range pids[1:] {
+				args = append(args, id)
+			}
+			if nr, err := s.DB.QueryContext(e.Ctx, `SELECT id,name FROM projects WHERE id IN (`+ph+`)`, args...); err == nil {
+				for nr.Next() {
+					var id, n string
+					if nr.Scan(&id, &n) == nil {
+						names[id] = n
+					}
+				}
+				nr.Close()
+			}
+		}
 	}
-	defer rows.Close()
 	var all []boardMeta
 	var allIDs []string
-	for rows.Next() {
-		var bm boardMeta
-		var rawColor string
-		if rows.Scan(&bm.ID, &bm.Name, &rawColor) == nil {
-			bm.Color = normalizeBoardColor(rawColor)
-			all = append(all, bm)
-			allIDs = append(allIDs, bm.ID)
+	for i := 0; i < len(pids); i += 500 {
+		chunk := pids[i:min(i+500, len(pids))]
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for j, id := range chunk {
+			args[j] = id
 		}
+		rows, err := s.DB.QueryContext(e.Ctx, `SELECT id, name, COALESCE(color,''), project_id FROM boards WHERE project_id IN (`+ph+`) AND is_template=0`, args...)
+		if err != nil {
+			return nil, map[string]boardMeta{}
+		}
+		for rows.Next() {
+			var bm boardMeta
+			var rawColor, pid string
+			if rows.Scan(&bm.ID, &bm.Name, &rawColor, &pid) == nil {
+				bm.Color = normalizeBoardColor(rawColor)
+				if pid != projectID {
+					bm.Name = names[pid] + " / " + bm.Name
+				}
+				all = append(all, bm)
+				allIDs = append(allIDs, bm.ID)
+			}
+		}
+		rows.Close()
 	}
 	lv := authz.BoardLevels(e, allIDs)
 	now := time.Now()
@@ -172,7 +210,7 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 			return
 		}
 		var meta map[string]boardMeta
-		okBoards, meta = s.projectBoards(e, projectID, ac)
+		okBoards, meta = s.projectBoards(e, projectID, ac, projectView)
 		f.Boards = okBoards
 		if projectView {
 			projector = newProjectFeedProjector(s.DB, feedAuth, meta)
@@ -278,7 +316,7 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 		if authz.ProjectLevel(e, projectID) < authz.View {
 			return false
 		}
-		boardsIDs, meta := s.projectBoards(e, projectID, ac)
+		boardsIDs, meta := s.projectBoards(e, projectID, ac, projectView)
 		f.Boards = boardsIDs
 		if projector != nil {
 			projector.SetBoards(meta)

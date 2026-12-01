@@ -74,6 +74,7 @@ type impBoard struct {
 	Labels            []impLabel
 	Cards             []impCard
 	FieldGroups       []FieldGroupDoc
+	CardLinks         []CardLinkDoc
 }
 
 // impFlags are the board's on/off settings (they travel with exports and templates).
@@ -93,6 +94,8 @@ type exportDoc struct {
 	Cards   []exportCard   `json:"cards"`
 	// CustomFields are the board's custom-field groups (additive: files without them import as before).
 	CustomFields []FieldGroupDoc `json:"customFields,omitempty"`
+	// CardLinks are the links between the file's cards (full exports only; never in board templates).
+	CardLinks []CardLinkDoc `json:"cardLinks,omitempty"`
 }
 type exportList struct {
 	ID              string  `json:"id"`
@@ -308,6 +311,11 @@ func writeImport(e *ops.Env, tx *sql.Tx, boardID, projectID string, ib impBoard,
 	}
 	if len(ib.FieldGroups) > 0 && ImportCustomFields != nil {
 		if err := ImportCustomFields(ctx, tx, boardID, ib.FieldGroups, wc.values, wc.ids); err != nil {
+			return err
+		}
+	}
+	if len(ib.CardLinks) > 0 && ImportCardLinks != nil {
+		if err := ImportCardLinks(ctx, tx, ib.CardLinks, wc.ids, userOrNil(e)); err != nil {
 			return err
 		}
 	}
@@ -601,7 +609,7 @@ func parseWeave(data []byte) (impBoard, error) {
 
 // impFromDoc converts a weave-board document into the importer's representation. Everything in it is untrusted.
 func impFromDoc(d *exportDoc) impBoard {
-	ib := impBoard{FieldGroups: d.CustomFields}
+	ib := impBoard{FieldGroups: d.CustomFields, CardLinks: d.CardLinks}
 	str := func(k string) string { s, _ := d.Board[k].(string); return s }
 	flag := func(k string) bool { b, _ := d.Board[k].(bool); return b }
 	// A file that does not say (templates, Trello/CSV, old exports) gets the default: card counters on.
@@ -1094,6 +1102,17 @@ func buildExport(ctx context.Context, d querier, b Board, opts exportOpts) (*exp
 				doc.Cards[i].CustomValues = vs
 			}
 		}
+	}
+	if opts.includeActivity && ExportCardLinks != nil && len(doc.Cards) > 0 {
+		ids := make([]string, len(doc.Cards))
+		for i, c := range doc.Cards {
+			ids[i] = c.ID
+		}
+		links, err := ExportCardLinks(ctx, d, ids)
+		if err != nil {
+			return nil, err
+		}
+		doc.CardLinks = links
 	}
 	return doc, nil
 }

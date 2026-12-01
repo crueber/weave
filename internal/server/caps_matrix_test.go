@@ -268,7 +268,7 @@ func mainT(w *capWorld) capTarget    { return w.main }
 func pubT(w *capWorld) capTarget     { return w.pub }
 func memT(w *capWorld) capTarget     { return w.mem }
 func pubProjT(w *capWorld) capTarget { return w.pubProj }
-func boardPage(t capTarget) string { return "/boards/" + t.board }
+func boardPage(t capTarget) string   { return "/boards/" + t.board }
 func boardArchive(t capTarget) string {
 	// The board shell lazy-loads #archive-view; request its fragment directly because the matrix does not run htmx.
 	return "/ui/boards/" + t.board + "/archive?kind=archived"
@@ -319,7 +319,19 @@ var capRows = []capRow{
 			return "GET", "/agent/prompt?scope=project&id=" + t.project, nil
 		}},
 
+	// The Sub-projects section is a lazy fragment of the project page: the matrix asks the fragment route.
+	{name: "project: New sub-project", target: mainT, page: func(t capTarget) string { return "/ui/projects/" + t.project + "/children" }, hook: "project-new-subproject",
+		cap: func(c capSet) bool { return c.proj.CanCreateSubProject }, hidden: projSeen,
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/projects", map[string]any{"name": "Probe sub-project", "parentId": t.project}
+		}},
+
 	// ---- project settings
+	{name: "project settings: Move project", target: mainT, page: projectSettings, hook: "project-move",
+		cap: func(c capSet) bool { return c.proj.CanMove }, hidden: projSeen,
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/projects/" + t.project + "/move", map[string]any{"parentId": ""}
+		}},
 	{name: "project settings: General", target: mainT, page: projectSettings, hook: "project-edit",
 		cap: func(c capSet) bool { return c.proj.CanManage }, hidden: projSeen,
 		op: func(w *capWorld, t capTarget) (string, string, any) {
@@ -490,6 +502,14 @@ var capRows = []capRow{
 		op: func(w *capWorld, t capTarget) (string, string, any) {
 			return "POST", "/cards/" + t.card + "/task-lists", map[string]any{"name": "probe"}
 		}},
+	// links: the add control needs board Edit on the card; the probe links the card to itself, which cardlink.create
+	// refuses (422) only after its permission check.
+	{name: "card: add link (board Edit)", target: mainT, page: func(t capTarget) string { return "/ui/cards/" + t.card + "/links" },
+		hook: "card-links-edit", hidden: func(c capSet) bool { return c.card.CanView },
+		cap: func(c capSet) bool { return c.card.CanEditLinks },
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/cards/" + t.card + "/links", map[string]any{"targetId": t.card, "type": "relates"}
+		}, okCodes: []int{422}},
 	{name: "card: delete permanently (trashed card)", target: func(w *capWorld) capTarget { return w.trashedCard() },
 		page: func(t capTarget) string { return "/cards/" + t.card }, hook: "card-delete", hidden: func(c capSet) bool { return c.card.CanView },
 		cap: func(c capSet) bool { return c.card.CanEdit },

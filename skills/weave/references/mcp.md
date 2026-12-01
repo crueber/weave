@@ -52,6 +52,9 @@ Named tools for daily agent work (all others are reachable through `weave_ops` +
 | `weave_attachment_create` | `attachment.create` | Attach a file (multipart upload) or a link to a card |
 | `weave_attachment_download` | `attachment.download` | Download an attachment file (authorized by board access) |
 | `weave_attachment_thumbnail` | `attachment.thumbnail` | Download an image attachment's thumbnail |
+| `weave_cardlink_list` | `cardlink.list` | List the cards linked to a card (relates to, depends on, is depended on by) |
+| `weave_cardlink_create` | `cardlink.create` | Link a card to another card (relates, or depends_on) |
+| `weave_cardlink_delete` | `cardlink.delete` | Remove a link between two cards |
 | `weave_agent_prompt` | `agent.prompt` | Render the copy-paste prompt that connects an AI agent to Weave (scope general, project, board, list, runner or workorder); no key is ever included |
 
 - **`weave_ops`** finds any other op: `{"query":"due date"}`, `{"tag":"list"}`, or `{"op":"card.due.set"}` for its input schema.

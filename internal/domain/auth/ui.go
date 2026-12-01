@@ -319,19 +319,20 @@ func avatarGet(c *web.Ctx) error {
 // ---------------- settings ----------------
 
 type settingsData struct {
-	User        *User
-	Sessions    []SessionInfo
-	Keys        []APIKeyInfo
-	Done        bool // render the "Saved" confirmation in the section head
-	Error       string
-	NewAPIKey   string
-	BaseURL     string
-	Active      string // section shown on first paint (?section=)
-	Section     string // section re-rendered by an HTMX action
-	Sections    []settingsSection
-	Themes      []string
-	Densities   []string
-	ColourModes []string
+	User             *User
+	Sessions         []SessionInfo
+	Keys             []APIKeyInfo
+	Grants           []OAuthGrantInfo
+	Done             bool // render the "Saved" confirmation in the section head
+	Error            string
+	NewAPIKey        string
+	BaseURL          string
+	Active           string // section shown on first paint (?section=)
+	Section          string // section re-rendered by an HTMX action
+	Sections         []settingsSection
+	Themes           []string
+	Densities        []string
+	ColourModes      []string
 	Editors          []string
 	HomeViews        []string
 	Orders           []string
@@ -389,7 +390,7 @@ var liveToastOptions = []toastOpt{
 
 type settingsSection struct{ ID, Title string }
 
-var settingsSections = []settingsSection{{"profile", "Profile"}, {"appearance", "Appearance"}, {"workspace", "Workspace"}, {"watching", "Watching"}, {"apikey", "API keys"}, {"sessions", "Sessions"}}
+var settingsSections = []settingsSection{{"profile", "Profile"}, {"appearance", "Appearance"}, {"workspace", "Workspace"}, {"watching", "Watching"}, {"apikey", "API keys"}, {"mcpapps", "Connected apps"}, {"sessions", "Sessions"}}
 
 func renderSettings(c *web.Ctx, d *settingsData) error {
 	u, err := ops.Typed[*User](c.Env, "auth.me", NoInput{})
@@ -406,6 +407,11 @@ func renderSettings(c *web.Ctx, d *settingsData) error {
 	if !partial || d.Section == "apikey" {
 		if k, err := ops.Typed[[]APIKeyInfo](c.Env, "apikey.list", &APIKeyListIn{ID: "me"}); err == nil {
 			d.Keys = k
+		}
+	}
+	if !partial || d.Section == "mcpapps" {
+		if g, err := listGrants(c.Env); err == nil {
+			d.Grants = g
 		}
 	}
 	d.BaseURL = cfgOf(c.Env).BaseURL

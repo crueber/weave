@@ -31,6 +31,7 @@
         <p class="bs-empty-row">Loading&hellip;</p>
       </section>
       {{template "auth_set_apikey_in" .}}
+      {{template "auth_set_mcpapps_in" .}}
       {{template "auth_set_sessions_in" .}}
     </div>
   </div>
@@ -149,4 +150,17 @@
     <form hx-post="/ui/settings/sessions/revoke-others" hx-target="#set-sessions" hx-swap="outerHTML" method="post" action="/ui/settings/sessions/revoke-others" class="bs-btns"><button type="submit">Sign out others</button></form></div>
   <div class="bs-row"><span class="bs-text"><b>Sign out</b><small>End this session on this device.</small></span>
     <form method="post" action="/logout" class="bs-btns"><button type="submit">Sign out</button></form></div>
+</section>{{end}}
+
+{{define "auth_set_mcpapps"}}{{template "auth_set_mcpapps_in" .Data}}{{end}}
+{{define "auth_set_mcpapps_in"}}<section id="set-mcpapps" class="boards-sec bs-panel" data-panel="mcpapps" aria-labelledby="set-mcpapps-h">
+  <div class="bs-sec-head"><span class="as-head"><h2 id="set-mcpapps-h">Connected apps</h2>{{template "help_tip" dict "ID" "as-help-apps" "Text" "Apps such as Claude that you connected to Weave by signing in. Each acts as you, with only the access you allowed. Revoking one stops it at once."}}</span>{{template "bs_status" .}}</div>
+  {{template "as_error" .}}
+  <p class="bs-desc">Apps you let into Weave through the MCP connector at <code>{{.BaseURL}}/mcp</code>. Tools that cannot sign in use an API key instead.</p>
+  <ul class="bs-members as-keys">
+  {{range .Grants}}<li class="bs-member as-key" data-grant-id="{{.ID}}">
+    <span class="bs-member-t"><b>{{.ClientName}}</b><small>{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{$s}}{{end}} &middot; returns to <code>{{.RedirectHost}}</code></small><small>Connected {{keyDay .CreatedAt}} &middot; Last used: {{keyAgo .LastUsedAt}}</small></span>
+    <form hx-post="/ui/settings/mcpapps/revoke?grantId={{.ID}}" hx-target="#set-mcpapps" hx-swap="outerHTML" method="post" action="/ui/settings/mcpapps/revoke?grantId={{.ID}}" hx-confirm="Disconnect &quot;{{.ClientName}}&quot;? It stops working immediately."><button type="submit" class="as-revoke">Revoke</button></form>
+  </li>{{else}}<li class="bs-empty-row">No connected apps.</li>{{end}}
+  </ul>
 </section>{{end}}

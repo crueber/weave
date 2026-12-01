@@ -80,6 +80,7 @@ type Tile struct {
 	Running                    bool   // the card's stopwatch (time tracking) is running
 	Place                      string // the card's location (its name, or "lat, lng"); "" when none
 	AlsoOn                     int    // how many OTHER boards the viewer can see this card on ("also on" marker data; the marker itself comes later)
+	Blocked                    bool   // depends on a visible card that is still open (card links; signed-in views only)
 	// CanEdit: the caller may edit this card although the board gives them no Edit (authz.CardCaps.CanEdit: a worker
 	// who is a member of the card). Board editors use PageData.CanEdit; the tile offers quick edit for either.
 	CanEdit bool

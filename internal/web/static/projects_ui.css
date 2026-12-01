@@ -7,6 +7,7 @@
 .projects-check{display:inline-flex;gap:.4rem;align-items:center;font-size:var(--text-sm);color:var(--fg-2);white-space:nowrap}
 .projects-section h2{font-size:var(--text-xs);font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.09em;margin:var(--space-6) 0 var(--space-3)}
 .projects-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:var(--space-4)}
+.projects-grid:empty{display:none}
 
 /* project tile: coloured cover + body */
 .projects-card{position:relative;display:flex;border-radius:var(--radius-lg);border:1px solid var(--border);background:var(--surface);overflow:hidden;box-shadow:var(--shadow-1);
@@ -189,6 +190,12 @@ a.plive-board-link:hover{background:var(--surface-3);border-color:var(--border-s
 .projects-empty{color:var(--muted)}
 
 /* dialogs */
+.projects-children{margin-bottom:var(--space-5)}
+.psub{display:flex;flex-direction:column;gap:var(--space-2);min-height:0}
+.psub-meta{color:var(--muted);font-size:var(--text-sm)}.psub-meta b{color:var(--fg);font-size:var(--text-lg)}
+.projects-trail{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.projects-back-sep{color:var(--border-strong)}
+.projects-dialog-note{margin:0;color:var(--muted);font-size:var(--text-sm)}
 .projects-dialog{padding:var(--space-5);display:flex;flex-direction:column;gap:var(--space-3);min-width:min(520px,85vw)}
 .projects-dialog h2{margin:0;font-size:var(--text-xl)}.projects-dialog label{display:flex;flex-direction:column;gap:.25rem;font-weight:600;font-size:var(--text-sm)}
 .projects-dialog label input,.projects-dialog label textarea,.projects-dialog label select{font-weight:400;font-size:var(--text-md)}

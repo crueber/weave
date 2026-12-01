@@ -10,7 +10,6 @@ import (
 	"github.com/crueber/weave/internal/agentprompt"
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
-	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/domain/notify"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/realtime"
@@ -58,30 +57,32 @@ var hexColor = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
 // Project is the API representation of a project.
 type Project struct {
-	ID                 string   `json:"id"`
-	Name               string   `json:"name"`
-	Description        string   `json:"description"`
-	IsHidden           bool     `json:"isHidden"`
-	UseProjectLabels   bool     `json:"useProjectLabels"`
-	BackgroundType     string   `json:"backgroundType"` // "" | color | gradient | image
-	BackgroundColor    string   `json:"backgroundColor"`
-	BackgroundGradient string   `json:"backgroundGradient"`
-	BackgroundImageID  string   `json:"backgroundImageId"`
-	OwnerManagerID     string   `json:"ownerManagerId"`
-	IsFavorite         bool     `json:"isFavorite"`
-	ManagerUserIDs     []string `json:"managerUserIds"`
-	BoardCount         int      `json:"boardCount"`
-	CanManage          bool     `json:"canManage"`
-	BoardCreation      string   `json:"boardCreation" desc:"who may create boards in this project: owners (project managers only, the default) | members (also any project member)"`
-	CanCreateBoard     bool     `json:"canCreateBoard" desc:"you may create boards in this project (per caller)"`
-	AgentPrompt        string   `json:"agentPrompt,omitempty" desc:"this project's own text for the project agent prompt (plain text with {tokens}); absent = the admin default or the built-in text"`
-	IsPublic           bool     `json:"isPublic" desc:"true when the project has an active public read-only link"`
-	PublicToken        string   `json:"publicToken,omitempty" desc:"secret capability token for /public/projects/{token} (project managers only)"`
-	PublicSlug         string   `json:"publicSlug,omitempty" desc:"optional vanity slug for /p/{slug} (active only while isPublic is true)"`
-	PublicLevel        string   `json:"publicLevel,omitempty" desc:"summary (titles, labels, due/closed, covers) | full (complete read-only cards)"`
-	PublicLiveActivity bool     `json:"publicLiveActivity" desc:"true when live activity updates are enabled on the public project page"`
-	CreatedAt          string   `json:"createdAt"`
-	UpdatedAt          string   `json:"updatedAt"`
+	ID                 string        `json:"id"`
+	Name               string        `json:"name"`
+	Description        string        `json:"description"`
+	IsHidden           bool          `json:"isHidden"`
+	UseProjectLabels   bool          `json:"useProjectLabels"`
+	BackgroundType     string        `json:"backgroundType"` // "" | color | gradient | image
+	BackgroundColor    string        `json:"backgroundColor"`
+	BackgroundGradient string        `json:"backgroundGradient"`
+	BackgroundImageID  string        `json:"backgroundImageId"`
+	OwnerManagerID     string        `json:"ownerManagerId"`
+	IsFavorite         bool          `json:"isFavorite"`
+	ManagerUserIDs     []string      `json:"managerUserIds"`
+	BoardCount         int           `json:"boardCount"`
+	CanManage          bool          `json:"canManage"`
+	BoardCreation      string        `json:"boardCreation" desc:"who may create boards in this project: owners (project managers only, the default) | members (also any project member)"`
+	CanCreateBoard     bool          `json:"canCreateBoard" desc:"you may create boards in this project (per caller)"`
+	AgentPrompt        string        `json:"agentPrompt,omitempty" desc:"this project's own text for the project agent prompt (plain text with {tokens}); absent = the admin default or the built-in text"`
+	IsPublic           bool          `json:"isPublic" desc:"true when the project has an active public read-only link"`
+	PublicToken        string        `json:"publicToken,omitempty" desc:"secret capability token for /public/projects/{token} (project managers only)"`
+	PublicSlug         string        `json:"publicSlug,omitempty" desc:"optional vanity slug for /p/{slug} (active only while isPublic is true)"`
+	PublicLevel        string        `json:"publicLevel,omitempty" desc:"summary (titles, labels, due/closed, covers) | full (complete read-only cards)"`
+	PublicLiveActivity bool          `json:"publicLiveActivity" desc:"true when live activity updates are enabled on the public project page"`
+	ParentID           string        `json:"parentId,omitempty" desc:"parent project id; absent for a top-level project, and when you cannot open the parent"`
+	Ancestors          []authz.Crumb `json:"ancestors,omitempty" desc:"the parents you can open, outermost first (parents you cannot open are left out; project.get only)"`
+	CreatedAt          string        `json:"createdAt"`
+	UpdatedAt          string        `json:"updatedAt"`
 }
 
 // BackgroundCSS renders the inline style for a project's background.
@@ -151,14 +152,14 @@ const projCols = `p.id,p.name,COALESCE(p.description,''),p.is_hidden,p.use_proje
  COALESCE((SELECT group_concat(user_id) FROM project_managers m WHERE m.project_id=p.id),''),
  (SELECT COUNT(*) FROM boards b WHERE b.project_id=p.id AND b.is_template=0),COALESCE(p.agent_prompt,''),p.board_creation,
  COALESCE(p.is_public,0),COALESCE(p.public_token,''),COALESCE(p.public_slug,''),COALESCE(p.public_level,'summary'),COALESCE(p.public_live_activity,1),
- p.created_at,COALESCE(p.updated_at,'')`
+ p.created_at,COALESCE(p.updated_at,''),COALESCE(p.parent_id,'')`
 
 func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var mgrs string
 	err := sc.Scan(&p.ID, &p.Name, &p.Description, &p.IsHidden, &p.UseProjectLabels, &p.BackgroundType, &p.BackgroundColor,
 		&p.BackgroundGradient, &p.BackgroundImageID, &p.OwnerManagerID, &p.IsFavorite, &mgrs, &p.BoardCount, &p.AgentPrompt, &p.BoardCreation,
-		&p.IsPublic, &p.PublicToken, &p.PublicSlug, &p.PublicLevel, &p.PublicLiveActivity, &p.CreatedAt, &p.UpdatedAt)
+		&p.IsPublic, &p.PublicToken, &p.PublicSlug, &p.PublicLevel, &p.PublicLiveActivity, &p.CreatedAt, &p.UpdatedAt, &p.ParentID)
 	p.ManagerUserIDs = []string{}
 	if mgrs != "" {
 		p.ManagerUserIDs = strings.Split(mgrs, ",")
@@ -196,6 +197,8 @@ func Get(e *ops.Env, id string) (Project, error) {
 	if !p.CanManage {
 		p.PublicToken = ""
 	}
+	p.ParentID = authz.ParentVisible(e, id)
+	p.Ancestors = authz.VisibleAncestors(e, id)
 	return p, nil
 }
 
@@ -204,6 +207,9 @@ type ListOpts struct {
 	Search        string
 	IncludeHidden bool
 	Order         string // byDefault | alphabetically | byCreationTime
+	// TopOnly applies the home-page rule: a project is listed when it is top level OR the caller cannot open its parent
+	// (so a child under a hidden parent is never unreachable); the others show inside their parent's page.
+	TopOnly bool
 }
 
 // List returns projects visible to the caller.
@@ -256,6 +262,14 @@ func List(e *ops.Env, o ListOpts) ([]Project, error) {
 		ids[i] = out[i].ID
 	}
 	lv := authz.ProjectLevels(e, ids)
+	var parents []string
+	for i := range out {
+		if out[i].ParentID != "" {
+			parents = append(parents, out[i].ParentID)
+		}
+	}
+	plv := authz.ProjectLevels(e, parents)
+	kept := out[:0]
 	for i := range out {
 		l := lv[out[i].ID]
 		out[i].CanManage = l >= authz.Manage
@@ -263,13 +277,22 @@ func List(e *ops.Env, o ListOpts) ([]Project, error) {
 		if !out[i].CanManage {
 			out[i].PublicToken = ""
 		}
+		if out[i].ParentID != "" && plv[out[i].ParentID] < authz.View {
+			out[i].ParentID = "" // an id the caller cannot open is not disclosed
+		}
+		if o.TopOnly && out[i].ParentID != "" {
+			continue
+		}
+		kept = append(kept, out[i])
 	}
-	return out, nil
+	return kept, nil
 }
 
 // EventView returns a copy of p safe for realtime and event payloads (never includes the secret publicToken).
 func (p Project) EventView() Project {
 	p.PublicToken = ""
+	// the actor's view of the tree is not for the room: other subscribers may not be able to open the parents
+	p.ParentID, p.Ancestors = "", nil
 	return p
 }
 
@@ -301,6 +324,7 @@ type ListIn struct {
 type CreateIn struct {
 	Name        string `json:"name" required:"true" desc:"Project name (max 128)"`
 	Description string `json:"description" desc:"Description (max 1024)"`
+	ParentID    string `json:"parentId" desc:"Create it inside this project (you must manage it); omit for a top-level project. Nesting is limited (WEAVE_MAX_PROJECT_DEPTH, default 3 levels)"`
 }
 
 type UpdateIn struct {
@@ -315,6 +339,11 @@ type UpdateIn struct {
 	BackgroundImageID  *string `json:"backgroundImageId" desc:"Uploaded background image id (type image)"`
 	BoardCreation      *string `json:"boardCreation" desc:"Who may create boards: owners (project managers only, the default) | members (also anyone with access to a board of the project; they become the new board's owner)"`
 	AgentPrompt        *string `json:"agentPrompt" desc:"This project's text for the project agent prompt, plain text with {tokens} such as {project_name} {boards} {connect} {questionnaire} (max 20000 characters); empty string, or text equal to the default, goes back to the admin default"`
+}
+
+type DeleteIn struct {
+	ID           string `path:"id" desc:"Project id"`
+	WithChildren bool   `query:"withChildren" desc:"also delete the sub-projects you manage (and theirs, while you manage every step down); the default moves all sub-projects up to this project's parent"`
 }
 
 type DeleteOut struct {
@@ -349,10 +378,18 @@ func init() {
 		if err := ops.CheckLen("description", in.Description, 1024); err != nil {
 			return Project{}, err
 		}
+		if in.ParentID != "" {
+			if err := authz.RequireProject(e, in.ParentID, authz.Manage); err != nil {
+				return Project{}, err
+			}
+		}
 		id, mid, now := db.NewID(), db.NewID(), db.Now()
 		err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-			if _, err := tx.Exec(`INSERT INTO projects(id,name,description,owner_manager_id,created_at) VALUES(?,?,?,?,?)`,
-				id, name, nullStr(in.Description), mid, now); err != nil {
+			if err := checkParent(tx, "", in.ParentID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO projects(id,name,description,owner_manager_id,parent_id,created_at) VALUES(?,?,?,?,?,?)`,
+				id, name, nullStr(in.Description), mid, nullStr(in.ParentID), now); err != nil {
 				return err
 			}
 			_, err := tx.Exec(`INSERT INTO project_managers(id,project_id,user_id,created_at) VALUES(?,?,?,?)`, mid, id, e.User.UserID, now)
@@ -371,28 +408,8 @@ func init() {
 	ops.Register(ops.Op{Name: "project.update", Summary: "Update a project (name, description, hidden, labels toggle, who may create boards, background, agent prompt text)", Method: "PATCH", Path: "/projects/{id}",
 		UI: "POST /ui/projects/{id}"}, updateProject)
 
-	ops.Register(ops.Op{Name: "project.delete", Summary: "Delete a project and everything in it", Method: "DELETE", Path: "/projects/{id}",
-		UI: "DELETE /ui/projects/{id}"}, func(e *ops.Env, in IDIn) (DeleteOut, error) {
-		if err := authz.RequireProject(e, in.ID, authz.Manage); err != nil {
-			return DeleteOut{}, err
-		}
-		files := imageFiles(e, in.ID)
-		// a card also placed on a board of another project survives (re-homed there)
-		after, err := boards.DeleteProjectBoards(e, in.ID, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(e.Ctx, `DELETE FROM projects WHERE id=?`, in.ID)
-			return err
-		})
-		if err != nil {
-			return DeleteOut{}, err
-		}
-		removeFiles(e, files)
-		if OnPublicRevoke != nil {
-			OnPublicRevoke(in.ID)
-		}
-		publish(e, "project.deleted", in.ID, map[string]string{"id": in.ID})
-		after()
-		return DeleteOut{in.ID}, nil
-	})
+	ops.Register(ops.Op{Name: "project.delete", Summary: "Delete a project and everything in it. Its sub-projects move up to its parent unless withChildren deletes the ones you manage", Method: "DELETE", Path: "/projects/{id}",
+		UI: "DELETE /ui/projects/{id}"}, deleteProject)
 
 	ops.Register(ops.Op{Name: "project.favorite", Summary: "Mark a project as your favorite", Method: "POST", Path: "/projects/{id}/favorite",
 		UI: "POST /ui/projects/{id}/favorite"}, func(e *ops.Env, in IDIn) (Project, error) { return setFavorite(e, in.ID, true) })

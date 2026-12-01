@@ -10,7 +10,7 @@
   <a href="{{.DayHref}}"{{if eq .View "day"}} aria-current="page"{{end}}>Day</a>
   <a href="{{.AgendaHref}}"{{if eq .View "agenda"}} aria-current="page"{{end}}>Agenda</a>
 </nav>{{end}}{{end}}
-{{define "page"}}{{$d := .Data}}<link rel="stylesheet" href="/static/cards_modal.css">{{if not $d.IsPublic}}<link rel="stylesheet" href="/static/extras_card.css"><script src="/static/cards_ui.js" defer></script><script src="/static/cards_place.js" defer></script><script src="/static/extras_card.js" defer></script>{{end}}<script src="/static/cards_cal_tip.js" defer></script>
+{{define "page"}}{{$d := .Data}}<link rel="stylesheet" href="/static/cards_modal.css">{{if not $d.IsPublic}}<link rel="stylesheet" href="/static/extras_card.css"><script src="/static/cards_ui.js" defer></script><script src="/static/cards_place.js" defer></script><script src="/static/extras_card.js" defer></script><script src="/static/extras_links.js" defer></script>{{end}}<script src="/static/cards_cal_tip.js" defer></script>
 <div id="cards-cal" class="cards-cal pcal">
   {{if eq $d.View "day"}}
   <div class="cards-cal-head pcal-head">

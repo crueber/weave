@@ -22,23 +22,27 @@ type Member struct{ ID, Name string }
 type CardOpt struct{ ID, Name string }
 
 type sectionData struct {
-	CardID     string
-	BoardID    string
-	CanEdit    bool
-	CanComment bool
-	CanManage  bool
-	Limit      int
-	NextLimit  int
-	HasMore    bool
-	Lists      []TaskListItem
-	Members    []Member
-	Cards      []CardOpt
-	Comments   CommentsOut
-	Files      []AttachmentItem
-	Groups     []GroupItem
-	Time       TimeSummary
-	Actions    []ActionItem
-	Types      []string
+	CardID       string
+	BoardID      string
+	CanEdit      bool
+	CanComment   bool
+	CanManage    bool
+	CanEditLinks bool
+	Links        LinksOut
+	LinkOpts     []LinkCard
+	LinkQ        string
+	Limit        int
+	NextLimit    int
+	HasMore      bool
+	Lists        []TaskListItem
+	Members      []Member
+	Cards        []CardOpt
+	Comments     CommentsOut
+	Files        []AttachmentItem
+	Groups       []GroupItem
+	Time         TimeSummary
+	Actions      []ActionItem
+	Types        []string
 	// checklist totals across all task lists (header count + overall progress)
 	TasksDone  int
 	TasksTotal int
@@ -170,7 +174,7 @@ func base(c *web.Ctx, cardID string) (*sectionData, error) {
 	cc := authz.Card(c.Env, cardID) // the cardextras ops need board Edit (CanEditExtras), not the worker rule
 	signedIn := c.Env.User != nil
 	return &sectionData{CardID: cardID, BoardID: board, CanEdit: cc.CanEditExtras && signedIn,
-		CanComment: cc.CanComment && signedIn, CanManage: cc.CanManage}, nil
+		CanComment: cc.CanComment && signedIn, CanManage: cc.CanManage, CanEditLinks: cc.CanEditLinks && signedIn}, nil
 }
 
 func limitParam(c *web.Ctx, def int) int {
@@ -230,6 +234,17 @@ func renderSection(c *web.Ctx, section, cardID string) error {
 			return err
 		}
 		d.Types = []string{"text", "number", "date", "checkbox", "select", "url"}
+	case "links":
+		if d.Links, err = ops.Typed[LinksOut](c.Env, "cardlink.list", LinksIn{CardID: cardID, BoardID: d.BoardID}); err != nil {
+			return err
+		}
+	case "link-options":
+		q := c.R.URL.Query().Get("q")
+		out, err := ops.Typed[LinkSearchOut](c.Env, "cardlink.search", LinkSearchIn{CardID: cardID, BoardID: d.BoardID, Q: q})
+		if err != nil {
+			return err
+		}
+		d.LinkOpts, d.LinkQ = out.Items, strings.TrimSpace(q)
 	case "time":
 		if d.Time, err = ops.Typed[TimeSummary](c.Env, "time.list", CardIDIn{CardID: cardID}); err != nil {
 			return err
@@ -297,6 +312,23 @@ func registerUI() {
 		s := s
 		web.RoutePublic("GET /ui/cards/{id}/"+s.path, func(c *web.Ctx) error { return renderSection(c, s.section, c.R.PathValue("id")) })
 	}
+
+	// Card links: signed-in only (not on public boards or share links).
+	web.Route("GET /ui/cards/{id}/links", func(c *web.Ctx) error { return renderSection(c, "links", c.R.PathValue("id")) })
+	web.Route("GET /ui/cards/{id}/link-candidates", func(c *web.Ctx) error { return renderSection(c, "link-options", c.R.PathValue("id")) })
+	web.Route("POST /ui/cards/{cardId}/links", func(c *web.Ctx) error {
+		if _, err := c.Do("cardlink.create"); err != nil {
+			return err
+		}
+		return renderSection(c, "links", c.R.PathValue("cardId"))
+	})
+	web.Route("POST /ui/card-links/{id}/delete", func(c *web.Ctx) error {
+		out, err := c.Do("cardlink.delete")
+		if err != nil {
+			return err
+		}
+		return afterMutation(c, "links", out)
+	})
 
 	// Plain mutations: bind the op's own input from the form, run it, re-render the fragment.
 	for _, m := range []struct{ pattern, op, section string }{

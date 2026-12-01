@@ -99,6 +99,21 @@ Each person creates keys under **Settings > API key** — one per tool, optional
 | `WEAVE_ADDR` | `:8080` | listen address |
 | `WEAVE_TRUST_PROXY` | `false` | trust `X-Forwarded-*` behind a proxy |
 | `WEAVE_SESSION_HOURS` | `24` | session lifetime |
+| `WEAVE_MAX_PROJECT_DEPTH` | `3` | how deep projects may nest inside projects (a top-level project is depth 1, so 3 allows two levels under it); `0` = off, the hard ceiling of 20 stays |
+| `WEAVE_MCP_MAX_RESULT` | `65536` | bytes of one `/mcp` tool result before it is cut with a marker (`0` = off) |
+| `WEAVE_MCP_MAX_BASE64_MB` | `2` | largest `contentBase64` upload over `/mcp` |
+| `WEAVE_MCP_MAX_DOWNLOAD_MB` | `2` | largest file returned inline over `/mcp` (`0` refuses inline downloads) |
+| `WEAVE_MCP_MAX_BODY_MB` | `8` | request body cap of `/mcp` |
+| `WEAVE_MCP_MAX_WAITS` | `4` | concurrent `weave_wait` long-polls per user (`0` = off) |
+| `WEAVE_MCP_MAX_WAITS_TOTAL` | `200` | concurrent `weave_wait` long-polls across all users (`0` = off) |
+| `WEAVE_RATE_LIMIT_MCP` | `600` | `/mcp` tool calls per minute per user (`0` = off) |
+| `WEAVE_MCP_OAUTH` | `on` | `0`/`off` turns the OAuth server for `/mcp` off (API keys keep working) |
+| `WEAVE_OAUTH_ACCESS_MINUTES` | `60` | OAuth access-token lifetime |
+| `WEAVE_OAUTH_REFRESH_DAYS` | `30` | OAuth refresh-token lifetime (sliding: renewed on every refresh) |
+| `WEAVE_OAUTH_CLIENT_TTL_HOURS` | `24` | registered OAuth clients that never reached consent expire after this |
+| `WEAVE_OAUTH_MAX_CLIENTS` | `5000` | cap on never-used OAuth client registrations (the oldest are evicted at the cap; clients with a grant never are) (`0` = off) |
+| `WEAVE_RATE_LIMIT_OAUTH` | `60` | OAuth authorize/register/token/revoke requests per minute per client IP (`0` = off) |
+| `WEAVE_RATE_LIMIT_OAUTH_REGISTER` | `10` | OAuth client registrations per minute per client IP, burst 5 (`0` = off); behind a reverse proxy set `WEAVE_TRUST_PROXY=true` so this is per real client IP |
 | `WEAVE_TIMEZONE` | `TZ` / UTC | default calendar timezone |
 
 Every setting (SMTP, limits, HSTS, notification policy, agent prompts, …): [.env.example](.env.example) and **Admin > Configuration**.

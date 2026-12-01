@@ -3340,6 +3340,120 @@
   ]
  },
  {
+  "name": "cardlink.create",
+  "tag": "cardlink",
+  "summary": "Link a card to another card (relates, or depends_on)",
+  "method": "POST",
+  "path": "/cards/{cardId}/links",
+  "auth": "user",
+  "ui": "POST /ui/cards/{cardId}/links",
+  "fields": [
+   {
+    "name": "cardId",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Source card id (the card that depends on / relates to the target)"
+   },
+   {
+    "name": "targetId",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "desc": "The other card (you need at least View on it)"
+   },
+   {
+    "name": "type",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "relates (default) | depends_on (this card depends on the target)"
+   }
+  ]
+ },
+ {
+  "name": "cardlink.delete",
+  "tag": "cardlink",
+  "summary": "Remove a link between two cards",
+  "method": "DELETE",
+  "path": "/card-links/{id}",
+  "auth": "user",
+  "ui": "POST /ui/card-links/{id}/delete",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Link id"
+   }
+  ]
+ },
+ {
+  "name": "cardlink.list",
+  "tag": "cardlink",
+  "summary": "List the cards linked to a card (relates to, depends on, is depended on by)",
+  "method": "GET",
+  "path": "/cards/{cardId}/links",
+  "auth": "user",
+  "ui": "GET /ui/cards/{id}/links",
+  "fields": [
+   {
+    "name": "cardId",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Card id"
+   },
+   {
+    "name": "boardId",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "Context board when the card is on several boards (default as card.get)"
+   }
+  ]
+ },
+ {
+  "name": "cardlink.search",
+  "tag": "cardlink",
+  "summary": "Find cards to link to (title search across the boards you can see, current board first)",
+  "method": "GET",
+  "path": "/cards/{cardId}/link-candidates",
+  "auth": "user",
+  "ui": "GET /ui/cards/{id}/link-candidates",
+  "fields": [
+   {
+    "name": "cardId",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Card the link would start from"
+   },
+   {
+    "name": "q",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "Case-insensitive part of the card title; empty lists cards of the current board"
+   },
+   {
+    "name": "boardId",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "Context board (cards on it rank first)"
+   },
+   {
+    "name": "limit",
+    "in": "query",
+    "type": "number",
+    "required": false,
+    "desc": "Max results (default 10, max 25)"
+   }
+  ]
+ },
+ {
   "name": "comment.create",
   "tag": "comment",
   "summary": "Comment on a card (requires comment permission)",
@@ -5564,6 +5678,34 @@
   ]
  },
  {
+  "name": "oauth.grant.list",
+  "tag": "oauth",
+  "summary": "List the apps connected to your account through OAuth (client, scopes, created, last used; never a token)",
+  "method": "GET",
+  "path": "/oauth/grants",
+  "auth": "user",
+  "ui": "GET /settings (Connected apps)",
+  "fields": null
+ },
+ {
+  "name": "oauth.grant.revoke",
+  "tag": "oauth",
+  "summary": "Disconnect an app: revoke an OAuth grant (all its access and refresh tokens stop working at once)",
+  "method": "DELETE",
+  "path": "/oauth/grants/{id}",
+  "auth": "user",
+  "ui": "POST /ui/settings/mcpapps/revoke",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "grant id from oauth.grant.list"
+   }
+  ]
+ },
+ {
   "name": "presence.list",
   "tag": "presence",
   "summary": "Presence of every user who is not offline",
@@ -5772,6 +5914,24 @@
   ]
  },
  {
+  "name": "project.children",
+  "tag": "project",
+  "summary": "List the direct sub-projects of a project that you can open (sub-projects you cannot open are never listed or counted)",
+  "method": "GET",
+  "path": "/projects/{id}/children",
+  "auth": "user",
+  "ui": "GET /ui/projects/{id}/children",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Parent project id"
+   }
+  ]
+ },
+ {
   "name": "project.create",
   "tag": "project",
   "summary": "Create a project (you become its manager). Any signed-in admin or boardUser may; workers, guests and agent accounts may not",
@@ -5793,13 +5953,20 @@
     "type": "string",
     "required": false,
     "desc": "Description (max 1024)"
+   },
+   {
+    "name": "parentId",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Create it inside this project (you must manage it); omit for a top-level project. Nesting is limited (WEAVE_MAX_PROJECT_DEPTH, default 3 levels)"
    }
   ]
  },
  {
   "name": "project.delete",
   "tag": "project",
-  "summary": "Delete a project and everything in it",
+  "summary": "Delete a project and everything in it. Its sub-projects move up to its parent unless withChildren deletes the ones you manage",
   "method": "DELETE",
   "path": "/projects/{id}",
   "auth": "user",
@@ -5811,6 +5978,13 @@
     "type": "string",
     "required": true,
     "desc": "Project id"
+   },
+   {
+    "name": "withChildren",
+    "in": "query",
+    "type": "bool",
+    "required": false,
+    "desc": "also delete the sub-projects you manage (and theirs, while you manage every step down); the default moves all sub-projects up to this project's parent"
    }
   ]
  },
@@ -6154,6 +6328,31 @@
   ]
  },
  {
+  "name": "project.move",
+  "tag": "project",
+  "summary": "Move a project under another project, or to the top level (needs Manage on the project and on the new parent; nesting depth and cycles are checked)",
+  "method": "POST",
+  "path": "/projects/{id}/move",
+  "auth": "user",
+  "ui": "POST /ui/projects/{id}/move",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "Project id"
+   },
+   {
+    "name": "parentId",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "New parent project id (you must manage it); empty moves the project to the top level"
+   }
+  ]
+ },
+ {
   "name": "project.orphans",
   "tag": "project",
   "summary": "List ownerless projects: no active manager left (admin recovery; ids, names, counts and former managers only, no content)",
@@ -6324,6 +6523,13 @@
     "type": "string",
     "required": true,
     "desc": "project id"
+   },
+   {
+    "name": "own",
+    "in": "query",
+    "type": "bool",
+    "required": false,
+    "desc": "only this project's own boards, without the sub-projects you can open (default: roll them up)"
    }
   ]
  },

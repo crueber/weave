@@ -5,7 +5,7 @@
 Every op is callable as `weave <tag> <verb>` (op `a.b.c` is `weave a b.c`). Path fields can be given positionally.
 The server is the source of truth: `weave ops` / `weave schema OP` show what *your* server supports.
 
-Tags: activity, admin, agent, apikey, attachment, audit, auth, board, card, comment, config, customfield, customfieldgroup, customfieldrow, customfieldvalue, dashboard, export, filter, group, label, labelgroup, list, notification, notification_service, presence, project, search, session, smtp, subscription, system, task, tasklist, time, user, webhook
+Tags: activity, admin, agent, apikey, attachment, audit, auth, board, card, cardlink, comment, config, customfield, customfieldgroup, customfieldrow, customfieldvalue, dashboard, export, filter, group, label, labelgroup, list, notification, notification_service, oauth, presence, project, search, session, smtp, subscription, system, task, tasklist, time, user, webhook
 
 ## activity
 
@@ -1208,6 +1208,50 @@ Update card title, description, due date or completion
 | `--dueDate` | body | string |  | empty string clears |
 | `--isDueCompleted` | body | bool |  |  |
 
+## cardlink
+
+### `weave cardlink create`
+
+Link a card to another card (relates, or depends_on)  
+`POST /cards/{cardId}/links` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--cardId` | path | string | yes | Source card id (the card that depends on / relates to the target) |
+| `--targetId` | body | string | yes | The other card (you need at least View on it) |
+| `--type` | body | string |  | relates (default) \| depends_on (this card depends on the target) |
+
+### `weave cardlink delete`
+
+Remove a link between two cards  
+`DELETE /card-links/{id}` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes | Link id |
+
+### `weave cardlink list`
+
+List the cards linked to a card (relates to, depends on, is depended on by)  
+`GET /cards/{cardId}/links` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--cardId` | path | string | yes | Card id |
+| `--boardId` | query | string |  | Context board when the card is on several boards (default as card.get) |
+
+### `weave cardlink search`
+
+Find cards to link to (title search across the boards you can see, current board first)  
+`GET /cards/{cardId}/link-candidates` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--cardId` | path | string | yes | Card the link would start from |
+| `--q` | query | string |  | Case-insensitive part of the card title; empty lists cards of the current board |
+| `--boardId` | query | string |  | Context board (cards on it rank first) |
+| `--limit` | query | number |  | Max results (default 10, max 25) |
+
 ## comment
 
 ### `weave comment create`
@@ -2022,6 +2066,22 @@ Change a notification service
 | `--url` | body | string |  | new shoutrrr URL (leave empty to keep existing) |
 | `--format` | body | string |  | text \| markdown \| html |
 
+## oauth
+
+### `weave oauth grant.list`
+
+List the apps connected to your account through OAuth (client, scopes, created, last used; never a token)  
+`GET /oauth/grants` (auth: user)
+
+### `weave oauth grant.revoke`
+
+Disconnect an app: revoke an OAuth grant (all its access and refresh tokens stop working at once)  
+`DELETE /oauth/grants/{id}` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes | grant id from oauth.grant.list |
+
 ## presence
 
 ### `weave presence list`
@@ -2104,6 +2164,15 @@ Unified calendar of all viewable boards in a project (open cards by due date, cl
 | `--month` | query | string |  | YYYY-MM, default current month |
 | `--boardId` | query | string |  | optional comma-separated board ids to filter |
 
+### `weave project children`
+
+List the direct sub-projects of a project that you can open (sub-projects you cannot open are never listed or counted)  
+`GET /projects/{id}/children` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes | Parent project id |
+
 ### `weave project create`
 
 Create a project (you become its manager). Any signed-in admin or boardUser may; workers, guests and agent accounts may not  
@@ -2113,15 +2182,17 @@ Create a project (you become its manager). Any signed-in admin or boardUser may;
 |---|---|---|---|---|
 | `--name` | body | string | yes | Project name (max 128) |
 | `--description` | body | string |  | Description (max 1024) |
+| `--parentId` | body | string |  | Create it inside this project (you must manage it); omit for a top-level project. Nesting is limited (WEAVE_MAX_PROJECT_DEPTH, default 3 levels) |
 
 ### `weave project delete`
 
-Delete a project and everything in it  
+Delete a project and everything in it. Its sub-projects move up to its parent unless withChildren deletes the ones you manage  
 `DELETE /projects/{id}` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--id` | path | string | yes | Project id |
+| `--withChildren` | query | bool |  | also delete the sub-projects you manage (and theirs, while you manage every step down); the default moves all sub-projects up to this project's parent |
 
 ### `weave project favorite`
 
@@ -2255,6 +2326,16 @@ Remove a project manager (the last manager cannot be removed; the project's owni
 | `--id` | path | string | yes | Project id |
 | `--managerId` | path | string | yes | Project manager id (see project.manager.list) |
 
+### `weave project move`
+
+Move a project under another project, or to the top level (needs Manage on the project and on the new parent; nesting depth and cycles are checked)  
+`POST /projects/{id}/move` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes | Project id |
+| `--parentId` | body | string |  | New parent project id (you must manage it); empty moves the project to the top level |
+
 ### `weave project orphans`
 
 List ownerless projects: no active manager left (admin recovery; ids, names, counts and former managers only, no content)  
@@ -2321,6 +2402,7 @@ Rolled-up, deduplicated project pulse across every viewable board of a project (
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--projectId` | path | string | yes | project id |
+| `--own` | query | bool |  | only this project's own boards, without the sub-projects you can open (default: roll them up) |
 
 ### `weave project unfavorite`
 

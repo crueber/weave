@@ -191,6 +191,29 @@
 </div>
 </div>{{end}}{{end}}
 
+{{/* Links: relates to / depends on / is depended on by. Signed-in only. Add = an accessible combobox (extras_links.js). */}}
+{{define "links"}}{{$d := .Data}}{{$l := $d.Links}}{{if or $d.CanEditLinks $l.Items}}
+<div class="x-sec x-links" id="x-links" data-sec="links" hx-target="this" hx-swap="outerHTML">
+<header class="x-head">{{template "x-toggle" (xDict "title" "Links")}}{{if $l.Items}}<span class="x-count" title="Linked cards">{{len $l.Items}}</span>{{end}}
+  {{if $l.Blocked}}<span class="x-chip x-blocked" title="A card this one depends on is still open">Blocked</span>{{end}}</header>
+{{$cur := ""}}{{range $l.Items}}{{if ne $cur .Label}}{{if $cur}}</ul>{{end}}{{$cur = .Label}}<h4 class="x-lk-h">{{.Label}}</h4><ul class="x-lk-list">{{end}}
+  <li class="x-lk{{if ne .Card.State "open"}} is-done{{end}}"><a class="x-lk-a" href="/cards/{{.Card.ID}}?board={{.Card.BoardID}}"><span class="x-lk-t">{{.Card.Name}}</span>
+    <span class="x-lk-m">{{.Card.BoardName}} &middot; {{.Card.ListName}}</span></a>
+    {{if ne .Card.State "open"}}<span class="x-chip x-lk-st">{{if eq .Card.State "closed"}}<span aria-hidden="true">&#10003; </span>{{end}}{{.Card.State}}</span>{{end}}
+    {{if $d.CanEditLinks}}<button type="button" class="x-lk-x" data-cap="card-links-edit" aria-label="Remove link to {{.Card.Name}}" title="Remove link" hx-post="/ui/card-links/{{.ID}}/delete" hx-vals='{"_card":"{{$d.CardID}}"}'><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7l-7 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>{{end}}</li>
+{{end}}{{if $cur}}</ul>{{end}}
+{{if not $l.Items}}<p class="x-muted x-empty">No linked cards.</p>{{end}}
+{{if $d.CanEditLinks}}<form class="x-lk-add" data-cap="card-links-edit" data-link-add data-src="/ui/cards/{{$d.CardID}}/link-candidates" data-board="{{$d.BoardID}}" hx-post="/ui/cards/{{$d.CardID}}/links" hx-vals='{"_card":"{{$d.CardID}}"}'>
+  <input type="hidden" name="targetId" value="">
+  <select name="type" aria-label="Link type"><option value="relates">relates to</option><option value="depends_on">depends on</option></select>
+  <div class="x-combo"><input type="text" class="x-combo-in" role="combobox" aria-expanded="false" aria-controls="x-lk-list-{{$d.CardID}}" aria-autocomplete="list" autocomplete="off" aria-label="Find a card to link" placeholder="Find a card by title" maxlength="200" data-link-q>
+    <ul class="x-combo-list" id="x-lk-list-{{$d.CardID}}" role="listbox" aria-label="Cards to link" hidden></ul></div>
+  <span class="sr-only" role="status" aria-live="polite" data-link-status></span>
+</form>{{end}}
+</div>{{end}}{{end}}
+
+{{define "link-options"}}{{$d := .Data}}{{range $i, $o := $d.LinkOpts}}<li role="option" id="x-lk-opt-{{$d.CardID}}-{{$i}}" class="x-combo-opt" data-id="{{$o.ID}}" aria-selected="false"><span class="x-lk-t">{{$o.Name}}</span><span class="x-lk-m">{{$o.BoardName}} &middot; {{$o.ListName}}{{if ne $o.State "open"}} &middot; {{$o.State}}{{end}}</span></li>{{else}}<li class="x-combo-none" role="presentation">{{if $d.LinkQ}}No matching cards{{else}}Type to search cards{{end}}</li>{{end}}{{end}}
+
 {{define "time"}}{{$d := .Data}}{{$t := $d.Time}}{{if or $d.CanEdit $t.Entries $t.Running}}
 <div class="x-sec" id="x-time" data-sec="time" hx-target="this" hx-swap="outerHTML">
 <header class="x-head">{{template "x-toggle" (xDict "title" "Time tracking")}}</header>

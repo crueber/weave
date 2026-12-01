@@ -1,7 +1,7 @@
 {{define "title"}}{{title .Data.Board.Name .Data.ProjectName}}{{end}}
 {{define "page"}}{{template "boards_page_in" .Data}}{{end}}
 {{/* breadcrumbs + view switcher live in the top bar (layout slot), so the columns start right under it */}}
-{{define "topbar-page"}}{{with .Data}}{{template "boards_crumbs" dict "Board" .Board "ProjectName" .ProjectName}}{{if eq .Show "active"}}{{template "boards_views" dict "Board" .Board "View" .View "PageURL" .PageURL "Query" .Query}}{{end}}{{end}}{{end}}
+{{define "topbar-page"}}{{with .Data}}{{template "boards_crumbs" dict "Board" .Board "ProjectName" .ProjectName "Ancestors" ($.Ancestors .Board.ProjectID)}}{{if eq .Show "active"}}{{template "boards_views" dict "Board" .Board "View" .View "PageURL" .PageURL "Query" .Query}}{{end}}{{end}}{{end}}
 
 {{define "boards_page_in"}}
 <link rel="stylesheet" href="/static/boards_board.css">
@@ -37,7 +37,7 @@
 <script src="/static/boards_listsheet.js" defer></script>
 <script src="/static/boards_inbox.js" defer></script>
 <script src="/static/cards_place.js" defer></script>
-<script src="/static/extras_card.js" defer></script>{{if .OpenList}}<div id="open-list" data-list="{{.OpenList}}" hidden></div>{{end}}{{end}}
+<script src="/static/extras_card.js" defer></script><script src="/static/extras_links.js" defer></script>{{if .OpenList}}<div id="open-list" data-list="{{.OpenList}}" hidden></div>{{end}}{{end}}
 
 {{define "boards_help"}}<dialog id="boards-help" class="boards-help" aria-labelledby="boards-help-h">
   <form method="dialog" class="boards-help-close"><button class="boards-btn" aria-label="Close shortcuts">Close</button></form>

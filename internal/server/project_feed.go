@@ -760,17 +760,17 @@ type cachedStr struct {
 type feedDBCache struct {
 	lastUsed atomic.Int64 // unix nanos
 
-	listsMu  sync.Mutex
-	lists    map[string]cachedList // "boardID:listID" -> cachedList
+	listsMu sync.Mutex
+	lists   map[string]cachedList // "boardID:listID" -> cachedList
 
 	labelsMu sync.Mutex
 	labels   map[string]cachedStr // "boardID:labelID" -> cachedStr
 
-	usersMu  sync.Mutex
-	users    map[string]cachedStr // userID -> cachedStr
+	usersMu sync.Mutex
+	users   map[string]cachedStr // userID -> cachedStr
 
-	cardsMu  sync.Mutex
-	cards    map[string]cachedStr // cardID -> cachedStr
+	cardsMu sync.Mutex
+	cards   map[string]cachedStr // cardID -> cachedStr
 
 	// Atomic query counters for tests verifying batching & multi-viewer cache reuse.
 	listQueries  atomic.Int64

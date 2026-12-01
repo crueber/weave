@@ -110,6 +110,10 @@ weave_card_template_save POST
 weave_card_unplace DELETE destructive,idempotent
 weave_card_unsubscribe DELETE destructive,idempotent
 weave_card_update PATCH idempotent
+weave_cardlink_create POST 
+weave_cardlink_delete DELETE destructive,idempotent
+weave_cardlink_list GET readOnly,idempotent
+weave_cardlink_search GET readOnly,idempotent
 weave_comment_create POST 
 weave_comment_delete DELETE destructive,idempotent
 weave_comment_list GET readOnly,idempotent
@@ -184,6 +188,8 @@ weave_notification_service_delete DELETE destructive,idempotent
 weave_notification_service_list GET readOnly,idempotent
 weave_notification_service_test POST 
 weave_notification_service_update PATCH idempotent
+weave_oauth_grant_list GET readOnly,idempotent
+weave_oauth_grant_revoke DELETE destructive,idempotent
 weave_presence_list GET readOnly,idempotent
 weave_presence_set POST idempotent
 weave_project_agenda GET readOnly,idempotent
@@ -192,6 +198,7 @@ weave_project_background_file GET openWorld
 weave_project_background_list GET readOnly,idempotent
 weave_project_background_upload POST openWorld
 weave_project_calendar GET readOnly,idempotent
+weave_project_children GET readOnly,idempotent
 weave_project_create POST 
 weave_project_delete DELETE destructive,idempotent
 weave_project_favorite POST 
@@ -207,6 +214,7 @@ weave_project_list GET readOnly,idempotent
 weave_project_manager_add POST 
 weave_project_manager_list GET readOnly,idempotent
 weave_project_manager_remove DELETE destructive,idempotent
+weave_project_move POST 
 weave_project_orphans GET readOnly,idempotent
 weave_project_public_board_get GET readOnly,idempotent
 weave_project_public_get GET readOnly,idempotent

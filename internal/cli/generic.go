@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/crueber/weave/internal/mcp/spec"
 )
 
 func (a *App) runGeneric(args []string) int {
@@ -585,34 +587,7 @@ func firstVerb(o *Op) string {
 	return verb
 }
 
-// destructiveOps lists non-DELETE ops that irreversibly destroy, revoke, detach, reassign, or
-// bulk-rewrite state and therefore require confirmation in both the CLI and MCP even when talking
-// to a server whose schema predates Op.Destructive.
-var destructiveOps = map[string]bool{
-	"list.archive":            true,
-	"project.reassign":        true,
-	"user.deactivate":         true,
-	"user.activate":           true,
-	"user.relink":             true,
-	"user.sessions.revokeAll": true,
-	"board.template.apply":    true,
-}
-
-func isDestructive(o *Op) bool {
-	if o.Method == "GET" {
-		return false
-	}
-	if o.Destructive || o.Method == "DELETE" || destructiveOps[o.Name] {
-		return true
-	}
-	for _, seg := range strings.Split(o.Verb(), ".") {
-		switch seg {
-		case "clear", "reset", "revoke", "revokeAll", "revoke_others", "rotateKey", "purge", "delete", "deactivate", "relink", "reassign":
-			return true
-		}
-	}
-	return false
-}
+func isDestructive(o *Op) bool { return spec.CLIDestructive(specOp(o)) }
 
 func (a *App) confirm(q string) bool {
 	fmt.Fprintf(a.Stderr, "%s [y/N] ", q)

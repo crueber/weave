@@ -113,8 +113,8 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Fatal("search should filter")
 	}
 	// delete
-	wantErr(t, testutil.As(e, plain), "project.delete", projects.IDIn{ID: p.ID}, 404)
-	call[projects.DeleteOut](t, e, "project.delete", projects.IDIn{ID: p.ID})
+	wantErr(t, testutil.As(e, plain), "project.delete", projects.DeleteIn{ID: p.ID}, 404)
+	call[projects.DeleteOut](t, e, "project.delete", projects.DeleteIn{ID: p.ID})
 	wantErr(t, e, "project.get", projects.IDIn{ID: p.ID}, 404)
 }
 

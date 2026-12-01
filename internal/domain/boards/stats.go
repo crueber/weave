@@ -305,22 +305,24 @@ func ActivityLess(a, b BoardStats) bool {
 // ProjectPulse is the rolled-up, deduplicated at-a-glance state of every viewable board in a project.
 // Cards placed on multiple boards in the project are counted once; members, listeners and 7-day activity are deduplicated too.
 type ProjectPulse struct {
-	ProjectID      string       `json:"projectId"`
-	Boards         int          `json:"boards" desc:"number of viewable boards in the project"`
-	ActiveBoards   int          `json:"activeBoards" desc:"viewable boards that hold at least one card"`
-	Open           int          `json:"open" desc:"distinct open cards across viewable boards"`
-	NotOpen        int          `json:"notOpen" desc:"distinct open cards whose only placements are in columns excluded from open counts"`
-	Total          int          `json:"total" desc:"distinct counted cards: open + not open + done"`
-	Done           int          `json:"done" desc:"distinct closed cards across viewable boards"`
-	Closed7d       int          `json:"closed7d" desc:"distinct cards closed in the last 7 days across viewable boards (including archived)"`
-	Overdue        int          `json:"overdue" desc:"distinct open cards past their due date and not marked complete"`
-	DueSoon        int          `json:"dueSoon" desc:"distinct open cards due within 7 days, not marked complete"`
-	Claimed        int          `json:"claimed" desc:"distinct cards with a live claim (lease not expired)"`
-	Listening      int          `json:"listening" desc:"distinct listeners on the project's viewable boards right now"`
-	Members        int          `json:"members" desc:"distinct active human members across the project's viewable boards"`
-	MemberSample   []StatMember `json:"memberSample" desc:"up to 5 of those members, by name"`
-	LastActivityAt string       `json:"lastActivityAt,omitempty" desc:"time of the newest activity-log entry across viewable boards (RFC3339)"`
-	Activity7d     []int        `json:"activity7d" desc:"deduplicated activity-log entries per 24 hours over the last 7 days, oldest first"`
+	ProjectID        string       `json:"projectId"`
+	Boards           int          `json:"boards" desc:"number of viewable boards in the project"`
+	ActiveBoards     int          `json:"activeBoards" desc:"viewable boards that hold at least one card"`
+	Open             int          `json:"open" desc:"distinct open cards across viewable boards"`
+	NotOpen          int          `json:"notOpen" desc:"distinct open cards whose only placements are in columns excluded from open counts"`
+	Total            int          `json:"total" desc:"distinct counted cards: open + not open + done"`
+	Done             int          `json:"done" desc:"distinct closed cards across viewable boards"`
+	Closed7d         int          `json:"closed7d" desc:"distinct cards closed in the last 7 days across viewable boards (including archived)"`
+	Overdue          int          `json:"overdue" desc:"distinct open cards past their due date and not marked complete"`
+	DueSoon          int          `json:"dueSoon" desc:"distinct open cards due within 7 days, not marked complete"`
+	Claimed          int          `json:"claimed" desc:"distinct cards with a live claim (lease not expired)"`
+	Listening        int          `json:"listening" desc:"distinct listeners on the project's viewable boards right now"`
+	Members          int          `json:"members" desc:"distinct active human members across the project's viewable boards"`
+	MemberSample     []StatMember `json:"memberSample" desc:"up to 5 of those members, by name"`
+	LastActivityAt   string       `json:"lastActivityAt,omitempty" desc:"time of the newest activity-log entry across viewable boards (RFC3339)"`
+	Activity7d       []int        `json:"activity7d" desc:"deduplicated activity-log entries per 24 hours over the last 7 days, oldest first"`
+	Projects         int          `json:"projects,omitempty" desc:"projects rolled into these numbers: this one plus the sub-projects you can open (only when includesChildren)"`
+	IncludesChildren bool         `json:"includesChildren" desc:"true when sub-projects you can open are rolled into these numbers (own=1 turns that off)"`
 }
 
 // ProjectStats computes rolled-up, deduplicated pulse metrics across the viewable boards of a project.
@@ -340,6 +342,51 @@ func ProjectStats(e *ops.Env, projectID string, boardIDs []string) (ProjectPulse
 	}
 	loc := auth.UserLocation(e.Ctx, e.DB, uid)
 	return projectStatsForBoards(e.Ctx, e.DB, e.Hub, projectID, ids, false, loc, statsNow())
+}
+
+// ProjectBoardIDsRolledUp is every non-template board of the project and of the sub-projects the caller can open
+// (a visible grandchild under a hidden child counts, counts only), plus the number of projects rolled in. Callers
+// still filter the ids through authz.BoardLevels (ProjectStats does).
+func ProjectBoardIDsRolledUp(e *ops.Env, projectID string) (ids []string, projects int, err error) {
+	pids := append([]string{projectID}, authz.VisibleSubtree(e, projectID)...)
+	for i := 0; i < len(pids); i += 500 {
+		chunk := pids[i:min(i+500, len(pids))]
+		args := make([]any, len(chunk))
+		for j, id := range chunk {
+			args[j] = id
+		}
+		rows, qerr := e.DB.QueryContext(e.Ctx, `SELECT id FROM boards WHERE is_template=0 AND project_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")+`) ORDER BY project_id, position, id`, args...)
+		if qerr != nil {
+			return nil, 0, qerr
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, 0, err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+	}
+	return ids, len(pids), nil
+}
+
+// ProjectStatsRolled is ProjectStats over the project and the sub-projects the caller can open. Nothing of a
+// sub-project the caller cannot open is counted (its boards are not even loaded).
+func ProjectStatsRolled(e *ops.Env, projectID string) (ProjectPulse, error) {
+	ids, n, err := ProjectBoardIDsRolledUp(e, projectID)
+	if err != nil {
+		return ProjectPulse{}, err
+	}
+	out, err := ProjectStats(e, projectID, ids)
+	if err != nil {
+		return out, err
+	}
+	if n > 1 {
+		out.Projects, out.IncludesChildren = n, true
+	}
+	return out, nil
 }
 
 // ProjectStatsForBoards computes rolled-up project pulse metrics for pre-validated boardIDs.
@@ -474,6 +521,7 @@ func projectStatsForBoards(ctx context.Context, d *db.DB, hub *realtime.Hub, pro
 // ProjectStatsIn is project.stats's input.
 type ProjectStatsIn struct {
 	ProjectID string `path:"projectId" desc:"project id"`
+	Own       bool   `query:"own" desc:"only this project's own boards, without the sub-projects you can open (default: roll them up)"`
 }
 
 // StatsIn is board.stats's input.
@@ -494,6 +542,9 @@ func init() {
 func projectStatsOp(e *ops.Env, in ProjectStatsIn) (ProjectPulse, error) {
 	if err := authz.RequireProject(e, in.ProjectID, authz.View); err != nil {
 		return ProjectPulse{}, err
+	}
+	if !in.Own {
+		return ProjectStatsRolled(e, in.ProjectID)
 	}
 	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id FROM boards WHERE project_id=? AND is_template=0 ORDER BY position, id`, in.ProjectID)
 	if err != nil {

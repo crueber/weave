@@ -129,8 +129,30 @@ weave skill install --target claude-desktop,cursor --mcp       # merge the entry
   path and sha256; small images come back inline. Downloaded content is untrusted, like card text.
 - **Prompts and resources**: the Connect-an-agent prompts (`about_weave`, `project`, `board`, `column`, `runner`, with the admin,
   project and board customisations) and `weave://board/{id}` / `weave://card/{id}`.
-- **No listening over MCP.** MCP is request/response here: pull with `weave_card_next`. For an agent that should wait for cards,
+- **No listening over stdio MCP** (the remote endpoint has `weave_wait`, below). The stdio connector is request/response: pull with `weave_card_next`. For an agent that should wait for cards,
   keep `weave listen --claim` or the token-free `weave agent run --outbox` runner (sections 3 and 4).
+
+### Remote MCP (no CLI install): `https://<weave>/mcp`
+
+Weave also serves the same tools itself, so an MCP client can connect with only a URL and an API key:
+
+```sh
+claude mcp add --transport http weave https://weave.example.com/mcp --header "Authorization: Bearer $WEAVE_TOKEN"
+```
+Any client that supports Streamable HTTP and custom headers works the same way. `?toolsets=core` (default), `files`, `admin` (admin
+accounts), `all` choose which ops are listed as named tools (`weave_ops` + `weave_call` always reach the rest). Differences from the
+stdio connector: files are `contentBase64` + `filename` only and downloads come back inline (2 MiB cap); reads take a `fields` list to save
+context; and there is **`weave_wait`**, a long-poll (`board` or `lists`, `since` = the previous `resumeFrom`, up to 55 s) that returns new
+events or `timedOut:true`, so an agent can wait for work over MCP: wait, re-read the card, `weave_card_claim`, work, `weave_card_release`.
+Authorization is exactly REST's (the key's role and board membership); each call leaves one `AUDIT` line in the server log (no arguments).
+Browser sessions never work on `/mcp`; a request with a foreign `Origin` is refused.
+
+**Sign in with OAuth instead of a key.** Clients that support MCP authorization (Claude Code, Claude.ai, Cursor...) need only the URL:
+`claude mcp add --transport http weave https://weave.example.com/mcp`, then authenticate from the client. Weave registers the client itself,
+sends you through your normal sign-in, and asks you to allow it, naming the app and where it returns you; choose *Read and change* or
+*Read only*. The app then acts as you, with your access and nothing more (access tokens last an hour, refresh tokens 30 days of use; both rotate).
+Disconnect an app any time in Settings, **Connected apps**, and it stops at once. OAuth tokens cannot create API keys, manage sessions or
+agents. Agent accounts use API keys, never OAuth. `WEAVE_MCP_OAUTH=off` turns this off.
 
 ## 2. The work protocol
 

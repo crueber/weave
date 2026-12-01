@@ -11,13 +11,14 @@
     </div>
     <div class="projects-hero-body">
       <div class="projects-hero-inner">
-        <a class="projects-back" href="/">&larr; Projects</a>
+        <nav class="projects-trail" aria-label="Breadcrumb"><a class="projects-back" href="/">&larr; Projects</a>{{range .Data.P.Ancestors}}<span class="projects-back-sep" aria-hidden="true">/</span><a class="projects-back" href="/projects/{{.ID}}">{{.Name}}</a>{{end}}</nav>
         <h1 title="{{.Data.P.Name}}"><span class="projects-hero-title">{{.Data.P.Name}}</span>{{if .Data.P.IsHidden}} <small>(hidden)</small>{{end}}</h1>
         {{if .Data.P.Description}}<p class="projects-desc">{{.Data.P.Description}}</p>{{end}}
       </div>
       <div id="projects-pulse-wrap" class="projects-pulse-wrap">{{if .Data.Pulse}}{{template "projects-pulse" .Data.Pulse}}{{end}}</div>
     </div>
   </header>
+  <div id="projects-children" class="projects-children-slot" hx-get="/ui/projects/{{.Data.P.ID}}/children" hx-trigger="load" hx-swap="outerHTML"></div>
   <div class="projects-boards">
     <div class="projects-boards-head">
       <h2>Boards</h2>
@@ -28,8 +29,8 @@
       </div>
     </div>
     {{template "projects-boards-grid" .Data}}
-    {{if and (not .Data.Boards) .Data.CanCreateBoard}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards here yet</h3><p>Create a blank board above, or pick a ready-made one for sprints, bugs, hiring, meal planning and more.</p>
-      <div class="projects-empty-actions"><button type="button" class="primary" hx-get="/ui/projects/{{.Data.P.ID}}/boards/new" hx-target="#modal">Start from a template</button></div></div>{{end}}
+    {{if and (not .Data.Boards) .Data.CanCreateBoard}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards here yet</h3><p>Pick a ready-made board for sprints, bugs, hiring, meal planning and more, or start with a blank one.</p>
+      <div class="projects-empty-actions"><button type="button" class="primary" data-cap="project-create-board" hx-get="/ui/projects/{{.Data.P.ID}}/boards/new" hx-target="#modal">Start from a template</button></div></div>{{end}}
     {{if and (not .Data.Boards) (not .Data.CanCreateBoard)}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards for you here yet</h3><p>{{if eq .Data.P.BoardCreation "members"}}Boards you are added to show up here.{{else}}Project managers create the boards of this project; the ones you are added to show up here.{{end}}</p></div>{{end}}
   </div>
 </section>
@@ -37,9 +38,25 @@
 <div id="plive-sr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <script src="/static/projects_live.js" defer></script>{{end}}
 
+{{/* Sub-projects: only the ones the viewer can open. The section is absent when there are none and the viewer cannot add one. */}}
+{{define "projects-children"}}{{with .Data}}{{if or .Items .CanCreate}}<section id="projects-children" class="projects-boards projects-children" aria-labelledby="projects-children-h">
+  <div class="projects-boards-head"><h2 id="projects-children-h">Sub-projects</h2>
+    {{if .CanCreate}}<button type="button" class="projects-hero-btn" data-cap="project-new-subproject" hx-get="/ui/projects/{{.P.ID}}/new" hx-target="#modal">New sub-project</button>{{end}}</div>
+  {{if .Items}}<div class="projects-grid">{{range .Items}}<a class="projects-board psub" href="/projects/{{.P.ID}}"><span class="pb-head"><span class="pb-name" title="{{.P.Name}}">{{.P.Name}}</span></span><span class="psub-meta"><b>{{.Open}}</b> open &middot; {{.Boards}} board{{if ne .Boards 1}}s{{end}}</span></a>{{end}}</div>{{end}}
+</section>{{else}}<div id="projects-children" hidden></div>{{end}}{{end}}{{end}}
+
+{{define "projects-new-sub"}}{{with .Data}}<form class="projects-dialog" hx-post="/ui/projects" hx-target="#toasts" hx-swap="beforeend">
+  <h2>New sub-project</h2>
+  <p class="projects-dialog-note">Inside {{.Name}}. You manage it; the people who can open {{.Name}} are not added to it automatically, and you only see sub-projects you can open yourself.</p>
+  <input type="hidden" name="parentId" value="{{.ID}}">
+  <label>Name <input name="name" required maxlength="128" autofocus></label>
+  <label>Description <textarea name="description" rows="3" maxlength="1024"></textarea></label>
+  <footer><button type="button" data-close-dialog>Cancel</button> <button class="primary">Create</button></footer>
+</form>{{end}}{{end}}
+
 {{define "projects-boards-grid"}}<div class="projects-grid" id="projects-boards-grid">
       {{range .Boards}}{{template "projects-board-tile" .}}{{end}}
-      {{if .CanCreateBoard}}<button class="projects-board projects-board-new" data-cap="project-create-board" hx-get="/ui/projects/{{.P.ID}}/boards/new" hx-target="#modal">+ Create board</button>{{end}}
+      {{if and .CanCreateBoard .Boards}}<button class="projects-board projects-board-new" data-cap="project-create-board" hx-get="/ui/projects/{{.P.ID}}/boards/new" hx-target="#modal">+ Create board</button>{{end}}
     </div>{{end}}
 
 {{define "projects-tiles-refresh"}}{{template "projects-boards-grid" .Data}}<div id="projects-pulse-wrap" class="projects-pulse-wrap" hx-swap-oob="outerHTML">{{if .Data.Pulse}}{{template "projects-pulse" .Data.Pulse}}{{end}}</div>{{end}}
@@ -77,7 +94,7 @@
   <span class="sr-only">Project pulse: {{.Summary}}</span>
   <div class="pp-head" aria-hidden="true">
     <span class="pp-eyebrow">Project pulse</span>
-    <span class="pp-boards">{{.Boards}} {{if eq .Boards 1}}board{{else}}boards{{end}}</span>
+    <span class="pp-boards">{{.Boards}} {{if eq .Boards 1}}board{{else}}boards{{end}}{{if .Projects}} in {{.Projects}} projects{{end}}</span>
     {{- if .Listening}}<span class="pb-listen" title="{{.Listening}} {{if eq .Listening 1}}agent{{else}}agents{{end}} listening">{{template "auth_robot"}}{{.Listening}} listening</span>{{end}}
     {{- if .Spark}}<span class="pp-activity" title="{{.SparkTitle}}"><span class="pb-spark pp-spark">{{range .Spark}}{{if .Zero}}<i class="z"></i>{{else}}<i style="{{.H}}"></i>{{end}}{{end}}</span><span class="pp-act-lbl">{{.SparkTotal}} (7d)</span></span>{{end}}
   </div>

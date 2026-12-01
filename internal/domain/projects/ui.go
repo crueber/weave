@@ -38,7 +38,7 @@ type boardRef struct {
 
 type pageData struct {
 	P              Project
-	Pulse          *projectPulse     // rolled-up project pulse across viewable boards; nil when all boards are empty
+	Pulse          *projectPulse // rolled-up project pulse across viewable boards; nil when all boards are empty
 	Boards         []boardRef
 	Caps           authz.ProjectCaps // every button of the page asks this (authz.Project)
 	CanCreateBoard bool              // Caps.CanCreateBoard, and the board.create op is registered
@@ -276,7 +276,7 @@ func buildHome(c *web.Ctx) (homeData, error) {
 	}
 	hc := authz.Home(c.Env)
 	d := homeData{Search: q.Get("search"), View: view, Order: order, Hidden: q.Get("hidden") == "true", Caps: hc, CanCreate: hc.CanCreateProject}
-	ps, err := List(c.Env, ListOpts{Search: d.Search, IncludeHidden: d.Hidden, Order: order})
+	ps, err := List(c.Env, ListOpts{Search: d.Search, IncludeHidden: d.Hidden, Order: order, TopOnly: d.Search == ""})
 	if err != nil {
 		return d, err
 	}
@@ -370,7 +370,7 @@ func loadProjectPageData(c *web.Ctx, preserveOrder []string) (pageData, error) {
 	if err != nil {
 		return pageData{}, err
 	}
-	pp, err := boards.ProjectStats(c.Env, p.ID, ids)
+	pp, err := boards.ProjectStatsRolled(c.Env, p.ID)
 	if err != nil {
 		return pageData{}, err
 	}

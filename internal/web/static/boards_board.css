@@ -619,3 +619,4 @@ label.chk{flex-direction:row;display:inline-flex;gap:.4rem;align-items:center}
   #archive-bulk-bar :is(button,.btn){flex:1 1 8rem}
 }
 @media(prefers-reduced-motion:reduce){:is(.archive-table,.archive-view table) .archive-row{transition:none}}
+.boards-blocked{display:inline-flex;align-items:center;min-height:1.25rem;padding:0 .4rem;border:1px solid var(--warning);border-radius:var(--radius-pill,999px);background:var(--warning-soft);color:var(--warning);font-size:var(--text-xs,.75rem);font-weight:700;line-height:1.2}

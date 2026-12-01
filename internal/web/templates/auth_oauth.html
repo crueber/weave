@@ -1,0 +1,39 @@
+{{define "title"}}Connect an app{{end}}
+{{define "page"}}{{with .Data}}<link rel="stylesheet" href="/static/auth_oauth.css">
+<div class="oa-wrap"><div class="oa-card">
+{{if .Error}}
+  <h1>Cannot connect</h1>
+  <div class="auth-error" role="alert">{{.Error}}</div>
+  <p><a class="boards-btn" href="/">Go to your projects</a></p>
+{{else}}
+  <h1>Connect <span class="oa-name">{{.ClientName}}</span> to Weave</h1>
+  <p class="oa-lead">Signed in as <b>{{.UserName}}</b>. This app will act as you: it sees and changes only what you can, and every change shows up as yours.</p>
+  <dl class="oa-facts">
+    <div><dt>App name</dt><dd>{{.ClientName}} <span class="oa-badge" title="Any app can choose its own name when it registers; Weave cannot verify it.">Unverified</span></dd></div>
+    <div><dt>Returns you to</dt><dd><code>{{.RedirectHost}}</code>{{if .Loopback}} <span class="oa-note">(this computer)</span>{{end}}</dd></div>
+  </dl>
+  {{if .ClientNew}}<p class="oa-warn">This app registered itself just now. Continue only if you started this connection from that app a moment ago.</p>{{end}}
+  <form method="post" action="/oauth/authorize" class="oa-form">
+    {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <fieldset class="oa-scopes">
+      <legend>What it may do</legend>
+      {{if .WantsWrite}}
+      <label class="oa-opt"><input type="radio" name="access" value="write" checked><span><b>Read and change</b><small>Read boards and cards, and create, edit, move and delete what you can.</small></span></label>
+      <label class="oa-opt"><input type="radio" name="access" value="read"><span><b>Read only</b><small>Look but never change anything.</small></span></label>
+      {{else}}
+      <p class="oa-opt-only"><b>Read only.</b> The app asked only to read.</p>
+      <input type="hidden" name="access" value="read">
+      {{end}}
+      {{if .WantsAdmin}}{{if .AdminOK}}
+      <label class="oa-opt oa-admin"><input type="checkbox" name="admin" value="1"><span><b>System administration</b><small>Also manage users, settings and backups. Off unless you tick it; ignored for read only.</small></span></label>
+      {{else}}<p class="oa-note">The app also asked for system administration, which your account cannot grant.</p>{{end}}{{end}}
+    </fieldset>
+    <div class="oa-actions">
+      <button type="submit" name="decision" value="allow" class="primary">Allow</button>
+      <button type="submit" name="decision" value="deny">Deny</button>
+    </div>
+    <p class="oa-note">You can disconnect it any time in Settings, under Connected apps.</p>
+  </form>
+{{end}}
+</div></div>{{end}}{{end}}

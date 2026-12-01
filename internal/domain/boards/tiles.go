@@ -150,6 +150,18 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 			tiles[i].AlsoOn = n
 		}
 	}
+	// "Blocked": the card depends on a card that is still open and that the viewer can see (signed in only)
+	if e.User != nil && BlockedCards != nil && len(tiles) > 0 {
+		tileIDs := make([]string, len(tiles))
+		for i := range tiles {
+			tileIDs[i] = tiles[i].ID
+		}
+		for id := range BlockedCards(e, tileIDs) {
+			if i, ok := byID[id]; ok {
+				tiles[i].Blocked = true
+			}
+		}
+	}
 	// cards editable beyond this board's level: the worker rule (membership in tiles[i].Members with boardLevel >= View)
 	// or Edit on another board the card is placed on (checked in bulk via CardAccesses only for multi-board tiles)
 	if e.User != nil && boardLevel >= authz.View && boardLevel < authz.Edit {

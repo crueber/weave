@@ -140,6 +140,10 @@ weave board tree B [--list L]... [--include-closed]   # only these lists / also 
 weave inbox [--assigned|--claimed]                # my open cards across boards
 weave list stats --board B [--list L]             # per list: cards, claimed, unclaimed, overdue, closed
 weave board stats --project P [--boardId B]        # per board: open, done, overdue, due soon, claimed, listening, columns; newest activity first
+weave project children P                          # the sub-projects of P you can open
+weave project move P --parentId Q               # put P under Q (Manage on both); --parentId "" moves it to the top level
+weave project create --name N --parentId Q      # a sub-project (depth limit WEAVE_MAX_PROJECT_DEPTH, default 3)
+weave project stats P [--own]                   # rolled up over sub-projects you can open; --own = this project only
 
 weave card create --board B --list Backlog --name "Fix login" --desc @spec.md --label Bug --label "Needs info" --assign me --due 2026-12-01T00:00:00Z   # --label takes name or id, repeatable or comma-separated (aliases: --labels, --label-id, --label-ids)
 printf '%s\n' '{"name":"A","labels":["bug"]}' 'plain title' | weave card create --board B --list Backlog --from-stdin   # bulk, NDJSON out (also accepts labelIds)
@@ -332,6 +336,14 @@ the binary path, `mcp` and, for a non-default profile, `WEAVE_PROFILE`). Impleme
 - **Config locations** (`--print-config`, `--mcp`): JSON configs are merged (only the `weave` entry changes; a different `weave` entry needs
   `--force`, JSON with comments is never rewritten). Claude Code user scope and Codex (TOML) are printed as commands/snippets, not
   written. Unverified locations (Windsurf/Devin, Zed) need an explicit `--target`. Paths and sources: `docs/AGENT-TARGETS.md`.
+
+
+### Remote endpoint (`/mcp`)
+
+`weave mcp` is the local stdio connector. The server also hosts the same tools at `/mcp` (Streamable HTTP, API key Bearer; the tool
+derivation is shared, see docs/DESIGN.md "MCP endpoint"). Environment (server side): `WEAVE_MCP_MAX_RESULT` (65536), `WEAVE_MCP_MAX_BASE64_MB` (2),
+`WEAVE_MCP_MAX_DOWNLOAD_MB` (2; `0` refuses inline downloads), `WEAVE_MCP_MAX_BODY_MB` (8), `WEAVE_MCP_MAX_WAITS` (4 concurrent `weave_wait` per user),
+`WEAVE_RATE_LIMIT_MCP` (tool calls per minute per user, 600, `0` = off).
 
 ## Agent skill
 

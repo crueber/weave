@@ -19,6 +19,7 @@ import (
 	"github.com/crueber/weave/internal/config"
 	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/events"
+	"github.com/crueber/weave/internal/mcp"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/realtime"
 	"github.com/crueber/weave/internal/web"
@@ -74,6 +75,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("GET /p/{slug}/events", func(w http.ResponseWriter, r *http.Request) { s.ssePublicProject(w, r, true) })
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(web.Static())))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
+	// the remote MCP endpoint: its own credential check (API keys; never session cookies) and Origin policy
+	mcp.New(mcp.Deps{DB: s.DB, Hub: s.Hub, Svc: s.Svc, BaseURL: s.Cfg.BaseURL, Limit: s.mcpLimit}).Mount(mux)
 	web.Mount(mux, s.env)
 	return withHSTS(s.Cfg.BaseURL, securityHeaders(cspModeFromEnv(), s.throttle(s.csrf(mux)))), nil
 }
@@ -86,6 +89,11 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 		if err := cop.AddTrustedOrigin(u.Scheme + "://" + u.Host); err != nil {
 			fmt.Println("csrf: ignoring WEAVE_BASE_URL as trusted origin:", err)
 		}
+	}
+	// The OAuth machine endpoints carry no cookies and authenticate by their own parameters (PKCE, client id, token),
+	// so browser-based MCP clients on other origins may call them; the authorize/consent form stays protected.
+	for _, p := range []string{"/oauth/token", "/oauth/register", "/oauth/revoke"} {
+		cop.AddInsecureBypassPattern(p)
 	}
 	return cop.Handler(next)
 }
@@ -353,4 +361,22 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
+}
+
+// mcpLimit puts an op run through /mcp into the same rate class the REST route of that op has
+// (search, heavy), keyed by user; the endpoint cannot be classified by its own path.
+func (s *Server) mcpLimit(userID, method, path string) (bool, time.Duration) {
+	l := s.lim()
+	r := &http.Request{Method: method, URL: &url.URL{Path: "/api/v1" + path}}
+	switch classify(r) {
+	case classSearch:
+		if l.search.perMinute > 0 {
+			return l.take("search:mcp:"+userID, l.search.perMinute/60, l.search.burst)
+		}
+	case classHeavy:
+		if l.heavy.perMinute > 0 {
+			return l.take("heavy:mcp:"+userID, l.heavy.perMinute/60, l.heavy.burst)
+		}
+	}
+	return true, 0
 }

@@ -52,6 +52,10 @@ type ProjectCaps struct {
 	CanFavorite           bool // project.favorite / unfavorite
 	CanConnectAgent       bool // agent.prompt with scope project
 	CanRemoveOwnerManager bool // project.manager.remove of the owning manager (CanRemoveOwningManager)
+	// CanCreateSubProject: project.create with parentId (Manage on this project and the right to create projects).
+	CanCreateSubProject bool
+	// CanMove: project.move of this project (Manage on it; the destination parent is checked when you pick one).
+	CanMove bool
 }
 
 // Project computes ProjectCaps for the caller.
@@ -62,6 +66,8 @@ func Project(e *ops.Env, projectID string) ProjectCaps {
 	pc.CanConnectAgent = pc.CanView && e.User != nil
 	pc.CanCreateBoard = pc.CanView && canCreateBoardAt(e, projectID, l)
 	pc.CanRemoveOwnerManager = pc.CanManage && CanRemoveOwningManager(e, projectID)
+	pc.CanCreateSubProject = CanCreateSubProject(e, projectID)
+	pc.CanMove = pc.CanManage
 	return pc
 }
 
@@ -139,25 +145,25 @@ type BoardCaps struct {
 	IsMember bool
 	IsOwner  bool // a direct user membership with role owner (Manage on this board only)
 	// Settings page and its sections.
-	CanOpenSettings     bool // GET /boards/{id}/settings (IsBoardMember)
-	CanEditLabels       bool // label.create / labelgroup.create and editing the listed labels (RequireBoardLabels)
+	CanOpenSettings        bool // GET /boards/{id}/settings (IsBoardMember)
+	CanEditLabels          bool // label.create / labelgroup.create and editing the listed labels (RequireBoardLabels)
 	CanManageMembers       bool // board.member.add/update/remove
 	CanShare               bool // board.setPublic (public link)
 	CanTogglePublicExclude bool // board.update publicExcluded (project Manage: project managers decide which boards appear on the project's public link)
-	CanPublishTemplate  bool // board.template.publish
-	CanApplyTemplate    bool // board.template.apply (board Manage)
-	CanManageAgents     bool // agent.create for this board, agent.access grants on it
-	CanManageWebhooks   bool // webhook.create/update/delete with this board's scope (RequireWebhookScope)
-	CanManageNotify     bool // board notification services (notification-service.* with boardId)
-	CanEditPrompt       bool // board.update agentPrompt
-	CanDelete           bool // board.delete
-	CanReorder          bool // board.move (project Manage: the order belongs to the project)
-	CanCreateBoardHere  bool // board.create/import in the board's project (the "Import" row of Templates & export)
-	CanWatch            bool // board.subscribe / list.subscribe (signed in, View)
-	CanConnectAgent     bool // agent.prompt with scope board/list (signed in, View)
-	CanSeeInbox         bool // the Inbox column and draft.* (members; the board must also have its Inbox on)
-	CanUseSavedFilters  bool // filter.create/update/delete (signed in, View; filters are per person)
-	CanRemoveSelfMember bool // board.member.remove of one's own membership (any member may leave)
+	CanPublishTemplate     bool // board.template.publish
+	CanApplyTemplate       bool // board.template.apply (board Manage)
+	CanManageAgents        bool // agent.create for this board, agent.access grants on it
+	CanManageWebhooks      bool // webhook.create/update/delete with this board's scope (RequireWebhookScope)
+	CanManageNotify        bool // board notification services (notification-service.* with boardId)
+	CanEditPrompt          bool // board.update agentPrompt
+	CanDelete              bool // board.delete
+	CanReorder             bool // board.move (project Manage: the order belongs to the project)
+	CanCreateBoardHere     bool // board.create/import in the board's project (the "Import" row of Templates & export)
+	CanWatch               bool // board.subscribe / list.subscribe (signed in, View)
+	CanConnectAgent        bool // agent.prompt with scope board/list (signed in, View)
+	CanSeeInbox            bool // the Inbox column and draft.* (members; the board must also have its Inbox on)
+	CanUseSavedFilters     bool // filter.create/update/delete (signed in, View; filters are per person)
+	CanRemoveSelfMember    bool // board.member.remove of one's own membership (any member may leave)
 }
 
 type boardFacts struct {
@@ -301,7 +307,10 @@ type CardCaps struct {
 	// CanEditExtras is board Edit: tasks, attachments, custom fields and time tracking (the cardextras ops) and claims
 	// (card.claim|release|renew), which do not follow the worker rule.
 	CanEditExtras bool
-	CanManage     bool
+	// CanEditLinks is cardlink.create (board Edit on the card; the target needs View, checked by the op): the Links
+	// section's add control.
+	CanEditLinks bool
+	CanManage    bool
 	// CanPlace is card.place ("Add to board..."): the card may be edited (CanEdit) and there is at least one board to
 	// put it on (PlaceTargets). Only CardPlacing fills it: Card leaves it false, since it costs a query over the
 	// caller's boards and Card runs per tile.
@@ -339,6 +348,7 @@ func Card(e *ops.Env, cardID string) CardCaps {
 	l := a.Level
 	cc.BoardID, cc.Level, cc.boards = a.BoardID, l, a.Boards
 	cc.CanView, cc.CanComment, cc.CanEditExtras, cc.CanManage = l >= View, l >= Comment, l >= Edit, l >= Manage
+	cc.CanEditLinks = l >= Edit
 	cc.CanEdit = cardEditable(a)
 	return cc
 }

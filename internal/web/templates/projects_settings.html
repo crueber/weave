@@ -5,6 +5,7 @@
 {{/* Crumbs for the top bar: Projects / Project (a plain link; the page has its own h1). */}}
 {{define "projects_crumbs"}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
   <li class="crumb-root"><a href="/">Projects</a></li>
+  {{template "crumb_anc" .Ancestors}}
   <li class="crumb-cur"><a href="/projects/{{.ID}}" title="{{.Name}}">{{.Name}}</a></li>
 </ol></nav>{{end}}
 
@@ -34,6 +35,13 @@
 </div>
 <script src="/static/boards_settings.js" defer></script>{{end}}
 
+{{define "projects-move"}}{{with .Data}}<form class="projects-dialog" hx-post="/ui/projects/{{.P.ID}}/move" hx-target="#toasts" hx-swap="beforeend">
+  <h2>Move {{.P.Name}}</h2>
+  <label>Move under <select name="parentId"><option value=""{{if not .P.ParentID}} selected{{end}}>Top level (no parent)</option>{{$cur := .P.ParentID}}{{range .Candidates}}<option value="{{.ID}}"{{if eq .ID $cur}} selected{{end}}>{{.Path}}</option>{{end}}</select></label>
+  <p class="projects-dialog-note">Only projects you manage are listed. Moving never changes who can open what, and projects nest at most {{.Max}} levels.</p>
+  <footer><button type="button" data-close-dialog>Cancel</button> <button class="primary">Move</button></footer>
+</form>{{end}}{{end}}
+
 {{define "projects_set_general"}}{{template "projects_set_general_in" .Data}}{{end}}
 {{define "projects_set_general_in"}}<section id="set-general" class="boards-sec bs-panel" data-panel="general" aria-labelledby="set-general-h">
   <div class="bs-sec-head"><h2 id="set-general-h">General</h2>{{template "bs_status" .}}</div>
@@ -47,6 +55,8 @@
       <span class="bs-text"><b><label for="ps-desc">Description</label></b><small>A line or two for the project page. Optional.</small></span>
       <textarea id="ps-desc" name="description" rows="3" maxlength="1024">{{.P.Description}}</textarea>
     </div>
+    {{if .Caps.CanMove}}<div class="bs-row bs-row-stack" data-cap="project-move"><span class="bs-text"><b>Parent project</b><small>{{if .P.Ancestors}}Inside {{range $i, $a := .P.Ancestors}}{{if $i}} / {{end}}{{$a.Name}}{{end}}.{{else}}This is a top-level project.{{end}} Moving only changes where it is listed.</small></span>
+      <button type="button" hx-get="/ui/projects/{{.P.ID}}/move" hx-target="#modal" hx-swap="innerHTML">Move...</button></div>{{end}}
     {{template "bs_toggle" dict "ID" "ps-labels" "Name" "useProjectLabels" "Title" "Project-wide labels" "Help" "One label set shared by every board in this project. Only managers can change those labels." "On" .P.UseProjectLabels}}
     {{template "bs_toggle" dict "ID" "ps-hidden" "Name" "isHidden" "Title" "Hidden" "Help" "Hidden projects are not listed on the home page by default." "On" .P.IsHidden}}
     <div class="bs-row bs-row-stack"><span class="bs-text"><b id="ps-bc-l">Who can create boards</b><small id="ps-bc-h">Managers can always create boards. With <b>Any member</b>, everyone with access to a board in this project can too, and owns each board they create (that board only, not the project). Guests and workers never create boards.</small></span>
@@ -188,7 +198,7 @@
 
 {{define "projects_set_danger_in"}}<section id="set-danger" data-cap="project-delete" class="boards-sec bs-panel danger-zone" data-panel="danger" aria-labelledby="set-danger-h">
   <div class="bs-sec-head"><h2 id="set-danger-h">Danger zone</h2></div>
-  <p class="bs-desc">Deleting the project removes all its boards, cards, labels, custom fields and history. This cannot be undone.</p>
+  <p class="bs-desc">Deleting the project removes all its boards, cards, labels, custom fields and history. This cannot be undone. Its sub-projects are not deleted: they move up to this project's parent.</p>
   <div class="bs-delete" data-name="{{.P.Name}}">
     <label for="ps-del-in"><b>Type the project name to confirm</b><small>{{.P.Name}}</small></label>
     <input id="ps-del-in" autocomplete="off" spellcheck="false" placeholder="{{.P.Name}}" data-del-in>

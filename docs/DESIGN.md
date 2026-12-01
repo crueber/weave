@@ -139,16 +139,95 @@ AI agents attach to board **lists** and take work through the board; humans see 
   `docs/AGENTS.md` section "Server contract". `internal/cli/overlay.go` holds a fallback copy of their schemas for servers that do not
   serve them yet; once the registry has them the overlay entries are ignored and can be deleted.
 
+- **MCP endpoint** (`/mcp`, `internal/mcp`): the same agent tools served by Weave itself over Streamable HTTP, so a client needs no CLI and
+  no local install. Derivation is shared: `internal/mcp/spec` (a leaf: no SDK, no Weave imports) turns an op schema into the tool name,
+  input schema, description and annotations; `internal/cli/mcp_tools.go` feeds it the `_ops` JSON, `internal/mcp` feeds it `ops.All()`
+  (`Remote` flavour: uploads are `contentBase64` + `filename` only, downloads come back inline, reads get a `fields` argument). The
+  parity test (`internal/mcp/tools_test.go`) fails if the two derivations ever differ; golden files pin the default toolset and the list of
+  every tool name. The CLI still does not import `internal/ops`.
+  *Auth*: one seam, `authenticateMCP(r)` (`internal/mcp/auth.go`), returns the principal plus granted scopes (`mcp:read`, `mcp:write`,
+  `mcp:admin`) or a reason, for two credential types. **API keys** (`wk_...`, Bearer or `X-API-Key`) carry every scope (role and membership are the limit);
+  **OAuth access tokens** (`wat_...`) carry what the person consented to (see "OAuth 2.1 for `/mcp`" below). Session cookies are never consulted (the request is
+  re-authenticated on a copy that carries only the credential), any other bearer is refused, and a 401 carries
+  `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"` (RFC 9728; it names Weave as authorization server unless OAuth is off).
+  Scopes only narrow: `permits` needs `mcp:read` for GET ops, `mcp:write` for the rest, and for admin ops `mcp:admin` AND (`mcp:write` when not GET); the op's own
+  authz always runs after. Every credential has `Auth.revalidate` (API key: still exists and owner active; OAuth: unexpired, grant live, audience, user active), used by long waits.
+  The login flow (`auth.oidc.*`, `auth.logout`, `auth.terms.accept`) is excluded from the MCP catalog altogether (some of these return a session token).
+  *Execution*: `stateless` Streamable HTTP (JSON responses, a server built per request for its principal, nothing held between calls, no
+  session id to hijack). A call runs in-process through `ops.CallMap` as the caller, so authorization, events, webhooks and the REST error
+  codes are identical to REST; arguments are validated by schema (unknown names refused, `@file`-style expansion does not exist). Toolsets
+  by `?toolsets=` (default `core` = `spec.Curated`; `files`, `admin` (admin accounts only), `all`, `none`); `weave_ops`, `weave_call` and
+  `weave_wait` are always present; a toolset only chooses what is *listed*, never what is allowed.
+  *`weave_wait`* long-polls `events.Query` (the durable stream; wake-ups come from `Hub.SubscribeTicks`, subscribed before the cursor read),
+  returns events plus `resumeFrom`, or `timedOut:true` after `timeoutSec` (default 25, max 55). It needs `board` or `lists`, only boards the
+  caller is a member of (no public-view redaction logic to get wrong), re-checks access and the key every 3 s, registers a listener when
+  `lists` is given, and takes one of `WEAVE_MCP_MAX_WAITS` (4) per-user slots and one of `WEAVE_MCP_MAX_WAITS_TOTAL` (200) global slots. Claims map straight onto `weave_card_next|claim|renew|release`.
+  *Resources/prompts*: `weave://board/{id}` and `weave://card/{id}` templates, `resources/list` answered from `auth.whoami` boards (paged
+  by 100, via a receiving middleware); the five prompts call `agent.prompt` with board/project/list names resolved to ids.
+  *Result shaping*: results are capped at `WEAVE_MCP_MAX_RESULT` (64 KiB) with an explicit marker, card descriptions cut at 2000 characters
+  unless `full:true`, long client-side item arrays cut at 200, `fields` projects item keys, ops keep their own `limit`/`cursor`. A slice
+  result is `{"items": [...]}` (REST's duplicate `item` is dropped). Files: upload base64 only, up to `WEAVE_MCP_MAX_BASE64_MB` (2) and
+  the op's `maxBytes`; downloads inline up to `WEAVE_MCP_MAX_DOWNLOAD_MB` (2), images as image content, everything else as an embedded
+  blob, larger ones are refused with `too_large` (signed download URLs are a later slice).
+  *Hardening*: `Origin` must be this server's own origin (behind the global CSRF wrapper, which already refuses cross-site browsers; a request
+  without `Origin`, i.e. not a browser, passes; the check also stops a DNS-rebinding page whose `Origin` equals its own `Host`; the SDK's
+  loopback-Host check is off because a reverse proxy on the same host would trip it), body cap `WEAVE_MCP_MAX_BODY_MB` (8), the global per-credential limiter still applies and a per-principal bucket
+  `WEAVE_RATE_LIMIT_MCP` (calls per minute, 600, `0` = off) covers every tool call, prompt and resource read, and each op run is also put into the
+  rate class of its REST route (`search`, `heavy`: `Deps.Limit` -> `Server.mcpLimit` -> `classify`), so exports, imports, bulk archive ops and webhook tests are
+  not cheaper over MCP; one log line per call
+  `mcp: AUDIT call user=<id> agent=<bool> via=<apikey|oauth> name=<op> outcome=<ok|code>` (never arguments or results), the presented key is
+  redacted from every result, errors other than `ops.Error` are logged and returned as `internal`. Tests: `internal/server/mcp_test.go`
+  (an in-process SDK client: tools, errors, claim conflict, wait, resources, prompts, files, outsider and read-only access, cookie
+  rejection, Origin, toolsets, key never echoed). Verified with a real client: Claude Code (`--mcp-config` with an `Authorization` header).
+
+  *OAuth 2.1 for `/mcp`* (`internal/domain/auth/oauth*.go`, migration `0113_oauth.sql`, template `auth_oauth.html`): Weave is the authorization
+  server of its own MCP resource and never holds a password. Discovery: RFC 9728 `/.well-known/oauth-protected-resource[/mcp]` names Weave
+  (`authorization_servers`), RFC 8414 `/.well-known/oauth-authorization-server` lists the endpoints; the 401 challenge carries
+  `resource_metadata` (and `error="invalid_token"` for a rejected bearer). `POST /oauth/register` (RFC 7591) is public, rate-limited
+  (`WEAVE_RATE_LIMIT_OAUTH`, plus a stricter per-IP register bucket `WEAVE_RATE_LIMIT_OAUTH_REGISTER`, default 10/min burst 5; behind a reverse proxy set
+  `WEAVE_TRUST_PROXY=true`, otherwise every visitor shares the proxy's IP), 16 KiB; only never-used clients count against `WEAVE_OAUTH_MAX_CLIENTS` and at the cap the
+  oldest never-used ones are evicted (a client with a grant never is), so registering can never lock others out; redirect hosts must be ASCII (letters, digits, dots,
+  hyphens, or an IP literal; a homograph is impossible, punycode shows as `xn--`) so they are safe in the consent page's CSP; a token without `mcp:admin` always
+  acts with a non-admin role (`boardUser`), even for an administrator; public clients only (`token_endpoint_auth_method: none`), 1-8 redirect URIs that
+  are `https`, or `http` on `127.0.0.1`/`[::1]`/`localhost` (any port, same path), no fragment or userinfo; registrations never used expire after
+  `WEAVE_OAUTH_CLIENT_TTL_HOURS`. `GET|POST /oauth/authorize` requires a signed-in **human browser session** (only the cookie counts: an API key or
+  agent account is redirected to `/login`); an unauthenticated visitor goes through the existing OIDC login and returns (`/login?next=`). Request checks:
+  registered client and exact redirect URI first (otherwise an error page, never a redirect), `response_type=code`, PKCE `S256` mandatory (no `plain`),
+  `resource` (RFC 8707) must be `<base>/mcp`, scopes `mcp:read` `mcp:write` `mcp:admin` (unknown = `invalid_scope`; default read+write). The consent page names the
+  client (marked unverified: the name is self-declared) and the redirect host, offers *Read and change* or *Read only*, and an admin-only unticked
+  *System administration* box (`mcp:admin`, ignored for read only and dropped again at token time for non-admins); the form carries an HMAC token bound to the user and the
+  exact request (20 min) on top of the global cross-origin protection, and its own CSP adds only the app's registered origin to `form-action` (Chrome applies it to the redirect after the POST).
+  Code: 60 s, single use, bound to client, redirect URI and PKCE; consumed on first presentation; a replay revokes the grant it produced. `POST /oauth/token`
+  (`authorization_code`, `refresh_token`; body only, 16 KiB): access token `wat_...` 1 h, refresh `wrt_...` 30 days sliding, rotated on every use; presenting a rotated
+  refresh token revokes the whole grant (family). A person re-authorizing the same client replaces its earlier grant. `POST /oauth/revoke` (RFC 7009) revokes the grant
+  from either token and always answers 200. Everything secret is stored as SHA-256 (`oauth_codes/oauth_tokens`), compared in constant time, never logged;
+  `mcp: AUDIT oauth.<register|consent|token|revoke> ...` lines carry ids and outcomes only. At `/mcp` (`authenticateOAuth`) the token is verified through
+  `ops.OAuthVerify` (set by the auth domain): not expired, grant live, audience = `<base>/mcp`, user active and human (a deactivated user's tokens stop at once, long `weave_wait`
+  calls re-verify every 3 s through `Auth.revalidate`), scopes copied per request; credential ops (`apikey.*`, `agent.create|rotateKey`, `session.*`, `oauth.*`) are never available to an OAuth token.
+  Admin ops need `mcp:admin` and, when not GET, `mcp:write`; a read-only grant lists and runs read tools only. CORS: the discovery documents and the register/token/revoke endpoints
+  answer `Access-Control-Allow-Origin: *` (no credentials involved; the cross-origin protection bypasses exactly these three paths); `/oauth/authorize` and `/mcp` never do (`/mcp`
+  preflights answer only this server's own Origin). Settings has **Connected apps** (`oauth.grant.list|revoke`, own grants only: client, scopes, redirect host, created, last used) next to API keys.
+  `WEAVE_MCP_OAUTH=off` disables the whole server. Tests: `internal/server/oauth_test.go`.
+
 - **`weave mcp`** (`internal/cli/mcp_*.go`) is an MCP server over stdio inside the slim CLI, a *connector* not a server surface: it calls
   the same REST ops with the profile's key and adds no permission path. `mcp_tools.go` derives tools from the op schema without SDK types
   (name `weave_<op with _>`, JSON schema from field `in/type/required/desc`, description, annotations from method/verb); the only hand-written
-  list is `mcpCurated` (op names; a test fails on an unknown name). `weave_ops` + `weave_call` reach every other op (`confirm: true` for
+  list is `spec.Curated` in `internal/mcp/spec` (op names; aliased `mcpCurated` here; a test fails on an unknown name). `weave_ops` + `weave_call` reach every other op (`confirm: true` for
   `mcpDestructive` ops; `isDestructive` still drives the CLI's TTY prompt). `ops.Schema` carries `binary` (file-stream response) and
   `maxBytes` (`Op.MaxBody`) so uploads (`in:"file"` fields) and downloads are detected mechanically. `App.CallStream` streams multipart
   uploads through a pipe and hands binary responses to a sink (no 64 MiB buffer). File access goes through `mcp_files.go` (allowed roots,
   deny list even inside roots, symlink resolution, `os.Root`, regular files only, size caps; Windows UNC/ADS/reserved names). Prompts call
   `agent.prompt`; resources `weave://board/{id}` (`board.tree` summary) and `weave://card/{id}` (`card.get`). Pull only: no SSE over MCP.
   The key never reaches tool output, prompts, logs, errors or written client configs. Official SDK `github.com/modelcontextprotocol/go-sdk`.
+
+## Projects in projects (`projects.parent_id`, migration 0205)
+
+- **Structure only.** `parent_id` is an adjacency list (NULL = top level). Access is never inherited: `ProjectLevel`, `BoardLevels`, `RoomAllowed` and the SSE gates are unchanged, so a parent only groups. Decisions: no inherited access (parent managers do not see children they are not members of), default depth 3 (`WEAVE_MAX_PROJECT_DEPTH`, 0 = off, hard ceiling 20), deleting a parent re-parents its children to the grandparent (`withChildren` also deletes the sub-projects the caller manages, only while every step down is managed), a visible grandchild under a hidden child rolls up into the grandparent as counts only, one combined number with `own=1` for the old view, no bubbling to the bell, a parent manager cannot add themself to a child someone else created.
+- **Helpers** live in `internal/authz/projecttree.go` (`SubtreeIDs` raw and internal, `VisibleSubtree`, `VisibleAncestors`, `ParentVisible`, `MaxProjectDepth`) and `projects/tree.go` (`checkParent`: existence, self/indirect cycle, depth + subtree height, all inside one BEGIN IMMEDIATE transaction so concurrent moves cannot make a cycle).
+- **Privacy rule (non-negotiable):** a viewer never gets the name, id, boards, activity or count of a project they cannot View, including inside roll-ups. Every read of a subtree is filtered through `authz.ProjectLevels` before anything else is loaded (`boards.ProjectBoardIDsRolledUp`, `Children`, `projectBoards` in `sse_events.go`); `project.get`/`project.list` blank `parentId` when the parent is not openable; ancestors are listed without placeholders; `project.moved` events carry ids only. The admin role adds nothing (an admin who owns neither sees neither). Tests: `projects/tree_test.go` (hidden child, hidden middle, admin owning neither, cycles, depth, delete modes, listing rule, public parent with private child, query count of the roll-up), `server/project_feed_tree_test.go`.
+- **Listing:** `List(ListOpts{TopOnly})` (the home page, not a search) keeps a project when it is top level or its parent is not openable; `project.list` (API/CLI) is flat and complete with `parentId`.
+- **Feed:** only the project page feed (`view=project`) bubbles to the parent, labelling a sub-project's boards "Sub-project / Board". `planNotifications` stays the only bell planner.
+- **Public:** sharing does not cascade; a public project lists its own boards only and never names a sub-project. Export/import: there is no project-level export; board export/import is unchanged and `admin.backup` carries the column.
 
 ## Placements (`card_placements`, migration 0404)
 One card (not a mirror, not a copy) may sit on several boards so different teams follow it in their own columns. It was built in phases (1 schema, triggers and authz helper; 2 read paths; 3 event fan-out, notifications and webhooks; 4 write ops `card.place`, `card.unplace`, `card.placements`; 5 the UI, read half then write half, below). API, CLI, MCP and the UI all have it.
@@ -189,6 +268,23 @@ One card (not a mirror, not a copy) may sit on several boards so different teams
   - **Picker** (`GET /ui/cards/{id}/place-picker`, `cards_place_picker`): `PlaceTargets` grouped by project, each board's open and closing columns (first open one is the default). `cards_place.js` hosts it: inside the sheet's `<dialog>` (outside `#card-modal`, so re-renders keep it and its focus; a body-level `#popover-root` would sit under the modal top layer and be inert) or in `#popover-root` on the board page; fixed-positioned under its anchor, a bottom sheet at <=640px. Type to filter, arrows, Enter on a board shows its columns, Enter places (`POST /ui/cards/{id}/placements`), the picker drops that board, clears the filter and stays open; errors show inside it; Escape steps back, then closes and returns focus. `b` opens it on the focused/hovered tile or in the open sheet (same gating as the other card keys).
   - **Live**: the board page refreshes on `card.placed`/`card.unplaced` too; an open sheet listens (`WeaveLive.on`) for placement events about its card and swaps, through `GET /ui/cards/{id}/placements` (`cards_boards_live`), only the board crumb, the Boards row and the "..." menu, each only when not in use; when its context board is gone it reloads once idle (nothing typed, no popover). The full `/cards/{id}` page joins its board's room for this.
 - **Rollback**: no down migration. Back up, then drop `cards_placement_guard`, `cp_home_mirror`, `cp_home_rehome`, `cp_home_ai`, then `card_placements`, and delete the `0404_card_placements.sql` row from `schema_migrations` (snippet in `docs/MAINTENANCE.md`); the previous binary then works on the home data in `cards`.
+
+## Card links (`card_links`, migration 0501)
+
+`card_links(id, src_card_id, dst_card_id, type, created_by, created_at)`, FKs cascade, `CHECK src<>dst`, `UNIQUE(src,dst,type)`. Two types:
+`relates` (symmetric; normalised so src < dst, a pair is stored once) and `depends_on` (src depends on dst; the other end reads "is
+depended on by", the same relation as "blocks", never stored twice). A direct reverse `depends_on` is a Conflict; longer cycles are
+allowed. Links are informational: `card.next`/claims ignore them; the card sheet and `cardlink.list` expose `blocked` (a dependency that is
+not closed/archived/trashed and visible to the viewer).
+
+Ops live in `cardextras/links.go`. Create needs board Edit on the source (`authz.RequireCard`) and View on the target (a card the
+caller cannot see answers `not_found`, like a missing one); delete needs Edit on either end. Every read goes through
+`authz.CardAccesses` once: a hidden card (or draft/template) is omitted and **not counted**, and only the caller's own context
+placement of the other card is ever read out (invariant 13). `cardlink.search` ranks cards on the current board first, then other
+boards (title substring, `LIKE` escaped), excluding self, linked, drafts and templates. Events: a quiet `card.updated`
+(`changed:["links"]`, `linkType`) on each end after commit; the data never names the other card. Export carries `cardLinks` (both ends
+in the file) through `boards.ExportCardLinks/ImportCardLinks`; templates, duplicate and recurrence do not copy links; public boards and
+share links do not show them. UI: `extras_links.js` (combobox, delegated listeners), `links` and `link-options` blocks in `extras_card.html`.
 
 ## Closed cards (`cards.is_closed`, `cards.closed_at`)
 - **Completion timestamp (`cards.closed_at`, migration `0405_card_closed_at.sql`)**: `cards.closed_at` stores an RFC3339 UTC timestamp (with partial index `cards_closed_at ON cards(closed_at) WHERE closed_at IS NOT NULL`) so the board/project calendars plot closed cards on their closed date and the Completed agenda filters by completion range. Migration `0405` backfilled existing closed cards (`is_closed = 1 AND closed_at IS NULL`) from `COALESCE(updated_at, list_changed_at, created_at)`. Three SQLite triggers keep `closed_at` consistent across every write path:
@@ -400,6 +496,7 @@ One card (not a mirror, not a copy) may sit on several boards so different teams
   the in-app list shows it as `reason`. No rate limit or digest in v1.
 
 ## Security model
+- **Projects in projects** (docs/DESIGN.md "Projects in projects"): a parent never grants access; every subtree read (roll-ups, the sub-project list, the activity feed, breadcrumbs, `project.get`/`list`) is filtered through `authz.ProjectLevels` first, so no name, id, board, activity or count of a project the viewer cannot open appears anywhere (hidden middle and hidden child tested). Moves and creates check cycle and depth in one immediate transaction.
 Controls every contributor must preserve (tests: `internal/server/*_test.go`, `internal/cli/safety_test.go`, `internal/domain/auth/*_test.go`):
 - **Authentication**: OIDC only (state cookie + nonce + PKCE S256; `email_verified` false/"false" denies; userinfo claims are merged only when its `sub` equals the ID token `sub`). Sessions are browser-only; the CLI/agents use API keys (`Authorization: Bearer` or `X-API-Key`). Cookies are `HttpOnly`, `SameSite=Lax` and `Secure` whenever `WEAVE_BASE_URL` is https (never inferred from `X-Forwarded-Proto`). `safeNext` only returns same-site absolute paths.
 - **Identity binding**: `users.oidc_sub` holds `issuer|sub`. `OIDCLogin` looks the subject up first; otherwise it links by e-mail only to an account whose `oidc_sub IS NULL`, via one `UPDATE ... WHERE oidc_sub IS NULL` checked with `RowsAffected` (a lost race is a denial). An e-mail match on an account bound to another subject is a 403 plus an `AUDIT` log line. `user.relink` (admin; clears `oidc_sub`, ends sessions, emits `user.relinked`) and the host-only `weave admin relink --email` are the only ways to rebind.

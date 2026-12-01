@@ -242,6 +242,7 @@ func newTile(s boards.BoardStats, now time.Time) *boardTile {
 // projectPulse is the rolled-up view model of the overall project pulse banner across all viewable boards.
 type projectPulse struct {
 	Boards              int
+	Projects            int // projects rolled in (this one plus the visible sub-projects); 0 when none are
 	Open, NotOpen, Done int
 	Total               int
 	Closed7d            int
@@ -277,6 +278,7 @@ func newProjectPulse(p boards.ProjectPulse, now time.Time) *projectPulse {
 	}
 	pp := &projectPulse{
 		Boards:      p.Boards,
+		Projects:    p.Projects,
 		Open:        p.Open,
 		NotOpen:     p.NotOpen,
 		Done:        p.Done,
@@ -319,6 +321,9 @@ func newProjectPulse(p boards.ProjectPulse, now time.Time) *projectPulse {
 		pp.SparkTitle = plural(sum, "change", "changes") + " in the last 7 days"
 	}
 	parts := []string{plural(p.Boards, "board", "boards")}
+	if p.Projects > 0 {
+		parts[0] += " in " + plural(p.Projects, "project", "projects")
+	}
 	if p.Open > 0 {
 		parts = append(parts, plural(p.Open, "open card", "open cards"))
 	}

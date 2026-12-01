@@ -123,8 +123,8 @@ func TestMCPCuratedNamesAreRegisteredOps(t *testing.T) {
 	for _, o := range SnapshotOps() { // the generated registry snapshot, not the overlay
 		reg[o.Name] = true
 	}
-	if n := len(mcpCurated); n < 25 || n > 30 {
-		t.Fatalf("curated tool count %d, want 25-30", n)
+	if n := len(mcpCurated); n < 25 || n > 35 {
+		t.Fatalf("curated tool count %d, want 25-35", n)
 	}
 	seen := map[string]bool{}
 	for _, n := range mcpCurated {

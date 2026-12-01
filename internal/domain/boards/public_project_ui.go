@@ -183,6 +183,7 @@ func applyPublicPrivacy(e *ops.Env, tiles []Tile, cols []Column, stripDesc, summ
 	for ti := range tiles {
 		t := &tiles[ti]
 		t.AlsoOn = 0 // never leak cross-board counts to private boards
+		t.Blocked = false
 		if stripDesc {
 			t.desc = ""
 		}

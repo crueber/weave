@@ -488,6 +488,18 @@ func setScalar(v reflect.Value, raw string) error {
 // or X-API-Key). Installed by the auth domain package; nil result = anonymous.
 var Authenticate func(e *Env, r *http.Request) *Principal
 
+// OAuthToken is a verified OAuth access token (the MCP authorization server in the auth domain).
+type OAuthToken struct {
+	Principal  Principal
+	Scopes     []string // mcp:read, mcp:write, mcp:admin as consented
+	GrantID    string
+	ClientName string
+}
+
+// OAuthVerify resolves an OAuth access token presented for the given resource (audience). Installed by the
+// auth domain; a nil token comes with the reason (expired, revoked, wrong audience, user deactivated...).
+var OAuthVerify func(e *Env, token, resource string) (*OAuthToken, string)
+
 // CallMap invokes an op in-process with input given by wire names (the path,
 // query or JSON names shown by `weave schema`), so domains can compose each
 // other's ops without importing each other's input types.

@@ -1,5 +1,5 @@
 {{define "title"}}{{title .Data.Card.Name}}{{end}}
-{{define "page"}}<link rel="stylesheet" href="/static/cards_modal.css"><link rel="stylesheet" href="/static/extras_card.css"><script src="/static/cards_ui.js" defer></script><script src="/static/cards_place.js" defer></script><script src="/static/extras_card.js" defer></script><div class="cards-fullpage"><p><a href="/boards/{{.Data.Card.BoardID}}">&larr; Back to board</a></p>{{template "cards_modal_body" .}}</div>{{end}}
+{{define "page"}}<link rel="stylesheet" href="/static/cards_modal.css"><link rel="stylesheet" href="/static/extras_card.css"><script src="/static/cards_ui.js" defer></script><script src="/static/cards_place.js" defer></script><script src="/static/extras_card.js" defer></script><script src="/static/extras_links.js" defer></script><div class="cards-fullpage"><p><a href="/boards/{{.Data.Card.BoardID}}">&larr; Back to board</a></p>{{template "cards_modal_body" .}}</div>{{end}}
 
 {{/* The card sheet. Layout: top bar (crumb, saved, prev/next, actions, close) / title / status chips,
      then two columns: LEFT main (description, checklists, attachments, discussion) and RIGHT a compact
@@ -11,7 +11,7 @@
        (web.Ctx.BoardHint); it is the RESOLVED board (card.get), never the raw ?board= of the request. */}}
   <div class="cm-top">
     <nav class="cm-crumb" aria-label="Breadcrumb">
-      {{if $o.ProjectName}}<a href="/projects/{{$o.ProjectID}}">{{$o.ProjectName}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}{{template "cards_crumb_board" .}}<span class="cm-sep" aria-hidden="true">/</span>
+      {{range .Ancestors $o.ProjectID}}<a href="/projects/{{.ID}}">{{.Name}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}{{if $o.ProjectName}}<a href="/projects/{{$o.ProjectID}}">{{$o.ProjectName}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}{{template "cards_crumb_board" .}}<span class="cm-sep" aria-hidden="true">/</span>
       {{if and $o.CanEditHere (not $c.IsTemplate) (not $c.IsDraft) $o.Lists}}
       <details class="cm-list cards-pop" data-pop="list"><summary title="Move to another list" aria-label="List: {{$o.ListName}}. Change list"><span>{{$o.ListName}}</span><i class="cm-chev" aria-hidden="true"></i></summary>
         <div class="cm-popbody cards-popbody cm-lists" role="group" aria-label="Move to list">{{$cur := ""}}
@@ -79,6 +79,7 @@
     </aside>
     <aside class="cm-extra" aria-label="Custom fields and time tracking">
       <section class="cm-sec" data-section="fields" aria-label="Custom fields"><div class="cm-sec-body" hx-get="/ui/cards/{{$c.ID}}/fields" hx-trigger="load" hx-target="this" hx-swap="innerHTML"><div class="cards-skel" aria-hidden="true"><i></i><i></i><i></i></div></div></section>
+      {{if .User}}<section class="cm-sec" data-section="links" aria-label="Links"><div class="cm-sec-body" hx-get="/ui/cards/{{$c.ID}}/links" hx-trigger="load" hx-target="this" hx-swap="innerHTML"><div class="cards-skel" aria-hidden="true"><i></i><i></i><i></i></div></div></section>{{end}}
       <div data-section="claim" hx-get="/ui/cards/{{$c.ID}}/claim" hx-trigger="load" hx-target="this" hx-swap="innerHTML"></div>
       <section class="cm-sec" data-section="time" aria-label="Time tracking"><div class="cm-sec-body" hx-get="/ui/cards/{{$c.ID}}/time" hx-trigger="load" hx-target="this" hx-swap="innerHTML"><div class="cards-skel" aria-hidden="true"><i></i><i></i><i></i></div></div></section>
     </aside>

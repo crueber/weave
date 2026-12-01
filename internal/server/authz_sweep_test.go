@@ -484,7 +484,7 @@ var selfOps = map[string]string{
 	"board.template.get": "built-in templates are open to every signed-in user; a published one answers not_found unless visible to the caller",
 	"search.query":       "search is permission-filtered", "session.list": "own sessions", "session.revoke_others": "own sessions",
 	"user.get": "directory entry", "user.list": "directory of active users", "group.get": "directory", "group.list": "directory",
-	"notification_service.list": "own services", "apikey.get": "own key status", "apikey.list": "owner-only (ownerOnly): any other id answers forbidden; the sweep checks the leak marker", "whoami": "self",
+	"notification_service.list": "own services", "apikey.get": "own key status", "oauth.grant.list": "own connected apps only (WHERE user_id = caller); never a token", "apikey.list": "owner-only (ownerOnly): any other id answers forbidden; the sweep checks the leak marker", "whoami": "self",
 	"subscription.list": "own watches, filtered to boards the caller can still view (authz.BoardLevels)",
 	"webhook.events":    "the static list of event names a board webhook may subscribe to (no data)",
 	"agent.list":        "only agents the caller created or that hold access to boards the caller manages (authz.CanSeeAgent); outsiders get an empty list",
@@ -627,12 +627,13 @@ func TestAuthzSweepOwnerBaseline(t *testing.T) {
 // ownerUnverified lists ops the generic request builder cannot satisfy even for the owner (they need
 // special bodies, tokens or state); their authorization is covered by the domain tests.
 var ownerUnverified = map[string]bool{
-	"attachment.cover": true, "attachment.create": true, "attachment.thumbnail": true, "auth.oidc.authorize": true, "auth.oidc.callback": true,
+	"attachment.cover": true, "attachment.create": true, "attachment.thumbnail": true, "auth.oidc.authorize": true, "auth.oidc.callback": true, "oauth.grant.revoke": true,
 	"board.background.upload": true, "board.member.add": true, "card.cover.set": true, "card.delete": true, "card.due.complete": true, "card.recurrence.run": true,
 	"card.renew": true, "card.restore": true, "config.logo.get": true, "customfieldgroup.create": true, "customfieldvalue.clear": true,
 	"customfieldvalue.set": true, "label.project.create": true, "list.clear": true, "notification.read": true, "notification_service.test": true,
 	"project.background.upload": true, "project.manager.add": true, "project.manager.remove": true, "time.stop": true,
 	"user.avatar.get": true, "user.avatar.update": true,
+	"cardlink.create": true, "cardlink.delete": true, // need a second card / an existing link id; covered by cardextras/links_test.go and the capability matrix
 	// the seeded card is on one board: placing it on that board again is a conflict and removing its only board is
 	// refused (cards/multiboard_test.go covers both ops with a second board, per persona)
 	"card.place": true, "card.unplace": true,

@@ -315,6 +315,15 @@ type pageData struct {
 	env  *ops.Env
 }
 
+// Ancestors are the parent projects of projectID the caller can open, outermost first (authz.VisibleAncestors:
+// hidden ones are left out without a placeholder). The shared breadcrumbs ask this, never the tree directly.
+func (p pageData) Ancestors(projectID string) []authz.Crumb {
+	if p.env == nil || projectID == "" {
+		return nil
+	}
+	return authz.VisibleAncestors(p.env, projectID)
+}
+
 // Home is what the layout (top bar, account menu) may offer the caller: authz.Home, never a role check.
 func (p pageData) Home() authz.HomeCaps {
 	if p.env == nil {

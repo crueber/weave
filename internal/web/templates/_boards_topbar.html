@@ -1,9 +1,15 @@
 {{/* Board context for the top bar (the layout's "topbar-page" slot): breadcrumbs and the view switcher.
    Shared by the board page, calendar, map and board settings. Pages fill the slot with {{define "topbar-page"}}. */}}
 
-{{/* Breadcrumbs: Projects / Project / Board. dict: Board, ProjectName, Plain (the board crumb is a link, not the page's h1: settings). */}}
+{{/* The visible parent projects of a project (a list of {ID, Name}), outermost first: one crumb each. Shared by every
+   breadcrumb (project, settings, board, calendar, map, card and column sheets). They share the project crumb's
+   truncation and are hidden on phones with it. */}}
+{{define "crumb_anc"}}{{range .}}<li class="crumb-proj crumb-anc"><a href="/projects/{{.ID}}" title="{{.Name}}">{{.Name}}</a></li>{{end}}{{end}}
+
+{{/* Breadcrumbs: Projects / Project / Board. dict: Board, ProjectName, Ancestors, Plain (the board crumb is a link, not the page's h1: settings). */}}
 {{define "boards_crumbs"}}<nav class="topbar-crumbs" aria-label="Breadcrumb"><ol>
   <li class="crumb-root"><a href="/">Projects</a></li>
+  {{template "crumb_anc" .Ancestors}}
   {{if .ProjectName}}<li class="crumb-proj"><a href="/projects/{{.Board.ProjectID}}" title="{{.ProjectName}}">{{.ProjectName}}</a></li>{{end}}
   <li class="crumb-cur">{{if .Plain}}<a href="/boards/{{.Board.ID}}" title="{{.Board.Name}}">{{.Board.Name}}</a>{{else}}<h1 aria-current="page" title="{{.Board.Name}}">{{.Board.Name}}</h1>{{end}}</li>
 </ol></nav>{{end}}

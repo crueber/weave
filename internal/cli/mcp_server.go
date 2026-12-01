@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/crueber/weave/internal/mcp/spec"
 )
 
 // mcpServer holds the state shared by the handlers of one MCP session.
@@ -514,28 +516,7 @@ func (s *mcpServer) shape(o *Op, v any, full bool) any {
 	return v
 }
 
-func cutDescriptions(v any, op string) any {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, x := range t {
-			if k == "description" {
-				if sv, ok := x.(string); ok {
-					r := []rune(sv)
-					if len(r) > mcpDescCap {
-						t[k] = string(r[:mcpDescCap]) + fmt.Sprintf(" …[cut at %d of %d characters; call %s with full:true for all of it]", mcpDescCap, len(r), mcpToolName(op))
-					}
-				}
-				continue
-			}
-			t[k] = cutDescriptions(x, op)
-		}
-	case []any:
-		for i := range t {
-			t[i] = cutDescriptions(t[i], op)
-		}
-	}
-	return v
-}
+func cutDescriptions(v any, op string) any { return spec.CutDescriptions(v, op) }
 
 // ---- uploads ----
 

@@ -25,6 +25,8 @@ import (
 //	WEAVE_RATE_LIMIT_HEAVY    exports, board import, bulk archive restore/delete, notification-service and webhook tests/redeliveries per minute (default 60, burst 15)
 //	WEAVE_RATE_LIMIT_IP       optional per-IP ceiling (requests/second) on top of the per-principal buckets (default off: offices share one IP)
 //	WEAVE_RATE_LIMIT_LOGIN    sign-in starts and callbacks per minute per client IP (default 20, burst 20)
+//	WEAVE_RATE_LIMIT_OAUTH_REGISTER  OAuth client registrations per minute per client IP (default 10, burst 5)
+//	WEAVE_RATE_LIMIT_OAUTH    OAuth authorize/register/token/revoke requests per minute per client IP (default 60, burst 30)
 //	WEAVE_MAX_STREAMS_PER_USER  concurrent /events streams per user (default 20)
 type limits struct {
 	rate, burst float64 // per second / bucket size; rate 0 = off
@@ -32,6 +34,8 @@ type limits struct {
 	search      perMin
 	heavy       perMin
 	login       perMin
+	oauth       perMin
+	oauthReg    perMin // POST /oauth/register on top of the oauth bucket
 	maxStreams  int
 	maxPubPerIP int
 	maxPubTotal int
@@ -67,9 +71,11 @@ func envNum(k string, def float64) float64 {
 func loadLimits(trustProxy bool) *limits {
 	l := &limits{
 		rate: envNum("WEAVE_RATE_LIMIT", 20), burst: envNum("WEAVE_RATE_BURST", 200), ipRate: envNum("WEAVE_RATE_LIMIT_IP", 0),
-		search:     perMin{envNum("WEAVE_RATE_LIMIT_SEARCH", 300), 30},
-		heavy:      perMin{envNum("WEAVE_RATE_LIMIT_HEAVY", 60), 15},
+		search:      perMin{envNum("WEAVE_RATE_LIMIT_SEARCH", 300), 30},
+		heavy:       perMin{envNum("WEAVE_RATE_LIMIT_HEAVY", 60), 15},
 		login:       perMin{envNum("WEAVE_RATE_LIMIT_LOGIN", 20), 20},
+		oauth:       perMin{envNum("WEAVE_RATE_LIMIT_OAUTH", 60), 30},
+		oauthReg:    perMin{envNum("WEAVE_RATE_LIMIT_OAUTH_REGISTER", 10), 5},
 		maxStreams:  int(envNum("WEAVE_MAX_STREAMS_PER_USER", 20)),
 		maxPubPerIP: int(envNum("WEAVE_MAX_PUBLIC_STREAMS_PER_IP", 3)),
 		maxPubTotal: int(envNum("WEAVE_MAX_PUBLIC_STREAMS", 200)),
@@ -167,6 +173,7 @@ const (
 	classSearch
 	classHeavy
 	classLogin
+	classOAuth
 )
 
 // isArchiveBulk matches only the board archive's restore/delete routes. Explicit card ids are
@@ -184,6 +191,8 @@ func isArchiveBulk(path string) bool {
 func classify(r *http.Request) routeClass {
 	p := strings.TrimPrefix(r.URL.Path, "/api/v1")
 	switch {
+	case r.URL.Path == "/oauth/authorize" || r.URL.Path == "/oauth/register" || r.URL.Path == "/oauth/token" || r.URL.Path == "/oauth/revoke" || r.URL.Path == "/.well-known/oauth-authorization-server":
+		return classOAuth
 	case p == "/auth/oidc/login" || p == "/auth/oidc/authorize" || p == "/auth/oidc/callback": // sign-in starts and callbacks
 		return classLogin
 	case r.Method == http.MethodGet && (p == "/search" || p == "/ui/search"):
@@ -240,6 +249,16 @@ func (s *Server) throttle(next http.Handler) http.Handler {
 			}
 		case classHeavy:
 			if !check("heavy:"+key, l.heavy.perMinute/60, l.heavy.burst) {
+				return
+			}
+		case classOAuth:
+			if ip == "" {
+				ip = l.clientIP(r)
+			}
+			if !check("oauth:"+ip, l.oauth.perMinute/60, l.oauth.burst) {
+				return
+			}
+			if r.URL.Path == "/oauth/register" && !check("oauthreg:"+ip, l.oauthReg.perMinute/60, l.oauthReg.burst) {
 				return
 			}
 		case classLogin:

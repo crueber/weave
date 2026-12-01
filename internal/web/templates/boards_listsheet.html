@@ -11,7 +11,7 @@
 <div id="list-sheet" class="ls cm" data-list="{{$l.ID}}" data-board="{{$d.Board.ID}}" data-total="{{$d.Total}}" data-wip="{{$d.WIP}}" data-keep="{{$d.Keep}}" aria-label="Column: {{$d.Name}}">
   <div class="cm-top">
     <nav class="cm-crumb" aria-label="Breadcrumb">
-      {{if $d.ProjectName}}<a href="/projects/{{$d.Board.ProjectID}}">{{$d.ProjectName}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}<a href="/boards/{{$d.Board.ID}}">{{$d.Board.Name}}</a><span class="cm-sep" aria-hidden="true">/</span>
+      {{range .Ancestors $d.Board.ProjectID}}<a href="/projects/{{.ID}}">{{.Name}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}{{if $d.ProjectName}}<a href="/projects/{{$d.Board.ProjectID}}">{{$d.ProjectName}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}<a href="/boards/{{$d.Board.ID}}">{{$d.Board.Name}}</a><span class="cm-sep" aria-hidden="true">/</span>
       {{if gt (len $d.Columns) 1}}<details class="cm-list cards-pop" data-pop="list"><summary title="Go to another column" aria-label="Column: {{$d.Name}}. Go to another column"><span data-ls-crumb>{{$d.Name}}</span><i class="cm-chev" aria-hidden="true"></i></summary>
         <div class="cm-popbody cards-popbody cm-lists" role="group" aria-label="Columns of this board">
           {{range $d.Columns}}<button type="button" class="cm-opt{{if eq .ID $l.ID}} is-on{{end}}" data-ls-goto="{{.ID}}"{{if eq .ID $l.ID}} aria-current="true"{{end}}><span class="cm-tick" aria-hidden="true">{{if eq .ID $l.ID}}&#10003;{{end}}</span>{{deref .Name}}</button>{{end}}

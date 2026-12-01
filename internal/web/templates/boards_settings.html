@@ -1,6 +1,6 @@
 {{define "title"}}{{title .Data.Board.Name .Data.ProjectName}}{{end}}
 {{define "page"}}{{template "boards_settings_in" .Data}}{{end}}
-{{define "topbar-page"}}{{with .Data}}{{template "boards_crumbs" dict "Board" .Board "ProjectName" .ProjectName "Plain" true}}{{template "boards_views" dict "Board" .Board "View" "" "PageURL" (print "/boards/" .Board.ID) "Query" ""}}{{end}}{{end}}
+{{define "topbar-page"}}{{with .Data}}{{template "boards_crumbs" dict "Board" .Board "ProjectName" .ProjectName "Ancestors" ($.Ancestors .Board.ProjectID) "Plain" true}}{{template "boards_views" dict "Board" .Board "View" "" "PageURL" (print "/boards/" .Board.ID) "Query" ""}}{{end}}{{end}}
 
 {{define "boards_settings_in"}}<link rel="stylesheet" href="/static/boards_board.css">
 <link rel="stylesheet" href="/static/boards_colors.css">
