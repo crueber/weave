@@ -53,7 +53,9 @@ type capWorld struct {
 	multi capTarget
 	// pubProj: a publicly shared project with a board carrying standard memberships (for board-public-exclude).
 	pubProj capTarget
-	n       int
+	// tpl: a published template board in project 1 carrying standard memberships (for home-template-unpublish).
+	tpl capTarget
+	n   int
 }
 
 func (w *capWorld) must(key, method, path string, body any) map[string]any {
@@ -189,6 +191,11 @@ func newCapWorld(t *testing.T) *capWorld {
 	w.must(P, "POST", "/projects/"+w.pubProj.project+"/public", map[string]any{"isPublic": true})
 	w.pubProj.board = id(w.must(P, "POST", "/projects/"+w.pubProj.project+"/boards", map[string]any{"name": "Board BP"}))
 	w.members(w.pubProj.board, true)
+
+	w.tpl = capTarget{project: m.project}
+	w.tpl.board = id(w.must(P, "POST", "/projects/"+m.project+"/boards", map[string]any{"name": "Template Board"}))
+	w.members(w.tpl.board, true)
+	w.must(P, "POST", "/boards/"+w.tpl.board+"/template", map[string]any{"isTemplate": true, "visibility": "public"})
 	return w
 }
 
@@ -268,6 +275,7 @@ func mainT(w *capWorld) capTarget    { return w.main }
 func pubT(w *capWorld) capTarget     { return w.pub }
 func memT(w *capWorld) capTarget     { return w.mem }
 func pubProjT(w *capWorld) capTarget { return w.pubProj }
+func tplT(w *capWorld) capTarget     { return w.tpl }
 func boardPage(t capTarget) string   { return "/boards/" + t.board }
 func boardArchive(t capTarget) string {
 	// The board shell lazy-loads #archive-view; request its fragment directly because the matrix does not run htmx.
@@ -296,6 +304,11 @@ var capRows = []capRow{
 	{name: "layout: Admin console", target: mainT, page: func(capTarget) string { return "/" }, hook: "admin-console",
 		cap: func(c capSet) bool { return c.home.AdminConsole },
 		op:  func(w *capWorld, t capTarget) (string, string, any) { return "GET", "web:/admin", nil }},
+	{name: "home: Return template board to normal", target: tplT, page: func(capTarget) string { return "/" }, hook: "home-template-unpublish",
+		cap: func(c capSet) bool { return c.board.CanPublishTemplate }, hidden: boardSeen,
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/boards/" + t.board + "/template", map[string]any{"isTemplate": true, "visibility": "bogus"}
+		}, okCodes: []int{400, 422}},
 
 	// ---- project page
 	{name: "project: Project settings", target: mainT, page: projectPage, hook: "project-settings",

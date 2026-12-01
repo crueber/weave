@@ -21,8 +21,23 @@ type section struct {
 	Projects []Project
 }
 
+type templateBoardRef struct {
+	ID              string
+	Name            string
+	ProjectID       string
+	ProjectName     string
+	ProjectHidden   bool
+	Style           template.CSS // --board-color from boards.color (validated #rrggbb only)
+	Visibility      string       // private | group | public
+	VisibilityLabel string
+	Columns         int
+	Cards           int
+	CanManage       bool // board.template.publish (Manage on board)
+}
+
 type homeData struct {
 	Sections            []section
+	Templates           []templateBoardRef
 	Search, View, Order string
 	Hidden              bool
 	Caps                authz.HomeCaps // what the caller may do here (authz.Home)
@@ -152,6 +167,14 @@ func init() {
 	})
 	web.Route("POST /ui/projects/{id}/favorite", func(c *web.Ctx) error { return favorite(c, "project.favorite") })
 	web.Route("DELETE /ui/projects/{id}/favorite", func(c *web.Ctx) error { return favorite(c, "project.unfavorite") })
+	web.Route("POST /ui/projects/templates/{id}/unpublish", func(c *web.Ctx) error {
+		b, err := ops.Typed[boards.Board](c.Env, "board.template.publish", boards.TemplatePublishIn{ID: c.R.PathValue("id"), IsTemplate: false})
+		if err != nil {
+			return err
+		}
+		c.Toast(`Returned "` + b.Name + `" to a normal board`)
+		return renderList(c)
+	})
 
 	// The settings are a page (like board settings); the old dialog URL now lands there.
 	web.Route("GET /projects/{id}/settings", func(c *web.Ctx) error {
@@ -258,12 +281,17 @@ func userPrefs(c *web.Ctx) (view, order string) {
 }
 
 func buildHome(c *web.Ctx) (homeData, error) {
-	q := c.R.URL.Query()
+	param := func(k string) string {
+		if v := c.R.URL.Query().Get(k); v != "" {
+			return v
+		}
+		return c.R.FormValue(k)
+	}
 	view, order := userPrefs(c)
-	if v := q.Get("view"); v != "" {
+	if v := param("view"); v != "" {
 		view = v
 	}
-	if o := q.Get("order"); o != "" {
+	if o := param("order"); o != "" {
 		order = o
 	}
 	if view != "gridProjects" {
@@ -275,10 +303,43 @@ func buildHome(c *web.Ctx) (homeData, error) {
 		order = "byDefault"
 	}
 	hc := authz.Home(c.Env)
-	d := homeData{Search: q.Get("search"), View: view, Order: order, Hidden: q.Get("hidden") == "true", Caps: hc, CanCreate: hc.CanCreateProject}
+	d := homeData{Search: param("search"), View: view, Order: order, Hidden: param("hidden") == "true", Caps: hc, CanCreate: hc.CanCreateProject}
 	ps, err := List(c.Env, ListOpts{Search: d.Search, IncludeHidden: d.Hidden, Order: order, TopOnly: d.Search == ""})
 	if err != nil {
 		return d, err
+	}
+	tpls, err := boards.ListMemberTemplateBoards(c.Env, d.Search, d.Hidden, order)
+	if err != nil {
+		return d, err
+	}
+	for _, t := range tpls {
+		ref := templateBoardRef{
+			ID:            t.ID,
+			Name:          t.Name,
+			ProjectID:     t.ProjectID,
+			ProjectName:   t.ProjectName,
+			ProjectHidden: t.ProjectHidden,
+			Visibility:    t.TemplateVisibility,
+			Columns:       t.Columns,
+			Cards:         t.Cards,
+			CanManage:     t.CanManage,
+		}
+		switch t.TemplateVisibility {
+		case "public":
+			ref.VisibilityLabel = "Everyone"
+		case "group":
+			if t.GroupName != "" {
+				ref.VisibilityLabel = t.GroupName
+			} else {
+				ref.VisibilityLabel = "Group"
+			}
+		default:
+			ref.VisibilityLabel = "Only me"
+		}
+		if hexColor.MatchString(t.Color) {
+			ref.Style = template.CSS("--board-color:" + t.Color)
+		}
+		d.Templates = append(d.Templates, ref)
 	}
 	var fav, mine, team []Project
 	for _, p := range ps {
@@ -298,7 +359,7 @@ func buildHome(c *web.Ctx) (homeData, error) {
 	}
 	if view == "gridProjects" {
 		all := append(append(append([]Project{}, fav...), mine...), team...)
-		if d.Search == "" || len(all) > 0 {
+		if (d.Search == "" && len(all) > 0) || len(all) > 0 {
 			add("", all)
 		}
 		return d, nil

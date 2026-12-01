@@ -667,3 +667,116 @@ func instantiate(e *ops.Env, in InstantiateIn) (Board, error) {
 	ib.Name = in.Name
 	return createImported(e, in.ProjectID, ib, importOpts{Name: in.Name, View: in.DefaultView, Event: map[string]any{"fromTemplate": in.TemplateID}})
 }
+
+// MemberTemplateBoard is one published template board the caller can open directly (project manager or direct/group
+// board member — never merely public-board or gallery-only visibility). Shown in the landing page's "Template boards"
+// section so users can find, edit or return template boards to normal status.
+type MemberTemplateBoard struct {
+	ID                 string
+	Name               string
+	ProjectID          string
+	ProjectName        string
+	ProjectHidden      bool
+	Color              string // validated #rrggbb hex or empty
+	TemplateVisibility string // private | group | public
+	GroupName          string
+	Columns            int
+	Cards              int
+	CanManage          bool // Manage on board (same predicate as board.template.publish)
+}
+
+// ListMemberTemplateBoards returns all published template boards where the caller has real board or project membership,
+// filtered by search (matching board or project name), hidden-project visibility, and ordered consistently with projects.List.
+func ListMemberTemplateBoards(e *ops.Env, search string, includeHidden bool, order string) ([]MemberTemplateBoard, error) {
+	if e.User == nil {
+		return nil, nil
+	}
+	q := `SELECT b.id,b.name,b.project_id,COALESCE(p.name,''),p.is_hidden,COALESCE(b.color,''),
+		COALESCE(b.template_visibility,'private'),COALESCE(g.name,'')
+		FROM boards b
+		JOIN projects p ON p.id=b.project_id
+		LEFT JOIN user_groups g ON g.id=b.template_group_id
+		WHERE b.is_template=1 AND (
+			b.project_id IN (SELECT project_id FROM project_managers WHERE user_id=?) OR
+			b.id IN (SELECT board_id FROM board_memberships WHERE user_id=? OR group_id IN (SELECT group_id FROM user_group_members WHERE user_id=?))
+		)`
+	args := []any{e.User.UserID, e.User.UserID, e.User.UserID}
+	if !includeHidden {
+		q += ` AND p.is_hidden=0`
+	}
+	if s := strings.TrimSpace(search); s != "" {
+		pat := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
+		q += ` AND (b.name LIKE ? ESCAPE '\' OR p.name LIKE ? ESCAPE '\')`
+		args = append(args, pat, pat)
+	}
+	switch order {
+	case "alphabetically":
+		q += ` ORDER BY b.name COLLATE NOCASE, b.id`
+	case "byCreationTime":
+		q += ` ORDER BY b.created_at DESC, b.id DESC`
+	default:
+		q += ` ORDER BY b.created_at, b.id`
+	}
+	rows, err := e.DB.QueryContext(e.Ctx, q+` LIMIT 500`, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []MemberTemplateBoard
+	var ids []string
+	byID := map[string]int{}
+	var inArgs []any
+	for rows.Next() {
+		var it MemberTemplateBoard
+		var rawColor string
+		if err := rows.Scan(&it.ID, &it.Name, &it.ProjectID, &it.ProjectName, &it.ProjectHidden, &rawColor, &it.TemplateVisibility, &it.GroupName); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if rawColor != "" {
+			if norm, err := NormalizeColor(rawColor); err == nil {
+				it.Color = norm
+			}
+		}
+		byID[it.ID] = len(out)
+		out = append(out, it)
+		ids = append(ids, it.ID)
+		inArgs = append(inArgs, it.ID)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil || len(out) == 0 {
+		return out, err
+	}
+	levels := authz.BoardLevels(e, ids)
+	for i := range out {
+		out[i].CanManage = levels[out[i].ID] >= authz.Manage
+	}
+	inClause := "?" + strings.Repeat(",?", len(inArgs)-1)
+	if lrows, err := e.DB.QueryContext(e.Ctx, `SELECT board_id, COUNT(*) FROM lists WHERE board_id IN (`+inClause+`) AND type IN ('active','closed') GROUP BY board_id`, inArgs...); err == nil {
+		for lrows.Next() {
+			var bid string
+			var n int
+			if lrows.Scan(&bid, &n) == nil {
+				if i, ok := byID[bid]; ok {
+					out[i].Columns = n
+				}
+			}
+		}
+		lrows.Close()
+	}
+	if crows, err := e.DB.QueryContext(e.Ctx, `SELECT p.board_id, COUNT(*) FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
+		WHERE p.board_id IN (`+inClause+`) AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed') GROUP BY p.board_id`, inArgs...); err == nil {
+		for crows.Next() {
+			var bid string
+			var n int
+			if crows.Scan(&bid, &n) == nil {
+				if i, ok := byID[bid]; ok {
+					out[i].Cards = n
+				}
+			}
+		}
+		crows.Close()
+	}
+	return out, nil
+}

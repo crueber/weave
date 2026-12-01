@@ -11,7 +11,7 @@
   <li class="crumb-root"><a href="/">Projects</a></li>
   {{template "crumb_anc" .Ancestors}}
   {{if .ProjectName}}<li class="crumb-proj"><a href="/projects/{{.Board.ProjectID}}" title="{{.ProjectName}}">{{.ProjectName}}</a></li>{{end}}
-  <li class="crumb-cur">{{if .Plain}}<a href="/boards/{{.Board.ID}}" title="{{.Board.Name}}">{{.Board.Name}}</a>{{else}}<h1 aria-current="page" title="{{.Board.Name}}">{{.Board.Name}}</h1>{{end}}</li>
+  <li class="crumb-cur">{{if .Plain}}<a href="/boards/{{.Board.ID}}" title="{{.Board.Name}}">{{.Board.Name}}</a>{{else}}<h1 aria-current="page" title="{{.Board.Name}}">{{.Board.Name}}</h1>{{end}}{{if .Board.IsTemplate}}<span class="crumb-tpl" title="Published as a board template">Template</span>{{end}}</li>
 </ol></nav>{{end}}
 
 {{/* One stroked 16px icon per view (Lucide style, no gradients); the board sprite lives inside <main>, so these are inline. */}}

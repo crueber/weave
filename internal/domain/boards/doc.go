@@ -25,6 +25,8 @@
 //	CallByForm(env, opName, url.Values)           call another domain's op via its own input tags
 //	Stats(env, boardIDs) (map[string]BoardStats, error)
 //	                                              at-a-glance counts for many boards (authz-filtered, constant queries)
+//	ListMemberTemplateBoards(env, search, includeHidden, order) ([]MemberTemplateBoard, error)
+//	                                              published template boards the caller is a real member of (for the home page)
 //	ActivityLess(a, b BoardStats) bool            most recently active first, then position, then id
 //	EmitAutoArchived(env, LandResult)             after a landing: the archive-after rule's card.archived events (board-only)
 //	EmitClosedElsewhere(env, boardID, LandResult) after a landing: quiet card.updated isClosed for cards on several boards

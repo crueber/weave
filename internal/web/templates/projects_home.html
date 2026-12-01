@@ -21,9 +21,22 @@
   <div id="project-list">{{template "projects-list" .}}</div>
 </section>{{end}}
 
-{{define "projects-list"}}{{if not .Data.Sections}}<div class="empty-state"><span class="empty-art" aria-hidden="true">{{if .Data.Search}}&#128270;{{else}}&#127793;{{end}}</span>{{if .Data.Search}}<h2>Nothing matches that</h2><p>No projects match your search. Try a different word, or clear the filter.</p>{{else}}<h2>{{if .Data.CanCreate}}Start your first project{{else}}Nothing here yet{{end}}</h2>{{if .Data.CanCreate}}<p>A project holds boards; boards hold columns of cards. Create a project and you manage it: add boards, invite people to them as owners, editors or viewers, and connect AI agents.</p><p>Projects you are invited to show up here too.</p><button class="primary" hx-get="/ui/projects/new" hx-target="#modal">Create your first project</button>{{else}}<p>You have no projects yet. When someone adds you to a board, its project shows up here.</p>{{end}}{{end}}</div>{{end}}
+{{define "projects-list"}}{{if and (not .Data.Sections) (not .Data.Templates)}}<div class="empty-state"><span class="empty-art" aria-hidden="true">{{if .Data.Search}}&#128270;{{else}}&#127793;{{end}}</span>{{if .Data.Search}}<h2>Nothing matches that</h2><p>No projects or template boards match your search. Try a different word, or clear the filter.</p>{{else}}<h2>{{if .Data.CanCreate}}Start your first project{{else}}Nothing here yet{{end}}</h2>{{if .Data.CanCreate}}<p>A project holds boards; boards hold columns of cards. Create a project and you manage it: add boards, invite people to them as owners, editors or viewers, and connect AI agents.</p><p>Projects you are invited to show up here too.</p><button class="primary" hx-get="/ui/projects/new" hx-target="#modal">Create your first project</button>{{else}}<p>You have no projects yet. When someone adds you to a board, its project shows up here.</p>{{end}}{{end}}</div>{{end}}
 {{range .Data.Sections}}<section class="projects-section">{{if .Title}}<h2>{{.Title}}</h2>{{end}}
   <div class="projects-grid">{{range .Projects}}{{template "projects-card" dict "P" .}}{{end}}</div>
+</section>{{end}}
+{{if .Data.Templates}}<section class="projects-section projects-templates" aria-labelledby="home-templates-h">
+  <h2 id="home-templates-h">Template boards</h2>
+  <div class="projects-tpl-grid">{{range .Data.Templates}}<article class="projects-tpl-card{{if .ProjectHidden}} is-hidden{{end}}" data-board-id="{{.ID}}"{{if .Style}} style="{{.Style}}"{{end}}>
+    <a class="projects-tpl-link" href="/boards/{{.ID}}">
+      <span class="projects-tpl-head"><span class="projects-tpl-name" title="{{.Name}}">{{.Name}}</span><span class="projects-tpl-vis" data-vis="{{.Visibility}}">{{.VisibilityLabel}}</span></span>
+      <span class="projects-tpl-meta">{{.ProjectName}} &middot; {{.Columns}} column{{if ne .Columns 1}}s{{end}}{{if .Cards}} &middot; {{.Cards}} card{{if ne .Cards 1}}s{{end}}{{end}}{{if .ProjectHidden}} &middot; hidden project{{end}}</span>
+    </a>
+    {{if .CanManage}}<div class="projects-tpl-foot">
+      <a class="projects-tpl-act" href="/boards/{{.ID}}/settings?section=templates">Settings</a>
+      <button type="button" class="projects-tpl-act" data-cap="home-template-unpublish" hx-post="/ui/projects/templates/{{.ID}}/unpublish" hx-include="#projects-filter" hx-target="#project-list" hx-swap="innerHTML" hx-confirm="Return &ldquo;{{.Name}}&rdquo; to a normal board in {{.ProjectName}}? It will no longer appear in the template gallery.">Return to normal</button>
+    </div>{{end}}
+  </article>{{end}}</div>
 </section>{{end}}{{end}}
 
 {{define "projects-new"}}<form class="projects-dialog" hx-post="/ui/projects" hx-target="#toasts" hx-swap="beforeend">
