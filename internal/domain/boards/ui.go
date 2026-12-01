@@ -1,6 +1,7 @@
 package boards
 
 import (
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -296,7 +297,48 @@ func registerUI() {
 		}
 		return renderSectionSaved(c, out.(Board).ID, block)
 	})
-	mut("board.move", func(c *web.Ctx, out any) error { return refresh(c) })
+	web.Route(ops.Get("board.move").UI, func(c *web.Ctx) error {
+		if err := c.R.ParseForm(); err != nil {
+			return ops.Invalid("bad form")
+		}
+		from := c.R.FormValue("_from")
+		if (from == "settings" || from == "project") && strings.TrimSpace(c.R.FormValue("projectId")) == "" {
+			return ops.Invalid("pick a destination project")
+		}
+		out, err := c.Do("board.move")
+		if err != nil {
+			return err
+		}
+		b := out.(Board)
+		if from == "project" {
+			var name string
+			_ = c.Env.DB.QueryRowContext(c.R.Context(), `SELECT name FROM projects WHERE id=?`, b.ProjectID).Scan(&name)
+			c.W.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(c.W).Encode(map[string]any{"ok": true, "boardId": b.ID, "projectId": b.ProjectID, "projectName": name})
+			return nil
+		}
+		if from == "settings" || strings.TrimSpace(c.R.FormValue("projectId")) != "" {
+			var name string
+			_ = c.Env.DB.QueryRowContext(c.R.Context(), `SELECT name FROM projects WHERE id=?`, b.ProjectID).Scan(&name)
+			msg := "Board moved"
+			if name != "" {
+				msg = "Moved board to " + name
+			}
+			c.W.Header().Set("HX-Trigger", toastNext(msg))
+			c.Redirect("/boards/" + b.ID + "/settings?section=move")
+			return nil
+		}
+		return refresh(c)
+	})
+	web.Route(ops.Get("board.move.targets").UI, func(c *web.Ctx) error {
+		id := c.R.PathValue("id")
+		q := strings.TrimSpace(c.R.URL.Query().Get("q"))
+		out, err := ops.Typed[MoveTargetsOut](c.Env, "board.move.targets", MoveTargetsIn{ID: id, Q: q})
+		if err != nil {
+			return err
+		}
+		return c.RenderBlock("boards_settings.html", "boards_move_options", map[string]any{"BoardID": id, "Items": out.Items, "Q": q})
+	})
 	mut("board.setPublic", func(c *web.Ctx, out any) error { return renderSectionSaved(c, out.(Board).ID, "boards_set_sharing") })
 	mut("board.template.publish", func(c *web.Ctx, out any) error { return renderSectionSaved(c, out.(Board).ID, "boards_set_templates") })
 	web.Route(ops.Get("board.delete").UI, func(c *web.Ctx) error {
@@ -463,6 +505,7 @@ type SettingsData struct {
 	Saved            []SavedFilter
 	UseProjectLabels bool
 	ProjectName      string
+	ProjectPath      string // visible ancestor path + project name (for "Move board")
 	ProjectIsPublic  bool
 	Views            []string
 	LabelRows        []LabelRow
@@ -574,8 +617,18 @@ func loadSettings(c *web.Ctx, boardID, section string) (*SettingsData, error) {
 			sd.AgentCols = append(sd.AgentCols, ac)
 		}
 	}
-	if full || section == "boards_set_general" || section == "boards_set_labels" {
+	if full || section == "boards_set_general" || section == "boards_set_labels" || section == "boards_set_move" {
 		_ = c.Env.DB.QueryRowContext(c.R.Context(), `SELECT name,use_project_labels FROM projects WHERE id=?`, d.Board.ProjectID).Scan(&sd.ProjectName, &sd.UseProjectLabels)
+	}
+	if full || section == "boards_set_move" {
+		var parts []string
+		for _, a := range authz.VisibleAncestors(c.Env, d.Board.ProjectID) {
+			parts = append(parts, a.Name)
+		}
+		if sd.ProjectName != "" {
+			parts = append(parts, sd.ProjectName)
+		}
+		sd.ProjectPath = strings.Join(parts, " / ")
 	}
 	if full || section == "boards_set_general" {
 		if imgs, err := ListBoardBackgrounds(c.Env, boardID); err == nil {
@@ -661,6 +714,9 @@ func settingsSections(caps authz.BoardCaps) []SettingsSection {
 	}
 	if caps.CanManageWebhooks {
 		out = append(out, SettingsSection{"webhooks", "Webhooks"})
+	}
+	if caps.CanMove {
+		out = append(out, SettingsSection{"move", "Move board"})
 	}
 	if caps.CanDelete {
 		out = append(out, SettingsSection{"danger", "Danger zone"})

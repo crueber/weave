@@ -525,15 +525,27 @@ Change a membership's role / comment permission (project manager or board owner;
 
 ### `weave board move`
 
-Reorder a board within its project (project manager)  
+Move a board to another project, or reorder it within its project  
 `POST /boards/{id}/move` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--id` | path | string | yes |  |
+| `--projectId` | body | string |  | destination project id to move the board to (optional; omit to reorder within its current project) |
 | `--afterId` | body | string |  | board to place after (optional) |
 | `--beforeId` | body | string |  | board to place before (optional) |
 | `--position` | body | number |  | explicit position (overrides afterId/beforeId) |
+
+### `weave board move.targets`
+
+Find projects this board can be moved to (name search across projects where you can create boards, excluding its current project)  
+`GET /boards/{id}/move-targets` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes | board id |
+| `--q` | query | string |  | substring match on project name (empty returns the first eligible projects) |
+| `--limit` | query | number |  | maximum results (default 10, max 25) |
 
 ### `weave board public.get`
 
@@ -929,7 +941,7 @@ Remove a label from a card
 
 ### `weave card list`
 
-List the cards of a board (excludes drafts and templates)  
+List the cards of a board: excludes drafts, templates and (unless includeArchived) the archive and trash lists; closed cards are included unless closed=false  
 `GET /boards/{boardId}/cards` (auth: user)
 
 | flag | in | type | required | description |
@@ -939,6 +951,8 @@ List the cards of a board (excludes drafts and templates)
 | `--labelId` | query | string |  | only cards with this label |
 | `--memberId` | query | string |  | only cards this user is a member of |
 | `--claimed` | query | string |  | true \| false \| any (default): filter by active claim (expired leases count as unclaimed) |
+| `--closed` | query | string |  | true \| false \| any (default): filter by the card-level closed flag |
+| `--includeArchived` | query | bool |  | true also lists cards in the board's archive and trash lists (default false: only active and closed lists) |
 | `--q` | query | string |  | substring match on name or description |
 | `--limit` | query | number |  | page size (default: all, max 500) |
 | `--cursor` | query | string |  | nextCursor of the previous page |

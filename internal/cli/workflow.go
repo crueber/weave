@@ -406,7 +406,7 @@ func firstOr(xs []string) string {
 	return ""
 }
 
-// boardTree uses board.tree, or assembles the same shape from board.get + list.list + card.list.
+// boardTree uses board.tree, or assembles the same shape from board.get + list.list + card.list (finite columns only).
 func (a *App) boardTree(ctx context.Context, boardID string, extra ...Params) (map[string]any, error) {
 	pr := Params{"id": boardID}
 	for _, e := range extra {
@@ -452,16 +452,23 @@ func (a *App) boardTree(ctx context.Context, boardID string, extra ...Params) (m
 			byList[str(m, "listId")] = append(byList[str(m, "listId")], c)
 		}
 	}
+	kept := make([]any, 0, len(lists))
 	for _, l := range lists {
 		if m, ok := l.(map[string]any); ok {
+			// list.list also returns the board's archive and trash system lists; board.tree (and card.list's default
+			// scope) has only the finite columns, so the fallback drops them instead of rendering them always empty
+			if t := str(m, "type"); t != "active" && t != "closed" {
+				continue
+			}
 			cs := byList[str(m, "id")]
 			if cs == nil {
 				cs = []any{}
 			}
 			m["cards"] = cs
+			kept = append(kept, m)
 		}
 	}
-	board["lists"] = lists
+	board["lists"] = kept
 	return board, nil
 }
 

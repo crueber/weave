@@ -67,9 +67,9 @@ func newFake(t *testing.T) *fake {
 		"boards": []any{map[string]any{"id": "b1", "name": "Product"}, map[string]any{"id": "b2", "name": "Platform"}},
 	}})
 	f.json("GET /api/v1/boards/{boardId}/lists", map[string]any{"items": []any{
-		map[string]any{"id": "l1", "name": "Ready"}, map[string]any{"id": "l2", "name": "In progress"},
-		map[string]any{"id": "l3", "name": "Review"}, map[string]any{"id": "l4", "name": "Needs info"},
-		map[string]any{"id": "l5", "name": "Backlog"}, map[string]any{"id": "l6", "name": "Backlog archive"},
+		map[string]any{"id": "l1", "name": "Ready", "type": "active"}, map[string]any{"id": "l2", "name": "In progress", "type": "active"},
+		map[string]any{"id": "l3", "name": "Review", "type": "active"}, map[string]any{"id": "l4", "name": "Needs info", "type": "closed"},
+		map[string]any{"id": "l5", "name": "Backlog", "type": "active"}, map[string]any{"id": "l6", "name": "Backlog archive", "type": "active"},
 	}})
 	// a card that is still in Ready, open and unclaimed (what the claim preflight reads)
 	f.handleFunc("GET /api/v1/cards/{id}", func(w http.ResponseWriter, r *http.Request) {

@@ -28,7 +28,7 @@ Named tools for daily agent work (all others are reachable through `weave_ops` +
 | `weave_board_list` | `board.list` | List boards of a project visible to the caller |
 | `weave_board_tree` | `board.tree` | Board, lists and compact cards (id, name, description, labels, members, claim) in one call |
 | `weave_list_list` | `list.list` | List a board's lists (including archive and trash system lists) |
-| `weave_card_list` | `card.list` | List the cards of a board (excludes drafts and templates) |
+| `weave_card_list` | `card.list` | List the cards of a board: excludes drafts, templates and (unless includeArchived) the archive and trash lists; closed cards are included unless closed=false |
 | `weave_card_get` | `card.get` | Get a card with labels, members and claim; full=true adds tasks, comments, attachments, custom fields, activity |
 | `weave_card_create` | `card.create` | Create a card at the end (or given position) of a list |
 | `weave_card_update` | `card.update` | Update card title, description, due date or completion |

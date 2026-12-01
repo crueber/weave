@@ -734,3 +734,89 @@ func TestUI(t *testing.T) {
 		t.Fatalf("delete %d %v", w.Code, w.Header())
 	}
 }
+
+// card.list reads the columns a board shows by default. An archived or trashed card must not take a slot on the first
+// page (the archive/trash lists have position NULL, which sorts first in SQLite) and is listed only on request.
+func TestCardListArchiveTrashScope(t *testing.T) {
+	f := seed(t)
+	// seed() gives l-arch/l-trash numeric positions; real boards (boards.EnsureSystemLists) create them with position NULL.
+	mustExec(t, f.e, `UPDATE lists SET position=NULL WHERE id IN (?,?)`, f.arch, f.trash)
+	// created first on purpose: under the old NULL-position sort it led page 1
+	archived := f.card(t, f.todo, "archived")
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archived.ID})
+	if c := call[Card](t, f.e, "card.get", GetIn{ID: archived.ID}); c.ListID != f.arch {
+		t.Fatalf("archived card is in %s, want %s", c.ListID, f.arch)
+	}
+	live := f.card(t, f.todo, "live")
+	done := f.card(t, f.closed, "done") // creating in a closing column closes the card
+	trashed := f.card(t, f.todo, "trashed")
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: trashed.ID, Trash: true})
+	if c := call[Card](t, f.e, "card.get", GetIn{ID: trashed.ID}); c.ListID != f.trash || c.IsClosed {
+		t.Fatalf("trashed card is in %s closed=%v, want %s open", c.ListID, c.IsClosed, f.trash)
+	}
+
+	names := func(in ListCardsIn) string {
+		in.BoardID = f.board
+		out := call[ListOut](t, f.e, "card.list", in)
+		got := make([]string, 0, len(out.Items))
+		for _, c := range out.Items {
+			got = append(got, c.Name)
+		}
+		return strings.Join(got, ",")
+	}
+	for _, tc := range []struct {
+		in   ListCardsIn
+		want string
+	}{
+		{ListCardsIn{}, "live,done"}, // closed cards are included by default
+		{ListCardsIn{Closed: "any"}, "live,done"},
+		{ListCardsIn{Closed: "false"}, "live"},
+		{ListCardsIn{Closed: "true"}, "done"},
+		{ListCardsIn{IncludeArchived: true}, "live,done,archived,trashed"},
+		{ListCardsIn{IncludeArchived: true, Closed: "false"}, "live,archived,trashed"},
+	} {
+		if got := names(tc.in); got != tc.want {
+			t.Errorf("%+v -> %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if _, err := ops.Typed[ListOut](f.e, "card.list", ListCardsIn{BoardID: f.board, Closed: "bogus"}); err == nil || err.(*ops.Error).Status != 422 {
+		t.Fatalf("closed=bogus: %v", err)
+	}
+
+	// the archived card was created first; it must never crowd a live card off page 1
+	for _, in := range []ListCardsIn{{Limit: 1}, {Limit: 1, IncludeArchived: true}} {
+		in.BoardID = f.board
+		p := call[ListOut](t, f.e, "card.list", in)
+		if len(p.Items) != 1 || p.Items[0].ID != live.ID {
+			t.Fatalf("%+v page 1 = %+v, want the live card %s", in, p.Items, live.ID)
+		}
+	}
+
+	// paging with archive and trash in scope visits every card exactly once
+	seen := map[string]int{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatal("includeArchived paging did not end")
+		}
+		p := call[ListOut](t, f.e, "card.list", ListCardsIn{BoardID: f.board, Limit: 2, Cursor: cursor, IncludeArchived: true})
+		for _, c := range p.Items {
+			seen[c.ID]++
+		}
+		if p.NextCursor == "" {
+			break
+		}
+		if p.NextCursor == cursor {
+			t.Fatalf("cursor did not advance: %q", cursor)
+		}
+		cursor = p.NextCursor
+	}
+	for _, c := range []Card{live, done, archived, trashed} {
+		if seen[c.ID] != 1 {
+			t.Errorf("card %q appeared %d times across pages", c.Name, seen[c.ID])
+		}
+	}
+	if len(seen) != 4 {
+		t.Errorf("paging returned %d cards, want 4: %v", len(seen), seen)
+	}
+}

@@ -23,9 +23,12 @@ type ListCardsIn struct {
 	LabelID  string `query:"labelId" desc:"only cards with this label"`
 	MemberID string `query:"memberId" desc:"only cards this user is a member of"`
 	Claimed  string `query:"claimed" desc:"true | false | any (default): filter by active claim (expired leases count as unclaimed)"`
-	Q        string `query:"q" desc:"substring match on name or description"`
-	Limit    int    `query:"limit" desc:"page size (default: all, max 500)"`
-	Cursor   string `query:"cursor" desc:"nextCursor of the previous page"`
+	Closed   string `query:"closed" desc:"true | false | any (default): filter by the card-level closed flag"`
+	// IncludeArchived widens the scope from the active and closed lists to the board's archive and trash lists too.
+	IncludeArchived bool   `query:"includeArchived" desc:"true also lists cards in the board's archive and trash lists (default false: only active and closed lists)"`
+	Q               string `query:"q" desc:"substring match on name or description"`
+	Limit           int    `query:"limit" desc:"page size (default: all, max 500)"`
+	Cursor          string `query:"cursor" desc:"nextCursor of the previous page"`
 }
 
 type GetIn struct {
@@ -115,7 +118,7 @@ type Deleted struct {
 }
 
 func init() {
-	ops.Register(ops.Op{Name: "card.list", Summary: "List the cards of a board (excludes drafts and templates)", Method: "GET", Path: "/boards/{boardId}/cards",
+	ops.Register(ops.Op{Name: "card.list", Summary: "List the cards of a board: excludes drafts, templates and (unless includeArchived) the archive and trash lists; closed cards are included unless closed=false", Method: "GET", Path: "/boards/{boardId}/cards",
 		UI: "exempt:cards are rendered by the board shell (board/list/grid) and calendar/map views"}, cardList)
 	ops.Register(ops.Op{Name: "card.get", Summary: "Get a card with labels, members and claim; full=true adds tasks, comments, attachments, custom fields, activity", Method: "GET", Path: "/cards/{id}",
 		UI: "GET /ui/cards/{id}"}, cardGet)
@@ -194,8 +197,12 @@ func cardList(e *ops.Env, in ListCardsIn) (ListOut, error) {
 		return ListOut{}, err
 	}
 	isMember := authz.IsBoardMember(e, in.BoardID)
-	// the cards placed on this board, each once, with this board's column and position
-	q := `SELECT c.id FROM card_placements p JOIN cards c ON c.id=p.card_id WHERE p.board_id=?1 AND c.is_draft=0 AND c.is_template=0`
+	// the cards placed on this board, each once, with this board's column and position. Archive and trash are system
+	// lists (position NULL) and only in scope when asked for; the JOIN keeps the sort and cursor on the placement's list.
+	q := `SELECT c.id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id WHERE p.board_id=?1 AND c.is_draft=0 AND c.is_template=0`
+	if !in.IncludeArchived {
+		q += ` AND l.type IN ('active','closed')`
+	}
 	args := []any{in.BoardID}
 	if in.ListID != "" {
 		q += ` AND p.list_id=?`
@@ -223,12 +230,23 @@ func cardList(e *ops.Env, in ListCardsIn) (ListOut, error) {
 	default:
 		return ListOut{}, ops.Invalid("claimed must be true, false or any")
 	}
+	switch strings.ToLower(in.Closed) {
+	case "true", "1":
+		q += ` AND c.is_closed=1`
+	case "false", "0":
+		q += ` AND c.is_closed=0`
+	case "", "any":
+	default:
+		return ListOut{}, ops.Invalid("closed must be true, false or any")
+	}
 	if t := strings.TrimSpace(in.Q); t != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(t) + "%"
 		q += ` AND (c.name LIKE ? ESCAPE '\' OR COALESCE(c.description,'') LIKE ? ESCAPE '\')`
 		args = append(args, like, like)
 	}
-	q += ` ORDER BY (SELECT position FROM lists WHERE id=p.list_id), p.list_id, p.position, c.created_at, c.id`
+	// archive and trash lists sort after the open ones (their position is NULL), so includeArchived never pushes a live
+	// card off the first page; every key is total, which keeps the offset cursor stable across pages
+	q += ` ORDER BY l.position IS NULL, l.position, l.id, p.position, c.created_at, c.id`
 	offset := 0
 	if in.Cursor != "" {
 		n, err := strconv.Atoi(in.Cursor)

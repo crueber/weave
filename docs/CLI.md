@@ -148,6 +148,8 @@ weave project stats P [--own]                   # rolled up over sub-projects yo
 weave card create --board B --list Backlog --name "Fix login" --desc @spec.md --label Bug --label "Needs info" --assign me --due 2026-12-01T00:00:00Z   # --label takes name or id, repeatable or comma-separated (aliases: --labels, --label-id, --label-ids)
 printf '%s\n' '{"name":"A","labels":["bug"]}' 'plain title' | weave card create --board B --list Backlog --from-stdin   # bulk, NDJSON out (also accepts labelIds)
 weave card show CARD [--full]                     # --full adds comments, checklists, attachments
+weave card list --board B [--list L] [--labelId L] [--memberId U] [--claimed true|false|any] \
+  [--closed true|false|any] [--include-archived] [--q TEXT] [--limit N] [--cursor C]
 weave card move CARD --to-list Review [--position N] [--board B] [--boardId FROM]   # several boards: --board B moves B's placement, --boardId FROM relocates FROM's
 weave card place CARD_ID --board B2 --listId Ready   # put the same card on board B2 too (any project; Edit on the card and on B2)
 weave card unplace CARD B2                        # "Remove from board": off B2 only (never its last board)
@@ -178,11 +180,19 @@ weave subscription list [--limit 100]                   # what I watch: boards, 
 
 weave board template.apply B --templateId builtin:sprint --dry-run            # preview: columns added and removed, target column, cards moved, labels, warnings
 weave board template.apply B --templateId builtin:sprint --confirm [--applySettings] [--includeSampleCards] [--removeOldColumns=false]   # apply it (no automatic undo: weave board export B first)
+weave board move B --project "Other project"                                   # move a board to another project (board owner/manager + CanCreateBoard on target)
+weave board move.targets B [--q TEXT]                                          # search destination projects this board can be moved to
 ```
+**Inbox.** `weave inbox` lists open work only: archived and trashed cards are not listed (a manual archive keeps a card's
+claim lease, so `inbox --claimed` can hide a live claim), even while they are still assigned; use
+`weave card list --include-archived` or `weave card archive.list` to find them.
 `board template.apply` is the one op whose `--dry-run` is its own input (`dryRun`): the command name wins over the global flag, so
 the request does reach the server and prints the preview instead of only printing the request. By default the board's old columns
 are removed once their cards have moved (`columnsRemoved` in the preview; their own settings and column watches go with them);
 `--removeOldColumns=false` keeps them, emptied, on the right (`columnsKept`).
+**Listing cards.** `weave card list --board B` returns the cards in the board's active and closed columns (closed cards
+included); `--include-archived` adds the archive and trash lists, `--closed false` (or `true`, `any`) filters on the
+card-level closed flag, and `--limit`/`--cursor` page through the result.
 **One card on several boards.** A card may be placed on several boards (the same card, not a copy). Column, position and
 labels are per board (`card label.add CARD --labelId L --boardId B` when it is on several boards); everything else is the
 card's, including closed (a closing column on any board closes it everywhere). `card archive` / `card archive --trash` /

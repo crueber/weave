@@ -159,10 +159,11 @@ type BoardUpdateIn struct {
 	AgentPrompt              *string  `json:"agentPrompt" desc:"board managers only: this board's text for the board agent prompt, plain text with {tokens} such as {board_name} {columns} {connect} {questionnaire} (weave agent prompt tokens; max 20000 characters); empty string, or text equal to the default, goes back to the admin default"`
 }
 type BoardMoveIn struct {
-	ID       string   `path:"id"`
-	AfterID  string   `json:"afterId" desc:"board to place after (optional)"`
-	BeforeID string   `json:"beforeId" desc:"board to place before (optional)"`
-	Position *float64 `json:"position" desc:"explicit position (overrides afterId/beforeId)"`
+	ID        string   `path:"id"`
+	ProjectID string   `json:"projectId" desc:"destination project id to move the board to (optional; omit to reorder within its current project)"`
+	AfterID   string   `json:"afterId" desc:"board to place after (optional)"`
+	BeforeID  string   `json:"beforeId" desc:"board to place before (optional)"`
+	Position  *float64 `json:"position" desc:"explicit position (overrides afterId/beforeId)"`
 }
 type BoardPublicIn struct {
 	ID       string `path:"id"`
@@ -200,7 +201,7 @@ func registerBoardOps() {
 		UI: ui("POST", "/projects/{projectId}/boards")}, boardCreate)
 	ops.Register(ops.Op{Name: "board.update", Summary: "Update board name and settings", Method: "PATCH", Path: "/boards/{id}",
 		UI: ui("PATCH", "/boards/{id}")}, boardUpdate)
-	ops.Register(ops.Op{Name: "board.move", Summary: "Reorder a board within its project (project manager)", Method: "POST", Path: "/boards/{id}/move",
+	ops.Register(ops.Op{Name: "board.move", Summary: "Move a board to another project, or reorder it within its project", Method: "POST", Path: "/boards/{id}/move",
 		UI: ui("POST", "/boards/{id}/move")}, boardMove)
 	ops.Register(ops.Op{Name: "board.delete", Summary: "Delete a board and everything on it (project manager or board owner)", Method: "DELETE", Path: "/boards/{id}",
 		UI: ui("DELETE", "/boards/{id}")}, func(e *ops.Env, in BoardGetIn) (Deleted, error) {
@@ -237,6 +238,7 @@ func registerBoardOps() {
 		d.LabelGroups, err = groupsOfProject(e, b.ID, pid, use)
 		return d, err
 	})
+	registerBoardMoveOps()
 	registerTemplateOps()
 	registerTemplateApplyOp()
 	registerBoardBackgroundOps()
@@ -492,12 +494,18 @@ func boardMove(e *ops.Env, in BoardMoveIn) (Board, error) {
 	if err := authz.RequireBoard(e, in.ID, authz.Manage); err != nil {
 		return Board{}, err
 	}
-	if !canOrderBoards(e, in.ID) {
-		return Board{}, ops.Forbidden()
-	}
 	b, err := GetBoard(e.Ctx, e.DB, in.ID)
 	if err != nil {
 		return b, err
+	}
+	if dst := strings.TrimSpace(in.ProjectID); dst != "" {
+		hasOrder := in.Position != nil || in.AfterID != "" || in.BeforeID != ""
+		if dst != b.ProjectID || !hasOrder {
+			return moveBoardToProject(e, b, in)
+		}
+	}
+	if !canOrderBoards(e, in.ID) {
+		return Board{}, ops.Forbidden()
 	}
 	pos := 0.0
 	if in.Position != nil {

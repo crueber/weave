@@ -36,13 +36,14 @@
 </section>
 <div id="plive-root" class="plive" role="region" aria-label="Live project activity" hidden></div>
 <div id="plive-sr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
-<script src="/static/projects_live.js" defer></script>{{end}}
+<script src="/static/projects_live.js" defer></script>
+<script src="/static/projects_drag.js" defer></script>{{end}}
 
 {{/* Sub-projects: only the ones the viewer can open. The section is absent when there are none and the viewer cannot add one. */}}
 {{define "projects-children"}}{{with .Data}}{{if or .Items .CanCreate}}<section id="projects-children" class="projects-boards projects-children" aria-labelledby="projects-children-h">
   <div class="projects-boards-head"><h2 id="projects-children-h">Sub-projects</h2>
     {{if .CanCreate}}<button type="button" class="projects-hero-btn" data-cap="project-new-subproject" hx-get="/ui/projects/{{.P.ID}}/new" hx-target="#modal">New sub-project</button>{{end}}</div>
-  {{if .Items}}<div class="projects-grid">{{range .Items}}<a class="projects-board psub" href="/projects/{{.P.ID}}"><span class="pb-head"><span class="pb-name" title="{{.P.Name}}">{{.P.Name}}</span></span><span class="psub-meta"><b>{{.Open}}</b> open &middot; {{.Boards}} board{{if ne .Boards 1}}s{{end}}</span></a>{{end}}</div>{{end}}
+  {{if .Items}}<div class="projects-grid">{{range .Items}}<a class="projects-board psub" href="/projects/{{.P.ID}}" data-subproject-id="{{.P.ID}}" data-subproject-name="{{.P.Name}}"{{if .P.CanCreateBoard}} data-board-drop="1"{{end}}><span class="pb-head"><span class="pb-name" title="{{.P.Name}}">{{.P.Name}}</span></span><span class="psub-meta"><b>{{.Open}}</b> open &middot; {{.Boards}} board{{if ne .Boards 1}}s{{end}}</span></a>{{end}}</div>{{end}}
 </section>{{else}}<div id="projects-children" hidden></div>{{end}}{{end}}{{end}}
 
 {{define "projects-new-sub"}}{{with .Data}}<form class="projects-dialog" hx-post="/ui/projects" hx-target="#toasts" hx-swap="beforeend">
@@ -63,7 +64,7 @@
 
 {{/* One board tile ("Pulse card"): a single link; the visual parts are aria-hidden and the sr-only sentence carries
      the same facts. Chips, sparkline and members render only when they have something to say. */}}
-{{define "projects-board-tile"}}{{$t := .Tile}}<a class="projects-board pb" data-board-id="{{.ID}}" href="/boards/{{.ID}}"{{if .Style}} style="{{.Style}}"{{end}}>
+{{define "projects-board-tile"}}{{$t := .Tile}}<a class="projects-board pb" data-board-id="{{.ID}}" data-board-name="{{.Name}}" href="/boards/{{.ID}}"{{if .Style}} style="{{.Style}}"{{end}}{{if .CanMove}} draggable="true" data-board-movable="1" data-cap="project-board-drag"{{end}}>
   <span class="pb-head"><span class="pb-name" title="{{.Name}}">{{.Name}}</span>{{if and $t $t.Listening}}<span class="pb-listen" aria-hidden="true" title="{{$t.Listening}} {{if eq $t.Listening 1}}agent{{else}}agents{{end}} listening">{{template "auth_robot"}}{{$t.Listening}} listening</span>{{end}}</span>
   {{- if $t}}{{if $t.Empty}}
   <span class="pb-empty">No cards yet</span>

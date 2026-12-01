@@ -9,6 +9,7 @@ import (
 
 	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/domain/boards"
+	"github.com/crueber/weave/internal/ops"
 )
 
 // Board export/import and board templates carry custom fields through boards.ExportCustomFields / ImportCustomFields
@@ -22,6 +23,82 @@ const (
 func init() {
 	boards.ExportCustomFields = exportBoardFields
 	boards.ImportCustomFields = importBoardFields
+	boards.BoardMoveHooks = append(boards.BoardMoveHooks, detachBaseFieldsOnBoardMove)
+}
+
+// detachBaseFieldsOnBoardMove materialises any custom-field groups on a moved board (and cards whose home is that
+// board with no placement left in oldProjectID) that inherited from oldProjectID's base_custom_field_groups, so the
+// moved board keeps all its fields and values with no cross-project dependency.
+func detachBaseFieldsOnBoardMove(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, _ string) error {
+	type grp struct {
+		id, baseID string
+		baseName   sql.NullString
+	}
+	rows, err := tx.QueryContext(e.Ctx, `SELECT g.id, g.base_group_id, b.name
+		FROM custom_field_groups g
+		JOIN base_custom_field_groups b ON b.id=g.base_group_id
+		WHERE b.project_id=?1
+		  AND (g.board_id=?2 OR (
+		    g.card_id IN (SELECT card_id FROM card_placements WHERE board_id=?2 AND is_home=1)
+		    AND NOT EXISTS(SELECT 1 FROM card_placements cp JOIN boards ob ON ob.id=cp.board_id WHERE cp.card_id=g.card_id AND ob.project_id=?1)
+		  ))`, oldProjectID, boardID)
+	if err != nil {
+		return err
+	}
+	var groups []grp
+	for rows.Next() {
+		var g grp
+		if err := rows.Scan(&g.id, &g.baseID, &g.baseName); err != nil {
+			rows.Close()
+			return err
+		}
+		groups = append(groups, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(groups) == 0 {
+		return err
+	}
+	type baseField struct {
+		id, name, typ string
+		opts          sql.NullString
+		pos           float64
+		front         int
+	}
+	for _, g := range groups {
+		frows, err := tx.QueryContext(e.Ctx, `SELECT id, name, type, options, position, show_on_front_of_card FROM custom_fields WHERE base_group_id=? ORDER BY position, id`, g.baseID)
+		if err != nil {
+			return err
+		}
+		var bfs []baseField
+		for frows.Next() {
+			var f baseField
+			if err := frows.Scan(&f.id, &f.name, &f.typ, &f.opts, &f.pos, &f.front); err != nil {
+				frows.Close()
+				return err
+			}
+			bfs = append(bfs, f)
+		}
+		frows.Close()
+		if err := frows.Err(); err != nil {
+			return err
+		}
+		for _, bf := range bfs {
+			newID := db.NewID()
+			if _, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_fields(id,group_id,base_group_id,name,type,options,position,show_on_front_of_card) VALUES(?,?,NULL,?,?,?,?,?)`,
+				newID, g.id, bf.name, bf.typ, bf.opts, bf.pos, bf.front); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(e.Ctx, `UPDATE custom_field_values SET field_id=? WHERE group_id=? AND field_id=?`,
+				newID, g.id, bf.id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(e.Ctx, `UPDATE custom_field_groups SET base_group_id=NULL, name=COALESCE(NULLIF(name,''),?) WHERE id=?`,
+			g.baseName, g.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func exportBoardFields(ctx context.Context, q boards.Querier, boardID string, withValues bool) ([]boards.FieldGroupDoc, map[string][]boards.FieldValueDoc, error) {

@@ -34,6 +34,8 @@
 //	RemoveFromBoards, BeforeBoardsDelete          set by cards: take a card off boards (re-home, prune) for list.clear and
 //	                                              board/project deletion (placement_hooks.go); DeleteBoards(e, ids, del) and
 //	                                              DeleteProjectBoards(e, projectID, del) run the hook in the deleting tx
+//	BoardMoveHooks                                set by cards (template_project_id) and cardextras (detaching source
+//	                                              base_custom_field_groups) for cross-project board.move
 //
 // Realtime events (room board:<id>): board.created|updated|deleted,
 // boardMembership.created|updated|deleted, label.created|updated|deleted,

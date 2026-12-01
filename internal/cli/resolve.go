@@ -193,6 +193,9 @@ func (a *App) fetchCandidates(ctx context.Context, kind string, sc Scope, raw st
 		params := Params{"boardId": sc.BoardID}
 		if kind == "card" {
 			params["q"] = raw
+			// archive and trash lists are outside card.list's default scope; names must still resolve there so
+			// `weave card restore NAME` / `card delete NAME` / `card show NAME` work after archiving
+			params["includeArchived"] = true
 		}
 		it, err := a.Items(ctx, op, params)
 		if err != nil {

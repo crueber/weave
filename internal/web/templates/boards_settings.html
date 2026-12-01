@@ -26,6 +26,7 @@
       {{template "boards_set_agents_in" .}}
       {{if .Caps.CanManageNotify}}{{template "boards_set_notifications_in" .}}{{end}}
       {{if .Caps.CanManageWebhooks}}{{template "boards_set_webhooks_in" .}}{{end}}
+      {{if .Caps.CanMove}}{{template "boards_set_move_in" .}}{{end}}
       {{if .Caps.CanDelete}}{{template "boards_set_danger_in" .}}{{end}}
     </div>
   </div>
@@ -231,6 +232,31 @@
   <p class="bs-desc">Send this board's activity (cards, columns, comments, labels, tasks, members) as signed JSON to another service. Only this board's events are delivered; deliveries are retried with backoff and logged here.</p>
   <div hx-get="/ui/boards/{{.Board.ID}}/webhooks" hx-trigger="load" hx-swap="outerHTML"><p class="bs-hint">Loading...</p></div>
 </section>{{end}}
+
+{{define "boards_set_move"}}{{template "boards_set_move_in" .Data}}{{end}}
+{{define "boards_set_move_in"}}<section id="set-move" data-cap="board-move" class="boards-sec bs-panel{{if eq .Active "move"}} is-active{{end}}" data-panel="move" aria-labelledby="set-move-h">
+  <div class="bs-sec-head"><h2 id="set-move-h">Move board</h2></div>
+  <p class="bs-desc">Move this board and all its lists, cards, members and board labels to another project. The destination project's managers gain Manage access; managers of the current project who are not direct board members lose access.</p>
+  <div class="bs-row"><span class="bs-text"><b>Current project</b><small>Where this board currently lives.</small></span><span class="bs-value">{{if .ProjectPath}}<a href="/projects/{{.Board.ProjectID}}">{{.ProjectPath}}</a>{{else if .ProjectName}}<a href="/projects/{{.Board.ProjectID}}">{{.ProjectName}}</a>{{else}}-{{end}}</span></div>
+  <form class="bs-form bs-move-form" data-proj-pick data-src="/ui/boards/{{.Board.ID}}/move-targets" hx-post="/ui/boards/{{.Board.ID}}/move" hx-target="#toasts" hx-swap="beforeend">
+    <input type="hidden" name="_from" value="settings">
+    <input type="hidden" name="projectId" value="">
+    <div class="bs-row bs-row-stack">
+      <span class="bs-text"><b><label for="bs-move-proj">Destination project</label></b><small>Search projects where you can create boards.</small></span>
+      <div class="bs-move-ctl">
+        <div class="bs-combo bs-proj-combo">
+          <input id="bs-move-proj" type="text" role="combobox" aria-expanded="false" aria-controls="bs-move-list" aria-autocomplete="list" autocomplete="off" placeholder="Find a project by name..." maxlength="200" data-proj-q>
+          <ul id="bs-move-list" role="listbox" aria-label="Destination projects" hidden></ul>
+        </div>
+        <button class="primary" disabled data-proj-submit>Move board</button>
+      </div>
+    </div>
+    <p class="bs-hint bs-move-pub" data-proj-pub hidden>The selected project has a public link enabled. Unless this board is excluded under Sharing, it will appear on that public project page.</p>
+    <span class="sr-only" role="status" aria-live="polite" data-proj-status></span>
+  </form>
+</section>{{end}}
+
+{{define "boards_move_options"}}{{$d := .Data}}{{range $i, $o := $d.Items}}<li role="option" id="bs-mv-opt-{{$d.BoardID}}-{{$i}}" data-project="{{$o.ID}}" data-label="{{$o.Name}}"{{if $o.IsPublic}} data-public="1"{{end}} aria-selected="false"><span class="bs-opt-t"><b>{{$o.Name}}{{if $o.IsPublic}} <span class="boards-badge">Public</span>{{end}}</b>{{if $o.Path}}<small>{{$o.Path}}</small>{{end}}</span></li>{{else}}<li class="bs-empty" role="presentation">{{if $d.Q}}No matching projects{{else}}No other projects available{{end}}</li>{{end}}{{end}}
 
 {{define "boards_set_danger_in"}}<section id="set-danger" data-cap="board-delete" class="boards-sec bs-panel danger-zone" data-panel="danger" aria-labelledby="set-danger-h">
   <div class="bs-sec-head"><h2 id="set-danger-h">Danger zone</h2></div>

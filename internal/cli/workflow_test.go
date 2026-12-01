@@ -188,6 +188,14 @@ func TestInboxStatsAndTreeFallback(t *testing.T) {
 		t.Fatalf("inbox %d %q %s", code, out, errs)
 	}
 	f.json("GET /api/v1/boards/{id}", map[string]any{"item": map[string]any{"id": "b1", "name": "Product"}})
+	// list.list includes the archive and trash system lists; the fallback must drop them like board.tree does
+	f.json("GET /api/v1/boards/{boardId}/lists", map[string]any{"items": []any{
+		map[string]any{"id": "l1", "name": "Ready", "type": "active"},
+		map[string]any{"id": "l2", "name": "In progress", "type": "active"},
+		map[string]any{"id": "l3", "name": "Review", "type": "closed"},
+		map[string]any{"id": "l7", "name": "Archive", "type": "archive"},
+		map[string]any{"id": "l8", "name": "Trash", "type": "trash"},
+	}})
 	// board.tree missing -> assembled from board.get + list.list + card.list
 	f.status("GET /api/v1/boards/{id}/tree", 404, "not_found", "no route")
 	code, out, errs = f.run("list", "stats", "--board", "Product", "--output", "ndjson")
@@ -200,6 +208,9 @@ func TestInboxStatsAndTreeFallback(t *testing.T) {
 	code, out, _ = f.run("board", "tree", "--board", "Product", "--output", "json")
 	if code != 0 || !strings.Contains(out, `"lists"`) || !strings.Contains(out, `"cards"`) {
 		t.Fatalf("tree %s", out)
+	}
+	if strings.Contains(out, `"name":"Archive"`) || strings.Contains(out, `"name":"Trash"`) {
+		t.Fatalf("fallback tree must omit the archive/trash lists: %s", out)
 	}
 	// server-provided tree wins
 	f.json("GET /api/v1/boards/{id}/tree", map[string]any{"item": map[string]any{"id": "b1", "name": "Product", "lists": []any{}}})
@@ -278,5 +289,37 @@ func TestSkillInstallPrintCheck(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(d2, "SKILL.md")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Resolving a card by name must see the archive and trash lists: `weave card restore NAME` (and delete/show) is the
+// natural follow-up to `card archive NAME`, so resolve.go asks card.list with includeArchived=true.
+func TestCardNameResolutionIncludesArchived(t *testing.T) {
+	f := newFake(t)
+	f.handleFunc("GET /api/v1/boards/{boardId}/cards", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// server semantics: the archived row is only in scope when the caller asks for it
+		if r.URL.Query().Get("includeArchived") != "true" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"id": "c9", "name": "Old fix", "listId": "l7"}}})
+	})
+	f.json("POST /api/v1/cards/{id}/restore", map[string]any{"item": map[string]any{"id": "c9", "name": "Old fix"}})
+	code, out, errs := f.run("card", "restore", "Old fix", "--board", "Product")
+	if code != 0 {
+		t.Fatalf("restore by archived name: %d %s %s", code, out, errs)
+	}
+	if f.called("POST /api/v1/cards/c9/restore") != 1 {
+		t.Fatalf("restore did not resolve the archived card: %v", f.calls)
+	}
+	found := false
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "GET /api/v1/boards/b1/cards?") && strings.Contains(c, "includeArchived=true") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("name resolution did not ask card.list for archived cards: %v", f.calls)
 	}
 }

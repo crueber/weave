@@ -1361,7 +1361,7 @@
  {
   "name": "board.move",
   "tag": "board",
-  "summary": "Reorder a board within its project (project manager)",
+  "summary": "Move a board to another project, or reorder it within its project",
   "method": "POST",
   "path": "/boards/{id}/move",
   "auth": "user",
@@ -1372,6 +1372,13 @@
     "in": "path",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "projectId",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "destination project id to move the board to (optional; omit to reorder within its current project)"
    },
    {
     "name": "afterId",
@@ -1393,6 +1400,38 @@
     "type": "number",
     "required": false,
     "desc": "explicit position (overrides afterId/beforeId)"
+   }
+  ]
+ },
+ {
+  "name": "board.move.targets",
+  "tag": "board",
+  "summary": "Find projects this board can be moved to (name search across projects where you can create boards, excluding its current project)",
+  "method": "GET",
+  "path": "/boards/{id}/move-targets",
+  "auth": "user",
+  "ui": "GET /ui/boards/{id}/move-targets",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true,
+    "desc": "board id"
+   },
+   {
+    "name": "q",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "substring match on project name (empty returns the first eligible projects)"
+   },
+   {
+    "name": "limit",
+    "in": "query",
+    "type": "number",
+    "required": false,
+    "desc": "maximum results (default 10, max 25)"
    }
   ]
  },
@@ -2564,7 +2603,7 @@
  {
   "name": "card.list",
   "tag": "card",
-  "summary": "List the cards of a board (excludes drafts and templates)",
+  "summary": "List the cards of a board: excludes drafts, templates and (unless includeArchived) the archive and trash lists; closed cards are included unless closed=false",
   "method": "GET",
   "path": "/boards/{boardId}/cards",
   "auth": "user",
@@ -2604,6 +2643,20 @@
     "type": "string",
     "required": false,
     "desc": "true | false | any (default): filter by active claim (expired leases count as unclaimed)"
+   },
+   {
+    "name": "closed",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "true | false | any (default): filter by the card-level closed flag"
+   },
+   {
+    "name": "includeArchived",
+    "in": "query",
+    "type": "bool",
+    "required": false,
+    "desc": "true also lists cards in the board's archive and trash lists (default false: only active and closed lists)"
    },
    {
     "name": "q",

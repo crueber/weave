@@ -259,6 +259,9 @@ func (w *world) val(o *ops.Op, f ops.Field, caller string) (string, bool) {
 	case "boardId":
 		return I["board"], true
 	case "projectId":
+		if o.Name == "board.move" {
+			return "", false // omit projectId so the owner baseline tests same-project reorder; cross-project move is covered in boards/move_test.go and caps_matrix_test.go
+		}
 		return I["project"], true
 	case "listId":
 		if o.Name == "card.create" || o.Name == "card.next" {

@@ -156,8 +156,9 @@ type BoardCaps struct {
 	CanManageWebhooks      bool // webhook.create/update/delete with this board's scope (RequireWebhookScope)
 	CanManageNotify        bool // board notification services (notification-service.* with boardId)
 	CanEditPrompt          bool // board.update agentPrompt
+	CanMove                bool // board.move to another project (board Manage; destination project checked via CanCreateBoard when chosen)
 	CanDelete              bool // board.delete
-	CanReorder             bool // board.move (project Manage: the order belongs to the project)
+	CanReorder             bool // board.move within project (project Manage: the order belongs to the project)
 	CanCreateBoardHere     bool // board.create/import in the board's project (the "Import" row of Templates & export)
 	CanWatch               bool // board.subscribe / list.subscribe (signed in, View)
 	CanConnectAgent        bool // agent.prompt with scope board/list (signed in, View)
@@ -233,6 +234,17 @@ func canEditBoardLabels(boardLevel Level, useProjectLabels, isPM bool) bool {
 	return boardLevel >= Edit && (!useProjectLabels || isPM)
 }
 
+// CanMoveBoards reports, for each board in boardIDs, whether the caller has BoardCaps.CanMove (board Manage),
+// in a constant number of queries.
+func CanMoveBoards(e *ops.Env, boardIDs []string) map[string]bool {
+	levels := BoardLevels(e, boardIDs)
+	out := make(map[string]bool, len(levels))
+	for id, l := range levels {
+		out[id] = l >= Manage
+	}
+	return out
+}
+
 // Board computes BoardCaps for the caller.
 func Board(e *ops.Env, boardID string) BoardCaps {
 	bc := BoardCaps{BoardID: boardID}
@@ -255,7 +267,7 @@ func Board(e *ops.Env, boardID string) BoardCaps {
 	bc.CanApplyTemplate = bc.CanManage
 	bc.CanManageAgents = bc.CanManage && signedIn && !e.User.IsAgent
 	bc.CanManageWebhooks = canManageBoardWebhooks(e, l)
-	bc.CanManageNotify, bc.CanEditPrompt, bc.CanDelete = bc.CanManage, bc.CanManage, bc.CanManage
+	bc.CanManageNotify, bc.CanEditPrompt, bc.CanMove, bc.CanDelete = bc.CanManage, bc.CanManage, bc.CanManage, bc.CanManage
 	bc.CanReorder = bc.CanManage && f.isPM
 	bc.CanTogglePublicExclude = bc.CanManage && f.isPM
 	if signedIn {

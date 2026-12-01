@@ -485,6 +485,16 @@ var capRows = []capRow{
 		op: func(w *capWorld, t capTarget) (string, string, any) {
 			return "GET", "/notification-services?boardId=" + t.board, nil
 		}},
+	{name: "board settings: Move board", target: mainT, page: boardSettings, hook: "board-move", hidden: boardSeen,
+		cap: func(c capSet) bool { return c.board.CanMove },
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/boards/" + t.board + "/move", map[string]any{"projectId": t.project} // same project: refused after authz
+		}, okCodes: []int{422}},
+	{name: "project page: Drag board to sub-project", target: mainT, page: projectPage, hook: "project-board-drag", hidden: projSeen,
+		cap: func(c capSet) bool { return c.board.CanMove },
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/boards/" + t.board + "/move", map[string]any{"projectId": t.project} // same project: refused after authz
+		}, okCodes: []int{422}},
 	{name: "board settings: Delete board", target: func(w *capWorld) capTarget { return w.freshBoard() }, page: boardSettings,
 		hook: "board-delete", hidden: boardSeen,
 		cap: func(c capSet) bool { return c.board.CanDelete },

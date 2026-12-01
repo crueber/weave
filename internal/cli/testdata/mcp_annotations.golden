@@ -50,6 +50,7 @@ weave_board_member_list GET readOnly,idempotent
 weave_board_member_remove DELETE destructive,idempotent
 weave_board_member_update PATCH idempotent
 weave_board_move POST 
+weave_board_move_targets GET readOnly,idempotent
 weave_board_public_get GET readOnly,idempotent
 weave_board_setPublic POST 
 weave_board_stats GET readOnly,idempotent

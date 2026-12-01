@@ -359,6 +359,42 @@ func TestExistingEventsPreservesListOrderAndListFullPassesLimit(t *testing.T) {
 	}
 }
 
+func TestExistingEventsIncludeArchivedScope(t *testing.T) {
+	f := newFake(t)
+	type req struct{ listID, includeArchived string }
+	var got []req
+	f.handleFunc("GET /api/v1/boards/{boardId}/cards", func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, req{
+			listID:          r.URL.Query().Get("listId"),
+			includeArchived: r.URL.Query().Get("includeArchived"),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+	})
+	a := testApp(f)
+	// watching a specific list includes archived/trash so watching those lists explicitly works
+	if _, err := a.existingEvents(context.Background(), &listenCfg{
+		boards:    []string{"b1"},
+		lists:     []string{"l-arch"},
+		listBoard: map[string]string{"l-arch": "b1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// watching a whole board must stay in card.list's active/closed default scope
+	if _, err := a.existingEvents(context.Background(), &listenCfg{
+		boards: []string{"b1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []req{
+		{listID: "l-arch", includeArchived: "true"},
+		{listID: "", includeArchived: ""},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("existingEvents card.list queries = %+v, want %+v", got, want)
+	}
+}
+
 func TestSkillAbsPathAndCRLFAndCardCommentCompletion(t *testing.T) {
 	e := &skillEnv{Home: "/home/u", Cwd: "/work"}
 	if got := absPath(e, "~foo/bar"); got != filepath.Clean("/work/~foo/bar") {

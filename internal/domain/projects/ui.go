@@ -48,6 +48,7 @@ type boardRef struct {
 	ID, Name string
 	Style    template.CSS // --board-color from boards.color (validated #rrggbb only)
 	Tile     *boardTile   // statistics; nil when they could not be computed (the tile shows the name only)
+	CanMove  bool         // authz.CanMoveBoards (board Manage: draggable onto sub-project tiles)
 	stats    boards.BoardStats
 }
 
@@ -431,6 +432,7 @@ func loadProjectPageData(c *web.Ctx, preserveOrder []string) (pageData, error) {
 	if err != nil {
 		return pageData{}, err
 	}
+	movable := authz.CanMoveBoards(c.Env, ids)
 	pp, err := boards.ProjectStatsRolled(c.Env, p.ID)
 	if err != nil {
 		return pageData{}, err
@@ -438,6 +440,7 @@ func loadProjectPageData(c *web.Ctx, preserveOrder []string) (pageData, error) {
 	now := time.Now()
 	d.Pulse = newProjectPulse(pp, now)
 	for i := range d.Boards {
+		d.Boards[i].CanMove = movable[d.Boards[i].ID]
 		if s, ok := st[d.Boards[i].ID]; ok {
 			d.Boards[i].stats = s
 			d.Boards[i].Tile = newTile(s, now)

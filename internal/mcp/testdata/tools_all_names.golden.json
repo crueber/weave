@@ -44,6 +44,7 @@
  "weave_board_member_remove",
  "weave_board_member_update",
  "weave_board_move",
+ "weave_board_move_targets",
  "weave_board_public_get",
  "weave_board_setPublic",
  "weave_board_stats",

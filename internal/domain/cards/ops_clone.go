@@ -259,6 +259,11 @@ type TemplatesOut struct {
 }
 
 func init() {
+	boards.BoardMoveHooks = append(boards.BoardMoveHooks, func(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, newProjectID string) error {
+		_, err := tx.ExecContext(e.Ctx, `UPDATE cards SET template_project_id=? WHERE is_template=1 AND template_project_id=? AND id IN (SELECT card_id FROM card_placements WHERE board_id=? AND is_home=1)`,
+			newProjectID, oldProjectID, boardID)
+		return err
+	})
 	ops.Register(ops.Op{Name: "card.template.save", Summary: "Save a card as a project-wide card template", Method: "POST", Path: "/cards/{id}/template",
 		UI: "POST /ui/cards/{id}/template"}, templateSave)
 	ops.Register(ops.Op{Name: "card.template.list", Summary: "List the card templates of a project", Method: "GET", Path: "/projects/{projectId}/card-templates",

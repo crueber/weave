@@ -250,6 +250,8 @@ func (a *App) existingEvents(ctx context.Context, c *listenCfg) ([]Event, error)
 		params := Params{"boardId": b}
 		if !strings.HasPrefix(l, "*") {
 			params["listId"] = l
+			// cards already in the archive or trash list of a board are still "existing" when that list is watched
+			params["includeArchived"] = true
 		}
 		r, err := a.fetchPaged(ctx, op, params, nil, 0, true)
 		if err != nil {

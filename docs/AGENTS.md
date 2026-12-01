@@ -207,6 +207,9 @@ cards not fully in trash, and should be used only when asked (add `--yes` in scr
 durable and reach webhooks, but watchers get no per-card notification. The board gets one activity summary. Hidden boards
 are never named in archive results.
 
+`weave card list --board B` lists the active and closed columns (closed cards included) and leaves the archive and
+trash lists out; `--include-archived` adds them and `--closed false|true|any` filters on the card-level closed flag.
+
 ## 3. Listening
 
 ```sh
@@ -447,7 +450,8 @@ The CLI speaks to these server features; they are part of the op registry (`weav
 `GET /events` (SSE; query `boards`, `lists`, `types`, `since`, `heartbeat`, `agent`; honours `Last-Event-ID`; first frame
 `ready`; `: ping` heartbeats), `card.claim` / `card.release` / `card.renew`, `card.next`
 (`POST /lists/{listId}/next` with JSON `{claim, ttlSeconds, moveTo, note}`), `board.tree`, `card.list` filters
-(`listId`, `labelId`, `memberId`, `claimed`, `q`, `limit`, `cursor`), `list.listeners`, `board.listeners`, `whoami`
+(`listId`, `labelId`, `memberId`, `claimed`, `closed`, `q`, `limit`, `cursor`; `includeArchived` adds the archive
+and trash lists, which are otherwise outside its active/closed default), `list.listeners`, `board.listeners`, `whoami`
 and `agent.*`. Placements: `card.place` (`POST /cards/{id}/placements` `{listId, boardId?, position|afterId|beforeId}`),
 `card.unplace` (`DELETE /cards/{id}/placements/{boardId}`), `card.placements` (`GET /cards/{id}/placements`); `card.move`,
 `card.duplicate`, `card.close` and `card.label.add|remove` take `boardId` to name the placement; card reads take `boardId` as the context

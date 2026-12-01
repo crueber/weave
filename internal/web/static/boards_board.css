@@ -337,12 +337,17 @@ label.chk{flex-direction:row;display:inline-flex;gap:.4rem;align-items:center}
 .bs-link{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;margin-top:var(--space-3);padding-top:var(--space-4);border-top:1px solid var(--border)}.bs-link input{flex:1 1 16rem;font-family:var(--font-mono);font-size:var(--text-sm)}
 .bs-delete{display:flex;flex-direction:column;gap:var(--space-2);max-width:26rem}.bs-delete label{display:flex;flex-direction:column;gap:2px}.bs-delete small{color:var(--muted);font-family:var(--font-mono)}
 .bs-delete button:disabled{opacity:.45;cursor:not-allowed}
+.bs-move-ctl{display:flex;gap:var(--space-2);align-items:center;flex:1 1 20rem;min-width:0;max-width:28rem}
+.bs-proj-combo{flex:1 1 12rem;min-width:0}
+.bs-move-ctl button{flex:none;white-space:nowrap}.bs-move-ctl button:disabled{opacity:.45;cursor:not-allowed}
+.bs-move-pub{margin:var(--space-2) 0 0;padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);background:var(--surface-2);border:1px solid var(--border);color:var(--fg-2)}
 @media(max-width:760px){
   .bs-layout{grid-template-columns:minmax(0,1fr);gap:var(--space-4)}
   .bs-nav{position:sticky;top:var(--topbar-h,56px);z-index:10;flex-direction:row;overflow-x:auto;gap:var(--space-1);padding:var(--space-2) 0;background:var(--bg);scrollbar-width:none;border-bottom:1px solid var(--border)}
   .bs-nav a{white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:var(--radius-sm)}
   .bs-nav a[aria-current]{border-bottom-color:var(--accent)}.bs-nav a.bs-nav-danger{margin-top:0}
   .boards-sec{padding:var(--space-4)}.bs-row{flex-wrap:wrap;gap:var(--space-2)}
+  .bs-move-ctl{flex-wrap:wrap;max-width:none;width:100%}.bs-proj-combo{flex:1 1 100%}
   .bs-label{flex-wrap:wrap}.bs-label>input[name=name]{flex:1 1 9rem;min-width:9rem}.bs-label select{flex:1 1 8rem}
 }
 .boards-tiles{display:flex;flex-wrap:wrap;gap:.6rem}.boards-boardtile{display:inline-flex;align-items:center;gap:.4rem;min-width:11rem;padding:.9rem 1rem;border:1px solid var(--border,#d4d4d8);border-radius:var(--radius-lg,8px);background:var(--surface,#fff);color:var(--fg,#111);text-decoration:none}
