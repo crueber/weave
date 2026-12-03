@@ -28,8 +28,8 @@ func builtinIDs(t *testing.T, e *ops.Env) []string {
 			ids = append(ids, ti.ID)
 		}
 	}
-	if len(ids) != 14 {
-		t.Fatalf("expected 14 built-in templates, got %d", len(ids))
+	if len(ids) != 15 {
+		t.Fatalf("expected 15 built-in templates, got %d", len(ids))
 	}
 	return ids
 }
@@ -136,7 +136,7 @@ func TestTemplateSearchAndCategories(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := names(boards.TemplateListIn{Category: "software"}); got != "Sprint (Scrum),Bug tracker,Software release checklist" {
+	if got := names(boards.TemplateListIn{Category: "software"}); got != "Software Project,Sprint (Scrum),Bug tracker,Software release checklist" {
 		t.Fatalf("software: %s", got)
 	}
 	if got := names(boards.TemplateListIn{Query: "RECIPES"}); got != "Meal planning" {
@@ -157,7 +157,7 @@ func TestHiddenBuiltinTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := call[[]boards.TemplateInfo](t, e, "board.template.list", boards.TemplateListIn{})
-	if len(ids) != 12 {
+	if len(ids) != 13 {
 		t.Fatalf("hidden templates still listed: %d", len(ids))
 	}
 	for _, ti := range ids {
@@ -303,5 +303,85 @@ func TestPublishedTemplateRelativeDueDates(t *testing.T) {
 	prev := call[boards.TemplatePreview](t, e, "board.template.get", boards.TemplateGetIn{TemplateID: b.ID})
 	if len(prev.Cards) != 1 || prev.Cards[0].DueOffsetDays == nil || *prev.Cards[0].DueOffsetDays != 10 {
 		t.Fatalf("preview offset: %+v", prev.Cards)
+	}
+}
+
+func TestBuiltinSoftwareProjectTemplate(t *testing.T) {
+	e := fixture(t)
+	all := call[[]boards.TemplateInfo](t, e, "board.template.list", boards.TemplateListIn{})
+	if len(all) == 0 || all[0].ID != "builtin:software-project" || all[0].Name != "Software Project" {
+		t.Fatalf("expected Software Project first in gallery, got %+v", all[0])
+	}
+	sw := call[[]boards.TemplateInfo](t, e, "board.template.list", boards.TemplateListIn{Category: "software"})
+	if len(sw) == 0 || sw[0].ID != "builtin:software-project" {
+		t.Fatalf("expected Software Project first in software category, got %+v", sw[0])
+	}
+	if all[0].IncludesSampleCards || all[0].SampleCardsDefault {
+		t.Fatalf("Software Project should have no sample cards: %+v", all[0])
+	}
+
+	b := call[boards.Board](t, e, "board.instantiate", boards.InstantiateIn{ProjectID: "p1", TemplateID: "builtin:software-project", Name: "Delivery"})
+	if b.DefaultView != "kanban" || b.CardColorMode != "fill" || !b.ShowCardCounter || b.AlwaysDisplayCardCreator || b.ExpandTaskListsByDefault || b.ShowCardAges || b.HasInbox {
+		t.Fatalf("unexpected board settings: %+v", b)
+	}
+	if b.Color == nil || *b.Color != "#3e63dd" {
+		t.Fatalf("board color = %v, want #3e63dd", b.Color)
+	}
+	if b.BackgroundPattern == nil || *b.BackgroundPattern != "diamonds" {
+		t.Fatalf("backgroundPattern = %v, want diamonds", b.BackgroundPattern)
+	}
+
+	d := call[boards.BoardDetail](t, e, "board.get", boards.BoardGetIn{ID: b.ID})
+	type wantCol struct {
+		name, typ, color, descSub string
+		exclude, collapsed        bool
+		archiveAfter              int
+	}
+	wantCols := []wantCol{
+		{"Frozen", "active", "#3e63dd", "may not be worked on", true, true, 0},
+		{"Backlog", "active", "", "Awaiting prioritization", false, false, 0},
+		{"Ready", "active", "#2f9e6a", "ready to be worked on", false, false, 0},
+		{"In progress", "active", "#3e63dd", "claim is to show who is working on it", false, false, 0},
+		{"Review", "active", "#6a5fd6", "all gates succeed", false, false, 0},
+		{"Done", "closed", "#9a5fd0", "definition of done", false, false, 30},
+	}
+	var gotCols []boards.List
+	for _, l := range d.Lists {
+		if l.Type == "active" || l.Type == "closed" {
+			gotCols = append(gotCols, l)
+		}
+	}
+	if len(gotCols) != len(wantCols) {
+		t.Fatalf("got %d columns, want %d", len(gotCols), len(wantCols))
+	}
+	for i, w := range wantCols {
+		g := gotCols[i]
+		name, color, desc := "", "", ""
+		if g.Name != nil {
+			name = *g.Name
+		}
+		if g.Color != nil {
+			color = *g.Color
+		}
+		if g.Description != nil {
+			desc = *g.Description
+		}
+		arch := 0
+		if g.ArchiveAfter != nil {
+			arch = *g.ArchiveAfter
+		}
+		if name != w.name || g.Type != w.typ || color != w.color || g.ExcludeFromOpen != w.exclude || g.CollapsedByDefault != w.collapsed || arch != w.archiveAfter || !strings.Contains(desc, w.descSub) {
+			t.Errorf("col %d: got {name=%q typ=%q color=%q exclude=%v collapsed=%v arch=%d desc=%q}, want %+v", i, name, g.Type, color, g.ExcludeFromOpen, g.CollapsedByDefault, arch, desc, w)
+		}
+	}
+	wantLabels := [][2]string{{"Feature", "blue"}, {"Bug", "crimson"}, {"Chore", "slate"}, {"Spike", "violet"}}
+	if len(d.Labels) != len(wantLabels) {
+		t.Fatalf("got %d labels, want %d", len(d.Labels), len(wantLabels))
+	}
+	for i, w := range wantLabels {
+		g := d.Labels[i]
+		if g.Name == nil || *g.Name != w[0] || g.Color != w[1] {
+			t.Errorf("label %d: got %+v, want %v", i, g, w)
+		}
 	}
 }

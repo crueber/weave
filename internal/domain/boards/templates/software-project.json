@@ -1,0 +1,112 @@
+{
+ "id": "builtin:software-project",
+ "version": 1,
+ "category": "software",
+ "featured": true,
+ "name": "Software Project",
+ "summary": "Frozen, backlog, ready, in progress, review and auto-archiving done for software delivery.",
+ "audience": "Software teams and solo builders shipping features and fixes",
+ "tags": [
+  "software",
+  "kanban",
+  "backlog",
+  "delivery",
+  "engineering",
+  "bugs"
+ ],
+ "defaultView": "kanban",
+ "order": 1,
+ "includesSampleCards": false,
+ "sampleCardsDefault": false,
+ "board": {
+  "format": "weave-board",
+  "version": 1,
+  "board": {
+   "name": "Software Project",
+   "defaultView": "kanban",
+   "color": "blue",
+   "backgroundPattern": "diamonds",
+   "cardColorMode": "fill",
+   "showCardCounter": true,
+   "alwaysDisplayCardCreator": false,
+   "expandTaskListsByDefault": false,
+   "showCardAges": false,
+   "hasInbox": false
+  },
+  "lists": [
+   {
+    "id": "l1",
+    "name": "Frozen",
+    "type": "active",
+    "position": 32768,
+    "color": "blue",
+    "description": "Cards in this column may not be worked on at this time.",
+    "excludeFromOpen": true,
+    "collapsedByDefault": true
+   },
+   {
+    "id": "l2",
+    "name": "Backlog",
+    "type": "active",
+    "position": 65536,
+    "description": "Cards in this column are of one of these status:\n\n* Awaiting definition\n* Awaiting planning\n* Awaiting prioritization\n\nThe highest value cards should be first.\n\nCards should have a clear outcome and acceptance criteria before moving to Ready."
+   },
+   {
+    "id": "l3",
+    "name": "Ready",
+    "type": "active",
+    "position": 131072,
+    "color": "green",
+    "description": "Cards that are ready to be worked on are in this column."
+   },
+   {
+    "id": "l4",
+    "name": "In progress",
+    "type": "active",
+    "position": 196608,
+    "color": "blue",
+    "description": "Work that is currently in progress. A name assigned on the card is the owner, the claim is to show who is working on it."
+   },
+   {
+    "id": "l5",
+    "name": "Review",
+    "type": "active",
+    "position": 262144,
+    "color": "indigo",
+    "description": "Functionality complete. Waiting for review and testing. Make sure all tests are passing, and that all gates succeed."
+   },
+   {
+    "id": "l6",
+    "name": "Done",
+    "type": "closed",
+    "position": 327680,
+    "color": "violet",
+    "description": "Meets the acceptance criteria and the team's definition of done.",
+    "archiveAfter": 30
+   }
+  ],
+  "labels": [
+   {
+    "id": "b1",
+    "name": "Feature",
+    "color": "blue"
+   },
+   {
+    "id": "b2",
+    "name": "Bug",
+    "color": "crimson"
+   },
+   {
+    "id": "b3",
+    "name": "Chore",
+    "color": "slate"
+   },
+   {
+    "id": "b4",
+    "name": "Spike",
+    "color": "violet"
+   }
+  ],
+  "cards": []
+ }
+}

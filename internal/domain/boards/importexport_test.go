@@ -15,17 +15,23 @@ func TestBoardExcludeFromOpenRoundTrip(t *testing.T) {
 	b := newBoard(t, e, "Counts export")
 	l := addList(t, e, b.ID, "Waiting")
 	yes := true
-	call[boards.List](t, e, "list.update", boards.ListUpdateIn{ID: l.ID, ExcludeFromOpen: &yes})
+	call[boards.List](t, e, "list.update", boards.ListUpdateIn{ID: l.ID, ExcludeFromOpen: &yes, CollapsedByDefault: &yes})
 
 	stream := call[*ops.Stream](t, e, "board.export", boards.ExportIn{ID: b.ID, Format: "json"})
 	if !strings.Contains(string(stream.Data), `"excludeFromOpen": true`) {
 		t.Fatalf("export misses excludeFromOpen: %s", stream.Data)
+	}
+	if !strings.Contains(string(stream.Data), `"collapsedByDefault": true`) {
+		t.Fatalf("export misses collapsedByDefault: %s", stream.Data)
 	}
 	nb := call[boards.Board](t, e, "board.import", boards.ImportIn{ProjectID: b.ProjectID, Format: "planka", Data: string(stream.Data)})
 	for _, got := range call[[]boards.List](t, e, "list.list", boards.ListListIn{BoardID: nb.ID}) {
 		if got.Name != nil && *got.Name == "Waiting" {
 			if !got.ExcludeFromOpen {
 				t.Fatal("import lost excludeFromOpen")
+			}
+			if !got.CollapsedByDefault {
+				t.Fatal("import lost collapsedByDefault")
 			}
 			return
 		}

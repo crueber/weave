@@ -361,3 +361,108 @@ func TestMCPNeverEchoesTheKey(t *testing.T) {
 		t.Errorf("the presented key came back in a result")
 	}
 }
+
+func TestMCPBoardTreeAndSearchFields(t *testing.T) {
+	e := newEnv(t)
+	bd := e.newBoard("TreeFields")
+	e.must(e.admin, "POST", "/lists/"+bd.a+"/cards", map[string]any{"name": "Alpha zebra", "description": "long detail text"})
+	cs := e.mcpSession(e.admin, "")
+
+	// 1. Bare card fields on weave_board_tree keep the board/list skeleton and project each card (never {}).
+	got, isErr, _ := callTool(t, cs, "weave_board_tree", map[string]any{"id": bd.id, "fields": []any{"name"}})
+	if isErr {
+		t.Fatalf("board_tree fields=[name]: %v", got)
+	}
+	item, ok := got["item"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected item map, got %v", got)
+	}
+	bObj, _ := item["board"].(map[string]any)
+	if bObj["id"] != bd.id || bObj["name"] != "TreeFields" || bObj["defaultView"] != nil {
+		t.Fatalf("unexpected projected board: %v", bObj)
+	}
+	lists, _ := item["lists"].([]any)
+	if len(lists) == 0 {
+		t.Fatalf("expected non-empty lists, got %v", item)
+	}
+	l0 := lists[0].(map[string]any)
+	if l0["id"] == nil || l0["name"] == nil || l0["type"] == nil {
+		t.Fatalf("list missing skeleton keys: %v", l0)
+	}
+	cards, _ := l0["cards"].([]any)
+	if len(cards) != 1 {
+		t.Fatalf("expected 1 card in first list, got %v", cards)
+	}
+	c0 := cards[0].(map[string]any)
+	if c0["id"] == nil || c0["name"] != "Alpha zebra" || c0["description"] != nil {
+		t.Fatalf("unexpected projected card: %v", c0)
+	}
+
+	// 2. Dotted board.<k> and lists.<k> keep those extra fields alongside card fields.
+	got, isErr, _ = callTool(t, cs, "weave_board_tree", map[string]any{"id": bd.id, "fields": []any{"board.defaultView", "lists.position", "name"}})
+	if isErr {
+		t.Fatalf("board_tree dotted fields: %v", got)
+	}
+	item = got["item"].(map[string]any)
+	if item["board"].(map[string]any)["defaultView"] == nil {
+		t.Fatalf("expected board.defaultView: %v", item["board"])
+	}
+	if item["lists"].([]any)[0].(map[string]any)["position"] == nil {
+		t.Fatalf("expected lists.position: %v", item["lists"])
+	}
+
+	// 3. Top-level slice fields=["board"] or ["lists"] slices the tree at top level.
+	got, isErr, _ = callTool(t, cs, "weave_board_tree", map[string]any{"id": bd.id, "fields": []any{"board"}})
+	if isErr {
+		t.Fatalf("board_tree fields=[board]: %v", got)
+	}
+	item = got["item"].(map[string]any)
+	if item["board"] == nil || item["lists"] != nil {
+		t.Fatalf("expected only board key: %v", item)
+	}
+	got, isErr, _ = callTool(t, cs, "weave_board_tree", map[string]any{"id": bd.id, "fields": []any{"lists"}})
+	if isErr {
+		t.Fatalf("board_tree fields=[lists]: %v", got)
+	}
+	item = got["item"].(map[string]any)
+	if item["lists"] == nil || item["board"] != nil {
+		t.Fatalf("expected only lists key: %v", item)
+	}
+
+	// 4. weave_search_query documents title (not name) and projects hit keys cleanly.
+	sq, isErr, _ := callTool(t, cs, "weave_search_query", map[string]any{"q": "zebra", "fields": []any{"kind", "title"}})
+	if isErr {
+		t.Fatalf("search_query: %v", sq)
+	}
+	hits, _ := sq["item"].(map[string]any)["items"].([]any)
+	if len(hits) != 1 {
+		t.Fatalf("expected 1 search hit, got %v", sq)
+	}
+	h0 := hits[0].(map[string]any)
+	if h0["id"] == nil || h0["kind"] != "card" || h0["title"] != "Alpha zebra" || h0["url"] != nil {
+		t.Fatalf("unexpected projected search hit: %v", h0)
+	}
+}
+
+func TestMCPLabelGuidance(t *testing.T) {
+	e := newEnv(t)
+	cs := e.mcpSession(e.admin, "toolsets=all")
+	initRes := cs.InitializeResult()
+	if initRes == nil || !strings.Contains(initRes.Instructions, "explicitly asked") || !strings.Contains(initRes.Instructions, "labels are to be applied") {
+		t.Fatalf("server MCP instructions missing label guidance: %+v", initRes)
+	}
+	tl, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]*sdk.Tool{}
+	for _, tool := range tl.Tools {
+		byName[tool.Name] = tool
+	}
+	for _, name := range []string{"weave_label_create", "weave_label_list", "weave_card_label_add"} {
+		tool := byName[name]
+		if tool == nil || !strings.Contains(tool.Description, "explicitly asked") {
+			t.Errorf("%s description missing label creation guidance: %v", name, tool)
+		}
+	}
+}

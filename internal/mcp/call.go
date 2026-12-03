@@ -200,7 +200,7 @@ func (c *caller) exec(ctx context.Context, info *opInfo, args map[string]any) *s
 		body = spec.CapItems(body)
 	}
 	if len(fields) > 0 {
-		body = pickFields(body, fields)
+		body = pickFields(o.Name, body, fields)
 	}
 	if up != nil {
 		if m, ok := body.(map[string]any); ok {
@@ -233,23 +233,24 @@ func toAny(v any) any {
 }
 
 // pickFields keeps only the named top-level keys (and id) of each item.
-func pickFields(body any, fields []string) any {
+// For board.tree ({board, lists:[{..., cards:[...]}]}), bare field names project each card while
+// keeping the board/list skeleton (id, name), dotted board.<k>/lists.<k>/cards.<k> project those
+// levels, and pure ["board"]/["lists"] slice the top-level keys.
+func pickFields(opName string, body any, fields []string) any {
+	if opName == "board.tree" {
+		if m, ok := body.(map[string]any); ok {
+			if tree, ok := m["item"].(map[string]any); ok {
+				m["item"] = pickBoardTree(tree, fields)
+				return m
+			}
+		}
+	}
 	keep := map[string]bool{"id": true}
 	for _, f := range fields {
 		keep[f] = true
 	}
 	pick := func(x any) any {
-		m, ok := x.(map[string]any)
-		if !ok {
-			return x
-		}
-		out := map[string]any{}
-		for k, v := range m {
-			if keep[k] {
-				out[k] = v
-			}
-		}
-		return out
+		return pickMap(x, keep)
 	}
 	m, ok := body.(map[string]any)
 	if !ok {
@@ -273,6 +274,106 @@ func pickFields(body any, fields []string) any {
 		}
 	}
 	return m
+}
+
+func pickMap(x any, keep map[string]bool) any {
+	m, ok := x.(map[string]any)
+	if !ok {
+		return x
+	}
+	out := map[string]any{}
+	for k, v := range m {
+		if keep[k] {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func pickBoardTree(tree map[string]any, fields []string) map[string]any {
+	boardKeep := map[string]bool{"id": true, "name": true}
+	listKeep := map[string]bool{"id": true, "name": true, "type": true, "cards": true}
+	cardKeep := map[string]bool{"id": true}
+	fullBoard, fullLists, projected := false, false, false
+	for _, raw := range fields {
+		f := strings.TrimPrefix(strings.TrimSpace(raw), ".")
+		switch {
+		case f == "":
+		case f == "board":
+			fullBoard = true
+		case f == "lists":
+			fullLists = true
+		case strings.HasPrefix(f, "board."):
+			if k := strings.TrimPrefix(f, "board."); k != "" {
+				boardKeep[k] = true
+				projected = true
+			}
+		case strings.HasPrefix(f, "lists.cards."):
+			if k := strings.TrimPrefix(f, "lists.cards."); k != "" {
+				cardKeep[k] = true
+				projected = true
+			}
+		case strings.HasPrefix(f, "lists."):
+			if k := strings.TrimPrefix(f, "lists."); k != "" {
+				listKeep[k] = true
+				projected = true
+			}
+		case strings.HasPrefix(f, "cards."):
+			if k := strings.TrimPrefix(f, "cards."); k != "" {
+				cardKeep[k] = true
+				projected = true
+			}
+		default:
+			cardKeep[f] = true
+			projected = true
+		}
+	}
+	out := map[string]any{}
+	if !projected && (fullBoard || fullLists) {
+		if fullBoard {
+			if b, ok := tree["board"]; ok {
+				out["board"] = b
+			}
+		}
+		if fullLists {
+			if ls, ok := tree["lists"]; ok {
+				out["lists"] = ls
+			}
+		}
+		return out
+	}
+	if b, ok := tree["board"]; ok {
+		if fullBoard {
+			out["board"] = b
+		} else {
+			out["board"] = pickMap(b, boardKeep)
+		}
+	}
+	if ls, ok := tree["lists"].([]any); ok {
+		if fullLists {
+			out["lists"] = ls
+		} else {
+			pickedLists := make([]any, 0, len(ls))
+			for _, item := range ls {
+				lm, ok := item.(map[string]any)
+				if !ok {
+					pickedLists = append(pickedLists, item)
+					continue
+				}
+				pl := pickMap(lm, listKeep).(map[string]any)
+				if cards, ok := lm["cards"].([]any); ok {
+					pc := make([]any, 0, len(cards))
+					for _, c := range cards {
+						pc = append(pc, pickMap(c, cardKeep))
+					}
+					pl["cards"] = pc
+				}
+				pickedLists = append(pickedLists, pl)
+			}
+			out["lists"] = pickedLists
+		}
+	}
+	return out
 }
 
 type upload struct {

@@ -1568,7 +1568,7 @@
     "in": "body",
     "type": "bool",
     "required": false,
-    "desc": "also apply the template's board settings: colour, card colouring, card counter, card ages, task lists, card creator, inbox, default view (default false; the agent prompt is never applied)"
+    "desc": "also apply the template's board settings: colour, background pattern, card colouring, card counter, card ages, task lists, card creator, inbox, default view (default false; the agent prompt is never applied)"
    },
    {
     "name": "includeSampleCards",
@@ -5528,6 +5528,13 @@
     "desc": "exclude this column's cards from open counts on the board and project pages (they still count as total and are not closed; a card with a live claim always counts as open)"
    },
    {
+    "name": "collapsedByDefault",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "collapse this column by default on the board view (each browser can still expand or collapse it independently)"
+   },
+   {
     "name": "confirmArchive",
     "in": "body",
     "type": "bool",
@@ -6695,7 +6702,7 @@
  {
   "name": "search.query",
   "tag": "search",
-  "summary": "Global full-text search over cards, comments, boards and projects the caller can see",
+  "summary": "Global full-text search over cards, comments, boards and projects the caller can see (hits carry kind, id, title, snippetHtml, url, boardId, boardName, projectId, projectName, cardId)",
   "method": "GET",
   "path": "/search",
   "auth": "user",

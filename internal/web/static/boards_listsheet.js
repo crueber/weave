@@ -252,6 +252,18 @@
       closePops();
       var sm3 = q('details[data-pop=exclude]>summary'); if (sm3) sm3.focus({preventScroll: true});
       if (window.Boards && window.Boards.refresh) window.Boards.refresh(true);
+    } else if (kind === 'collapse') {
+      var cd = el.dataset.collapseDef === '1';
+      s.querySelectorAll('[data-ls-collapse-val]').forEach(function (n) { n.textContent = cd ? 'Collapsed' : 'Expanded'; });
+      s.querySelectorAll('[data-collapse-def]').forEach(function (f) {
+        var on = f.dataset.collapseDef === (cd ? '1' : '0'), b = f.querySelector('button');
+        if (!b) return;
+        b.classList.toggle('is-on', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
+        var t = b.querySelector('.cm-tick'); if (t) t.textContent = on ? '✓' : '';
+      });
+      closePops();
+      var sm4 = q('details[data-pop=collapse]>summary'); if (sm4) sm4.focus({preventScroll: true});
+      if (window.Boards && window.Boards.refresh) window.Boards.refresh(true);
     } else if (kind === 'wip') {
       var wi = s.querySelector('[data-ls-wip-input]'), n = el.hasAttribute('data-ls-wip-clear') ? 0 : parseInt(wi.value, 10);
       s.dataset.wip = n > 0 ? n : 0; renderChips();

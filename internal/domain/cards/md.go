@@ -85,9 +85,112 @@ func renderListItem(text string) string {
 	return "<li>" + inline(text)
 }
 
+// splitTableRow splits a GFM pipe-table row into trimmed cells.
+// Unescaped '|' outside paired inline-code backticks separates cells; '\|' yields a literal '|'.
+// Returns (cells, true) when the line contains at least one separating/bounding pipe.
+func splitTableRow(line string) ([]string, bool) {
+	s := strings.TrimSpace(line)
+	if len(s) < 2 || !strings.ContainsRune(s, '|') {
+		return nil, false
+	}
+	var parts []string
+	var cur strings.Builder
+	hasPipe := false
+	lastWasPipe := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '`' {
+			if end := strings.IndexByte(s[i+1:], '`'); end >= 0 {
+				span := s[i : i+1+end+1]
+				cur.WriteString(strings.ReplaceAll(span, `\|`, `|`))
+				i += end + 1
+				lastWasPipe = false
+				continue
+			}
+		}
+		if c == '\\' && i+1 < len(s) && s[i+1] == '|' {
+			cur.WriteByte('|')
+			i++
+			lastWasPipe = false
+			continue
+		}
+		if c == '|' {
+			hasPipe = true
+			lastWasPipe = true
+			parts = append(parts, strings.TrimSpace(cur.String()))
+			cur.Reset()
+			continue
+		}
+		lastWasPipe = false
+		cur.WriteByte(c)
+	}
+	if !hasPipe {
+		return nil, false
+	}
+	parts = append(parts, strings.TrimSpace(cur.String()))
+	if s[0] == '|' && len(parts) > 0 && parts[0] == "" {
+		parts = parts[1:]
+	}
+	if lastWasPipe && len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if len(parts) == 0 {
+		return nil, false
+	}
+	return parts, true
+}
+
+// parseTableDelim validates a GFM table delimiter row (e.g. "| --- | :---: | ---: |")
+// and returns per-column alignment codes ("" | "c" | "r").
+func parseTableDelim(line string) ([]string, bool) {
+	cells, ok := splitTableRow(line)
+	if !ok {
+		return nil, false
+	}
+	aligns := make([]string, len(cells))
+	for i, c := range cells {
+		if c == "" {
+			return nil, false
+		}
+		left := c[0] == ':'
+		if left {
+			c = c[1:]
+		}
+		right := len(c) > 0 && c[len(c)-1] == ':'
+		if right {
+			c = c[:len(c)-1]
+		}
+		if len(c) == 0 {
+			return nil, false
+		}
+		for j := 0; j < len(c); j++ {
+			if c[j] != '-' {
+				return nil, false
+			}
+		}
+		switch {
+		case left && right:
+			aligns[i] = "c"
+		case right:
+			aligns[i] = "r"
+		}
+	}
+	return aligns, true
+}
+
+func tableAlignAttr(align string) string {
+	switch align {
+	case "c":
+		return ` class="cards-ta-c"`
+	case "r":
+		return ` class="cards-ta-r"`
+	}
+	return ""
+}
+
 // RenderMarkdown renders the markdown-lite subset used by card descriptions:
 // headings, bold, italic, strike, inline code, fenced code, links (http/https/mailto),
-// bullet/numbered/task lists (including loose lists and nested sub-lists) and quotes.
+// bullet/numbered/task lists (including loose lists and nested sub-lists), tables and quotes.
 // Input is HTML-escaped first, so the output is safe.
 func RenderMarkdown(src string) template.HTML {
 	var b strings.Builder
@@ -242,6 +345,53 @@ func RenderMarkdown(src string) template.HTML {
 			closeSubList()
 			b.WriteString("<br>" + inline(strings.TrimSpace(ln)))
 			continue
+		}
+		// GFM pipe table: header row followed by a matching delimiter row.
+		if i+1 < len(lines) {
+			if hdr, ok := splitTableRow(ln); ok {
+				if aligns, ok := parseTableDelim(lines[i+1]); ok && len(hdr) == len(aligns) {
+					flushPara()
+					closeList()
+					b.WriteString(`<div class="cards-md-table"><table><thead><tr>`)
+					for col, h := range hdr {
+						b.WriteString("<th" + tableAlignAttr(aligns[col]) + ">" + inline(h) + "</th>")
+					}
+					b.WriteString("</tr></thead>")
+					i += 2
+					bodyOpen := false
+					for ; i < len(lines); i++ {
+						r := lines[i]
+						tr := strings.TrimSpace(r)
+						if tr == "" || strings.HasPrefix(tr, "```") || strings.HasPrefix(r, ">") ||
+							reHead.MatchString(r) || reUL.MatchString(r) || reOL.MatchString(r) {
+							break
+						}
+						cells, ok := splitTableRow(r)
+						if !ok {
+							break
+						}
+						if !bodyOpen {
+							b.WriteString("<tbody>")
+							bodyOpen = true
+						}
+						b.WriteString("<tr>")
+						for col := range aligns {
+							cell := ""
+							if col < len(cells) {
+								cell = inline(cells[col])
+							}
+							b.WriteString("<td" + tableAlignAttr(aligns[col]) + ">" + cell + "</td>")
+						}
+						b.WriteString("</tr>")
+					}
+					if bodyOpen {
+						b.WriteString("</tbody>")
+					}
+					b.WriteString("</table></div>")
+					i--
+					continue
+				}
+			}
 		}
 		closeList()
 		para = append(para, inline(ln))

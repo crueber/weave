@@ -1,1 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#3e4fd6"/><path d="M7 10l4.5 12L16 13l4.5 9L25 10" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="54" fill="#243647"/>
+  <g fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="round" stroke-linejoin="miter" stroke-miterlimit="3.5">
+    <path d="M128.0 138.0 C112.0 174.0 92.0 198.0 62.0 196.0 C46.0 156.0 38.0 104.0 40.0 52.0 C76.0 52.0 100.0 86.0 128.0 86.0 C156.0 86.0 180.0 52.0 216.0 52.0 C218.0 104.0 210.0 156.0 194.0 196.0 C164.0 198.0 144.0 174.0 128.0 138.0 Z"/>
+    <path d="M128.0 42.0 C170.0 58.0 186.0 106.0 174.0 152.0 C164.0 182.0 146.0 200.0 128.0 214.0 C110.0 200.0 92.0 182.0 82.0 152.0 C70.0 106.0 86.0 58.0 128.0 42.0 Z"/>
+  </g>
+  <path d="M113.6 201.6 C103.0 191.4 93.2 179.0 86.0 162.5" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M108.7 171.7 C101.5 181.1 93.5 188.1 84.4 192.1" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+  <path d="M113.4 165.2 C103.2 180.5 91.3 191.1 76.8 194.7" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M170.0 162.5 C162.8 179.0 153.0 191.4 142.4 201.6" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M171.6 192.1 C162.5 188.1 154.5 181.1 147.3 171.7" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+  <path d="M179.2 194.7 C164.7 191.1 152.8 180.5 142.6 165.2" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M70.9 60.0 C86.0 67.3 99.3 77.9 113.0 83.0" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M84.6 86.2 C88.5 76.1 94.2 66.9 101.6 59.3" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+  <path d="M82.0 93.8 C86.6 78.0 95.1 64.1 107.4 53.9" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M143.0 83.0 C156.7 77.9 170.0 67.3 185.1 60.0" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M154.4 59.3 C161.8 66.9 167.5 76.1 171.4 86.2" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+  <path d="M148.6 53.9 C160.9 64.1 169.4 78.0 174.0 93.8" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+</svg>

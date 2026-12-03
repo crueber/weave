@@ -66,6 +66,7 @@ type manifest struct {
 	ID                  string    `json:"id"`
 	Version             int       `json:"version"`
 	Category            string    `json:"category"`
+	Featured            bool      `json:"featured,omitempty"` // sorts before all non-featured templates in the gallery
 	Name                string    `json:"name"`
 	Summary             string    `json:"summary"`
 	Audience            string    `json:"audience"`
@@ -111,11 +112,14 @@ func loadBuiltins() []builtin {
 	return builtinList
 }
 
-// sortKey orders the gallery: category rail order, then the manifest's own order.
+// sortKey orders the gallery: featured templates first, then category rail order, then the manifest's own order.
 func (m manifest) sortKey() string {
+	if m.Featured {
+		return fmt.Sprintf("0:%04d:%s", m.Order, m.ID)
+	}
 	for i, c := range templateCategories {
 		if c.ID == m.Category {
-			return fmt.Sprintf("%d:%04d:%s", i, m.Order, m.ID)
+			return fmt.Sprintf("%d:%04d:%s", i+1, m.Order, m.ID)
 		}
 	}
 	return "9:" + m.ID
@@ -183,12 +187,14 @@ func hiddenTemplates(e *ops.Env) map[string]bool {
 
 // TemplateColumn is one column of a template; the description is only filled in by board.template.get.
 type TemplateColumn struct {
-	Name         string `json:"name"`
-	Color        string `json:"color,omitempty"`
-	WIPLimit     int    `json:"wipLimit,omitempty"`
-	ArchiveAfter int    `json:"archiveAfter,omitempty" desc:"auto-archive: the column keeps the newest N cards"`
-	Closed       bool   `json:"closed,omitempty"`
-	Description  string `json:"description,omitempty"`
+	Name               string `json:"name"`
+	Color              string `json:"color,omitempty"`
+	WIPLimit           int    `json:"wipLimit,omitempty"`
+	ArchiveAfter       int    `json:"archiveAfter,omitempty" desc:"auto-archive: the column keeps the newest N cards"`
+	Closed             bool   `json:"closed,omitempty"`
+	ExcludeFromOpen    bool   `json:"excludeFromOpen,omitempty" desc:"cards here are excluded from open counts"`
+	CollapsedByDefault bool   `json:"collapsedByDefault,omitempty" desc:"column starts collapsed on the board view"`
+	Description        string `json:"description,omitempty"`
 }
 
 // TemplateInfo is one gallery row (board.template.list).
@@ -340,7 +346,7 @@ func columnsOf(ib impBoard, withDesc bool) []TemplateColumn {
 		if l.Type == "archive" || l.Type == "trash" {
 			continue
 		}
-		c := TemplateColumn{Name: l.Name, Color: l.Color, Closed: l.Type == "closed"}
+		c := TemplateColumn{Name: l.Name, Color: l.Color, Closed: l.Type == "closed", ExcludeFromOpen: l.ExcludeFromOpen, CollapsedByDefault: l.CollapsedByDefault}
 		if v := importWIP(l.WIP); v != nil {
 			c.WIPLimit = v.(int)
 		}
@@ -548,7 +554,7 @@ func listPublishedTemplates(e *ops.Env, projectID, query string) ([]TemplateInfo
 		return nil, nil
 	}
 	inClause := "?" + strings.Repeat(",?", len(visArgs)-1)
-	lrows, err := e.DB.QueryContext(e.Ctx, `SELECT board_id,COALESCE(name,''),COALESCE(color,''),COALESCE(wip_limit,0),COALESCE(archive_after,0),type
+	lrows, err := e.DB.QueryContext(e.Ctx, `SELECT board_id,COALESCE(name,''),COALESCE(color,''),COALESCE(wip_limit,0),COALESCE(archive_after,0),COALESCE(exclude_from_open,0),COALESCE(collapsed_by_default,0),type
 		FROM lists WHERE board_id IN (`+inClause+`) AND type IN ('active','closed') ORDER BY board_id, position, id`, visArgs...)
 	if err != nil {
 		return nil, err
@@ -556,7 +562,7 @@ func listPublishedTemplates(e *ops.Env, projectID, query string) ([]TemplateInfo
 	for lrows.Next() {
 		var bid, typ string
 		var col TemplateColumn
-		if err := lrows.Scan(&bid, &col.Name, &col.Color, &col.WIPLimit, &col.ArchiveAfter, &typ); err != nil {
+		if err := lrows.Scan(&bid, &col.Name, &col.Color, &col.WIPLimit, &col.ArchiveAfter, &col.ExcludeFromOpen, &col.CollapsedByDefault, &typ); err != nil {
 			lrows.Close()
 			return nil, err
 		}

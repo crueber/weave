@@ -20,7 +20,7 @@
 {{if and (not .Columns) (not .CanEdit)}}<p class="boards-empty">This board has no lists yet.</p>{{end}}
 </div>{{end}}
 
-{{define "boards_col"}}{{$c := .C}}{{$p := .P}}{{$name := deref $c.List.Name}}<section class="boards-col" id="col-{{$c.List.ID}}" data-id="{{$c.List.ID}}" data-list-type="{{$c.List.Type}}" role="listitem" aria-label="List {{$name}}"{{boardsListAttr $c.List.Color}}{{if eq $p.Board.CardColorMode "fill"}} data-card-mode="fill"{{end}}>
+{{define "boards_col"}}{{$c := .C}}{{$p := .P}}{{$name := deref $c.List.Name}}<section class="boards-col" id="col-{{$c.List.ID}}" data-id="{{$c.List.ID}}" data-list-type="{{$c.List.Type}}"{{if $c.List.CollapsedByDefault}} data-collapsed-default="1"{{end}} role="listitem" aria-label="List {{$name}}"{{boardsListAttr $c.List.Color}}{{if eq $p.Board.CardColorMode "fill"}} data-card-mode="fill"{{end}}>
   <header class="boards-col-head" style="--list-accent:{{boardsColor $c.List.Color}}"{{if $p.CanEdit}} data-drag-handle="list" title="Drag to reorder lists"{{end}}>
     <button type="button" class="boards-iconbtn boards-col-collapse" data-collapse aria-expanded="true" aria-label="Collapse list {{$name}}"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button>
     <h2 class="boards-col-title"{{if $p.CanEdit}} data-rename="{{$c.List.ID}}" tabindex="0" title="Click to rename"{{end}}>{{$name}}</h2>

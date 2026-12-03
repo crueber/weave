@@ -55,17 +55,29 @@
   };
   B.process = function (el) { if (window.htmx && el) htmx.process(el); };
 
-  // ---- collapse state (per browser) ----
+  // ---- collapse state (per browser; falls back to the column's data-collapsed-default) ----
   var collapsed = W.ls.getJSON('weave.boards.collapsed') || {};
+  function isColCollapsed(col) {
+    var id = col.dataset.id;
+    if (Object.prototype.hasOwnProperty.call(collapsed, id)) return !!collapsed[id];
+    return col.dataset.collapsedDefault === '1';
+  }
   B.setCollapsed = function (col, on) {
     col.classList.toggle('is-collapsed', on);
     var b = col.querySelector('[data-collapse]'); if (b) { b.setAttribute('aria-expanded', on ? 'false' : 'true'); b.setAttribute('aria-label', (on ? 'Expand' : 'Collapse') + ' list'); }
-    if (on) collapsed[col.dataset.id] = 1; else delete collapsed[col.dataset.id];
+    var def = col.dataset.collapsedDefault === '1';
+    if (on === def) delete collapsed[col.dataset.id];
+    else collapsed[col.dataset.id] = on ? 1 : 0;
     W.ls.setJSON('weave.boards.collapsed', collapsed);
   };
   B.initCol = function (col) {
-    if (collapsed[col.dataset.id]) col.classList.add('is-collapsed');
-    var b = col.querySelector('[data-collapse]'); if (b && collapsed[col.dataset.id]) b.setAttribute('aria-expanded', 'false');
+    var on = isColCollapsed(col);
+    col.classList.toggle('is-collapsed', on);
+    var b = col.querySelector('[data-collapse]');
+    if (b) {
+      b.setAttribute('aria-expanded', on ? 'false' : 'true');
+      if (on) b.setAttribute('aria-label', 'Expand list');
+    }
     col.__sig = col.__sig || null;
   };
   B.recount = function (col) {

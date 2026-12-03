@@ -25,6 +25,15 @@ button.cards-label:hover{filter:brightness(.94)}
 .cards-md pre code{padding:0;background:none}
 .cards-md blockquote{margin:var(--space-2) 0;padding-left:var(--space-3);border-left:3px solid var(--border-strong);color:var(--fg-2)}
 .cards-md a{color:var(--accent)}
+.cards-md-table{overflow-x:auto;max-width:100%;margin:var(--space-2) 0;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface)}
+.cards-md table{width:100%;border-collapse:collapse;font-size:var(--text-sm);line-height:1.5;text-align:left}
+.cards-md th,.cards-md td{padding:.45rem .65rem;border-bottom:1px solid var(--border);border-right:1px solid var(--border);vertical-align:top;overflow-wrap:break-word;word-break:normal}
+.cards-md th:last-child,.cards-md td:last-child{border-right:0}
+.cards-md tbody tr:last-child td,.cards-md thead:last-child tr:last-child th{border-bottom:0}
+.cards-md thead th{background:var(--surface-2);color:var(--fg);font-weight:600;border-bottom:2px solid var(--border)}
+.cards-md tbody tr:nth-child(even) td{background:var(--surface-2)}
+.cards-md .cards-ta-c{text-align:center}
+.cards-md .cards-ta-r{text-align:right}
 .cards-task{list-style:none;margin-left:-1rem}
 .cards-locked,.cards-editing{background:var(--warning-soft);color:var(--warning);border:1px solid var(--warning);border-radius:var(--radius-sm);padding:var(--space-2) var(--space-3);margin:var(--space-2) 0}
 .cards-skel{display:flex;flex-direction:column;gap:.55rem;padding:.4rem 0}

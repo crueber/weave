@@ -315,7 +315,7 @@ func IndexCard(e *ops.Env, cardID string) error {
 }
 
 func init() {
-	ops.Register(ops.Op{Name: "search.query", Summary: "Global full-text search over cards, comments, boards and projects the caller can see", Method: "GET", Path: "/search", UI: "GET /search"},
+	ops.Register(ops.Op{Name: "search.query", Summary: "Global full-text search over cards, comments, boards and projects the caller can see (hits carry kind, id, title, snippetHtml, url, boardId, boardName, projectId, projectName, cardId)", Method: "GET", Path: "/search", UI: "GET /search"},
 		func(e *ops.Env, in SearchIn) (SearchOut, error) { return Search(e, in) })
 	ops.Register(ops.Op{Name: "search.reindex", Summary: "Rebuild the search index from scratch (admin)", Method: "POST", Path: "/search/reindex", Auth: ops.AuthAdmin, UI: "POST /ui/admin/search/reindex"},
 		func(e *ops.Env, _ NoInput) (ReindexOut, error) {

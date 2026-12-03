@@ -40,7 +40,7 @@ Named tools for daily agent work (all others are reachable through `weave_ops` +
 | `weave_card_claim` | `card.claim` | Claim a card with a lease (409 when someone else holds an unexpired claim); optionally move it |
 | `weave_card_renew` | `card.renew` | Extend your claim lease |
 | `weave_card_release` | `card.release` | Release your claim on a card (managers may release anyone's); optionally move it |
-| `weave_search_query` | `search.query` | Global full-text search over cards, comments, boards and projects the caller can see |
+| `weave_search_query` | `search.query` | Global full-text search over cards, comments, boards and projects the caller can see (hits carry kind, id, title, snippetHtml, url, boardId, boardName, projectId, projectName, cardId) |
 | `weave_tasklist_create` | `tasklist.create` | Add a task list to a card |
 | `weave_task_create` | `task.create` | Add a task (optionally linked to another card) to a task list |
 | `weave_task_update` | `task.update` | Edit, complete, assign, link, move or reorder a task |
@@ -68,6 +68,7 @@ Named tools for daily agent work (all others are reachable through `weave_ops` +
 - Results are capped (64 KiB, `WEAVE_MCP_MAX_RESULT`); a cut result says so and how to narrow it. List ops default to
   `limit: 50`. Card descriptions are cut at 2000 characters unless you pass `full: true`.
 - Admin-only ops are hidden from non-admin keys (the server enforces it anyway).
+- **Labels**: apply pre-existing board/project labels (`weave_label_list` + `weave_card_label_add` or `labelIds` on `weave_card_create`). Creating/adding new labels (`label.create`) must be explicitly asked for, never done as part of working on a task or card.
 
 ## Uploads and downloads
 

@@ -76,8 +76,7 @@ kbd{font-size:.8em;border:1px solid var(--border-strong);border-bottom-width:2px
 .top-in{display:flex;align-items:center;gap:var(--space-5);height:var(--top-h)}
 .brand{display:flex;align-items:center;gap:var(--space-2);text-decoration:none;color:var(--fg);font:700 1.125rem/1 var(--font-display)}
 .brand:hover{color:var(--fg)}
-.brand-mark{width:30px;height:30px;flex:none;border-radius:8px;display:grid;place-items:center;color:var(--accent-fg);background:var(--accent)}
-.brand-mark svg{width:18px;height:18px}
+.brand-mark{width:30px;height:30px;flex:none;border-radius:7px;display:block}
 .nav{display:flex;gap:var(--space-5)}
 .nav a{color:var(--fg-2);text-decoration:none;font-size:var(--text-md);font-weight:500}
 .nav a:hover{color:var(--fg)}
@@ -106,6 +105,7 @@ html:not(.js) .theme{display:none}
 
 /* ---- hero ---- */
 .hero{padding:var(--space-8) 0 var(--space-7);text-align:center}
+.hero-icon{width:72px;height:72px;margin:0 auto var(--space-4);display:block;border-radius:16px}
 .eyebrow{font-size:var(--text-sm);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--space-3)}
 .hero h1{font-size:clamp(2rem,5.2vw,3.5rem);max-width:19ch;margin:0 auto}
 .lede{font-size:clamp(1.0625rem,2vw,1.25rem);color:var(--fg-2);max-width:40rem;margin:var(--space-5) auto 0}

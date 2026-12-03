@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="docs/icon.svg" alt="Weave" width="96" height="96">
+</p>
 <h1 align="center">Weave</h1>
 <p align="center"><b>The project management board your whole team can work, including the agents.</b></p>
 <p align="center">Self-hosted. One small server. A calm, fast board for people, and a first-class CLI for AI agents.</p>

@@ -597,7 +597,7 @@ Apply a built-in or published template to an existing board (board manager): add
 | `--templateId` | body | string | yes | builtin:<slug> or the id of a published template board (see board.template.list) |
 | `--dryRun` | body | bool |  | preview only: return exactly what would change and write nothing |
 | `--confirm` | body | bool |  | must be true to apply (not needed for dryRun). Every card moves; there is no automatic undo, so export the board first (board.export) |
-| `--applySettings` | body | bool |  | also apply the template's board settings: colour, card colouring, card counter, card ages, task lists, card creator, inbox, default view (default false; the agent prompt is never applied) |
+| `--applySettings` | body | bool |  | also apply the template's board settings: colour, background pattern, card colouring, card counter, card ages, task lists, card creator, inbox, default view (default false; the agent prompt is never applied) |
 | `--includeSampleCards` | body | bool |  | also add the template's sample cards to its columns (default false) |
 | `--removeOldColumns` | body | bool |  | remove the board's old columns once their cards have moved (default true: they are empty by then; their WIP/auto-close/auto-archive settings and column watches go with them). false keeps them, emptied, to the right |
 
@@ -1994,6 +1994,7 @@ Rename / recolour a list, set its description (brief for agents), soft WIP limit
 | `--position` | body | number |  |  |
 | `--archiveAfter` | body | number |  | auto-archive (1-10000): the column keeps at most this many cards; whenever more land here, the ones that have been in it longest (oldest list change first) go to the board's archive, where card.restore brings them back; cards with a live claim and, for now, cards with a recurrence rule are skipped (they still count); 0 turns it off. Setting or lowering it applies at once to the cards already here: when that would archive cards, confirmArchive=true is required (409 conflict with the count otherwise; list.archivePreview counts them) |
 | `--excludeFromOpen` | body | bool |  | exclude this column's cards from open counts on the board and project pages (they still count as total and are not closed; a card with a live claim always counts as open) |
+| `--collapsedByDefault` | body | bool |  | collapse this column by default on the board view (each browser can still expand or collapse it independently) |
 | `--confirmArchive` | body | bool |  | with archiveAfter: confirm that the cards over the new limit are archived right now |
 | `--existingCards` | body | string |  | when type changes: flip (default) = also close the open cards already in the column (switching to closed) or re-open its closed cards (switching to active); keep = leave them as they are, the setting applies only to cards that land from now on |
 
@@ -2450,7 +2451,7 @@ Update a project (name, description, hidden, labels toggle, who may create board
 
 ### `weave search query`
 
-Global full-text search over cards, comments, boards and projects the caller can see  
+Global full-text search over cards, comments, boards and projects the caller can see (hits carry kind, id, title, snippetHtml, url, boardId, boardName, projectId, projectName, cardId)  
 `GET /search` (auth: user)
 
 | flag | in | type | required | description |

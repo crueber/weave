@@ -752,3 +752,12 @@ func TestMCPPrintConfigHasNoToken(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPStdioLabelGuidance(t *testing.T) {
+	f := newFake(t)
+	e := newMCPEnv(t, f, mcpConfig{})
+	initRes := e.cs.InitializeResult()
+	if initRes == nil || !strings.Contains(initRes.Instructions, "explicitly asked") || !strings.Contains(initRes.Instructions, "labels are to be applied") {
+		t.Fatalf("stdio MCP instructions missing label guidance: %+v", initRes)
+	}
+}

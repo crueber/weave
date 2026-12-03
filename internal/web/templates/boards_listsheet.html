@@ -111,11 +111,21 @@
                 <form hx-patch="/ui/lists/{{$l.ID}}" hx-swap="none" data-ls-form="exclude" data-exclude="1"><input type="hidden" name="excludeFromOpen" value="true"><button type="submit" class="cm-opt{{if $l.ExcludeFromOpen}} is-on{{end}}" role="radio" aria-checked="{{if $l.ExcludeFromOpen}}true{{else}}false{{end}}"><span class="cm-tick" aria-hidden="true">{{if $l.ExcludeFromOpen}}&#10003;{{end}}</span>Excluded</button></form>
               </div>
             </div></details></div>
+        <div class="cm-prop" data-prop="collapse"><span class="cm-pl" id="ls-pl-collapse">Default state</span>
+          <details class="cm-pv cards-pop" data-pop="collapse"><summary class="cm-val" aria-labelledby="ls-pl-collapse" data-pl="Default state" title="Whether this column starts collapsed on the board"><span class="cm-vtext" data-ls-collapse-val>{{if $l.CollapsedByDefault}}Collapsed{{else}}Expanded{{end}}</span></summary>
+            <div class="cm-popbody cards-popbody" role="group" aria-label="Default state">
+              <p class="cm-hint">Start this column collapsed on the board view. Anyone can still expand or collapse it in their own browser.</p>
+              <div class="ls-closes-opts" role="group" aria-label="Collapsed by default">
+                <form hx-patch="/ui/lists/{{$l.ID}}" hx-swap="none" data-ls-form="collapse" data-collapse-def="0"><input type="hidden" name="collapsedByDefault" value="false"><button type="submit" class="cm-opt{{if not $l.CollapsedByDefault}} is-on{{end}}" role="radio" aria-checked="{{if not $l.CollapsedByDefault}}true{{else}}false{{end}}"><span class="cm-tick" aria-hidden="true">{{if not $l.CollapsedByDefault}}&#10003;{{end}}</span>Expanded</button></form>
+                <form hx-patch="/ui/lists/{{$l.ID}}" hx-swap="none" data-ls-form="collapse" data-collapse-def="1"><input type="hidden" name="collapsedByDefault" value="true"><button type="submit" class="cm-opt{{if $l.CollapsedByDefault}} is-on{{end}}" role="radio" aria-checked="{{if $l.CollapsedByDefault}}true{{else}}false{{end}}"><span class="cm-tick" aria-hidden="true">{{if $l.CollapsedByDefault}}&#10003;{{end}}</span>Collapsed</button></form>
+              </div>
+            </div></details></div>
         {{else}}
         <div class="cm-prop" data-prop="closes"><span class="cm-pl">Auto-close</span><span class="cm-pv cm-ro" data-pl="Auto-close" title="Close cards that land here"><span class="cm-vtext ls-closes-val">{{if eq $l.Type "closed"}}{{template "closed_mark_ico"}}On{{else}}Off{{end}}</span></span></div>
         <div class="cm-prop" data-prop="wip"><span class="cm-pl">WIP limit</span><span class="cm-pv cm-ro" data-pl="WIP limit"><span class="cm-vtext">{{if $d.WIP}}Max {{$d.WIP}}{{if $d.Over}} (over){{end}}{{else}}None{{end}}</span></span></div>
         <div class="cm-prop" data-prop="archive"><span class="cm-pl">Auto-archive</span><span class="cm-pv cm-ro" data-pl="Auto-archive" title="Keep the newest N cards; older cards are archived automatically"><span class="cm-vtext ls-keep-val">{{if $d.Keep}}{{template "archive_after_ico"}}Keep {{$d.Keep}}{{else}}Off{{end}}</span></span></div>
         <div class="cm-prop" data-prop="exclude"><span class="cm-pl">Open counts</span><span class="cm-pv cm-ro" data-pl="Open counts" title="Excluded from open counts"><span class="cm-vtext" data-ls-exclude-val>{{if $l.ExcludeFromOpen}}Excluded{{else}}Included{{end}}</span></span></div>
+        <div class="cm-prop" data-prop="collapse"><span class="cm-pl">Default state</span><span class="cm-pv cm-ro" data-pl="Default state" title="Whether this column starts collapsed on the board"><span class="cm-vtext" data-ls-collapse-val>{{if $l.CollapsedByDefault}}Collapsed{{else}}Expanded{{end}}</span></span></div>
         {{end}}
         <div class="cm-prop" data-prop="cards"><span class="cm-pl">Cards</span><span class="cm-pv cm-ro" data-pl="Cards"><span class="cm-vtext" data-ls-count-val>{{$d.Total}}</span></span></div>
         <div class="cm-prop" data-prop="created"><span class="cm-pl">Created</span><span class="cm-pv cm-ro" data-pl="Created"><span class="cm-vtext">{{cards_when $l.CreatedAt}}</span></span></div>

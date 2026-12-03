@@ -34,6 +34,7 @@ Named tools for daily agent work (all others are reachable through `weave_ops` +
 - Results are capped (64 KiB, `WEAVE_MCP_MAX_RESULT`); a cut result says so and how to narrow it. List ops default to
   `limit: 50`. Card descriptions are cut at 2000 characters unless you pass `full: true`.
 - Admin-only ops are hidden from non-admin keys (the server enforces it anyway).
+- **Labels**: apply pre-existing board/project labels (`weave_label_list` + `weave_card_label_add` or `labelIds` on `weave_card_create`). Creating/adding new labels (`label.create`) must be explicitly asked for, never done as part of working on a task or card.
 
 ## Uploads and downloads
 

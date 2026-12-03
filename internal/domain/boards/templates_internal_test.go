@@ -11,8 +11,11 @@ func TestBuiltinTemplatesAreValid(t *testing.T) {
 	if len(builtinErrs) > 0 {
 		t.Fatalf("manifests failed to parse: %v", builtinErrs)
 	}
-	if len(list) != 14 {
-		t.Fatalf("want 14 built-in templates, have %d", len(list))
+	if len(list) != 15 {
+		t.Fatalf("want 15 built-in templates, have %d", len(list))
+	}
+	if list[0].m.ID != "builtin:software-project" {
+		t.Fatalf("want builtin:software-project first in the gallery, got %s", list[0].m.ID)
 	}
 	preset := map[string]bool{}
 	for _, p := range Presets {
@@ -41,6 +44,11 @@ func TestBuiltinTemplatesAreValid(t *testing.T) {
 			}
 			if m.Board.Board["color"] != nil && !preset[m.Board.Board["color"].(string)] {
 				t.Errorf("board colour %v is not a preset name", m.Board.Board["color"])
+			}
+			if p, ok := m.Board.Board["backgroundPattern"].(string); ok && p != "" {
+				if _, err := NormalizePattern(p); err != nil {
+					t.Errorf("board backgroundPattern %q: %v", p, err)
+				}
 			}
 			lists := map[string]bool{}
 			for _, l := range m.Board.Lists {

@@ -83,3 +83,82 @@ func TestRenderMarkdownLinearOnBlankLineRuns(t *testing.T) {
 		t.Fatalf("RenderMarkdown took %v on 40,000 blank lines (expected linear O(n))", dLarge)
 	}
 }
+
+func TestRenderMarkdownTables(t *testing.T) {
+	// Standard GFM table with empty leading header cell, empty trailing body cell, and inline formatting (mirrors card screenshot).
+	src := strings.Join([]string{
+		"What needs the owner",
+		"",
+		"| | Real-feed update | Tauri-to-Go bridge | Other |",
+		"| --- | --- | --- | --- |",
+		"| macOS | **Needs you.** See [docs](https://example.com) | Proven locally | |",
+		"| Linux | `container` | Real feed | _Wayland_ |",
+		"",
+		"After table.",
+	}, "\n")
+	got := string(RenderMarkdown(src))
+	for _, want := range []string{
+		`<p>What needs the owner</p>`,
+		`<div class="cards-md-table"><table><thead><tr><th></th><th>Real-feed update</th><th>Tauri-to-Go bridge</th><th>Other</th></tr></thead><tbody>`,
+		`<tr><td>macOS</td><td><strong>Needs you.</strong> See <a href="https://example.com" target="_blank" rel="noopener nofollow ugc">docs</a></td><td>Proven locally</td><td></td></tr>`,
+		`<tr><td>Linux</td><td><code>container</code></td><td>Real feed</td><td><em>Wayland</em></td></tr>`,
+		`</tbody></table></div><p>After table.</p>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("table render missing %q\ngot: %s", want, got)
+		}
+	}
+
+	// Column alignment (left, center, right) using CSP-safe classes (no inline style=).
+	aligned := string(RenderMarkdown("Left | Center | Right\n:--- | :---: | ---:\na | b | c"))
+	if strings.Contains(aligned, "style=") {
+		t.Fatalf("table must not emit inline styles: %s", aligned)
+	}
+	wantAligned := `<div class="cards-md-table"><table><thead><tr><th>Left</th><th class="cards-ta-c">Center</th><th class="cards-ta-r">Right</th></tr></thead><tbody><tr><td>a</td><td class="cards-ta-c">b</td><td class="cards-ta-r">c</td></tr></tbody></table></div>`
+	if aligned != wantAligned {
+		t.Fatalf("aligned table:\n got: %s\nwant: %s", aligned, wantAligned)
+	}
+
+	// Escaped pipes and pipes inside inline code spans stay inside their cell.
+	pipes := string(RenderMarkdown("| Expr | Notes |\n| --- | --- |\n| `a|b` | foo \\| bar |"))
+	if !strings.Contains(pipes, "<td><code>a|b</code></td><td>foo | bar</td>") {
+		t.Fatalf("escaped/code pipes broke cell split: %s", pipes)
+	}
+
+	// Short rows are padded; extra cells are truncated to the header column count.
+	uneven := string(RenderMarkdown("| A | B |\n| --- | --- |\n| only-one |\n| one | two | three |"))
+	if !strings.Contains(uneven, "<tr><td>only-one</td><td></td></tr><tr><td>one</td><td>two</td></tr>") {
+		t.Fatalf("uneven rows: %s", uneven)
+	}
+
+	// Header-only table (no body rows) renders thead without empty tbody.
+	hdrOnly := string(RenderMarkdown("| Col |\n| --- |"))
+	if hdrOnly != `<div class="cards-md-table"><table><thead><tr><th>Col</th></tr></thead></table></div>` {
+		t.Fatalf("header-only table: %s", hdrOnly)
+	}
+
+	// Non-tables: mismatched column count, missing pipe in delimiter, or table inside fenced code.
+	mismatch := string(RenderMarkdown("| A | B |\n| --- |"))
+	if strings.Contains(mismatch, "<table>") {
+		t.Fatalf("mismatched delimiter must not render as table: %s", mismatch)
+	}
+	noPipe := string(RenderMarkdown("Heading\n---\nBody"))
+	if strings.Contains(noPipe, "<table>") {
+		t.Fatalf("non-pipe separator must not render as table: %s", noPipe)
+	}
+	fenced := string(RenderMarkdown("```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```"))
+	if strings.Contains(fenced, "<table>") {
+		t.Fatalf("table inside fenced code must stay code: %s", fenced)
+	}
+
+	// XSS / escaping inside table header and body cells.
+	xss := string(RenderMarkdown("| <script>alert(1)</script> | [bad](javascript:alert(1)) |\n| --- | --- |\n| <img onerror=alert(1) src=x> | safe |"))
+	for _, bad := range []string{"<script>", `href="javascript:`, "<a ", "<img"} {
+		if strings.Contains(xss, bad) {
+			t.Fatalf("table leaked unescaped %q: %s", bad, xss)
+		}
+	}
+	if !strings.Contains(xss, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Fatalf("expected escaped script text: %s", xss)
+	}
+}

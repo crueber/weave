@@ -4,13 +4,13 @@
 <title>{{block "title" .}}Weave{{end}}</title>
 <meta name="htmx-config" content='{"allowEval":false}'>
 <script src="/static/theme-init.js"></script>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233e4fd6'/%3E%3Cpath d='M7 10l4.5 12L16 13l4.5 9L25 10' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/weave.css"><link rel="stylesheet" href="/static/weave_ui.css">
 <script src="/static/htmx.min.js"></script><script src="/static/weave.js" defer></script>{{if .User}}<script src="/static/auth_presence.js" defer></script><script src="/static/notify_live.js" defer></script>{{end}}
 </head>
 <body hx-boost="false" hx-headers='{"X-Requested-With":"weave"}'>
 <header class="topbar">
-  <a class="brand" href="/" aria-label="Weave home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l4.5 12L16 13l4.5 9L25 10"/></svg></span><span class="brand-word">Weave</span></a>
+  <a class="brand" href="/" aria-label="Weave home"><img class="brand-mark" src="/static/icon.svg" width="30" height="30" alt=""><span class="brand-word">Weave</span></a>
   {{block "topbar-page" .}}{{end}}
   <span class="spacer"></span>
   {{if .User}}

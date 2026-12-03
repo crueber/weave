@@ -43,7 +43,7 @@ type TemplateApplyIn struct {
 	TemplateID         string `json:"templateId" required:"true" desc:"builtin:<slug> or the id of a published template board (see board.template.list)"`
 	DryRun             bool   `json:"dryRun" desc:"preview only: return exactly what would change and write nothing"`
 	Confirm            bool   `json:"confirm" desc:"must be true to apply (not needed for dryRun). Every card moves; there is no automatic undo, so export the board first (board.export)"`
-	ApplySettings      bool   `json:"applySettings" desc:"also apply the template's board settings: colour, card colouring, card counter, card ages, task lists, card creator, inbox, default view (default false; the agent prompt is never applied)"`
+	ApplySettings      bool   `json:"applySettings" desc:"also apply the template's board settings: colour, background pattern, card colouring, card counter, card ages, task lists, card creator, inbox, default view (default false; the agent prompt is never applied)"`
 	IncludeSampleCards bool   `json:"includeSampleCards" desc:"also add the template's sample cards to its columns (default false)"`
 	RemoveOldColumns   *bool  `json:"removeOldColumns" desc:"remove the board's old columns once their cards have moved (default true: they are empty by then; their WIP/auto-close/auto-archive settings and column watches go with them). false keeps them, emptied, to the right"`
 }
@@ -53,11 +53,13 @@ func (in TemplateApplyIn) removeOld() bool { return in.RemoveOldColumns == nil |
 
 // ApplyColumn is one column the apply adds (the id is empty on a dry run).
 type ApplyColumn struct {
-	ID           string `json:"id,omitempty"`
-	Name         string `json:"name"`
-	Closes       bool   `json:"closes,omitempty" desc:"closes cards that land here"`
-	WIPLimit     int    `json:"wipLimit,omitempty"`
-	ArchiveAfter int    `json:"archiveAfter,omitempty" desc:"auto-archive: keeps the newest N cards"`
+	ID                 string `json:"id,omitempty"`
+	Name               string `json:"name"`
+	Closes             bool   `json:"closes,omitempty" desc:"closes cards that land here"`
+	ExcludeFromOpen    bool   `json:"excludeFromOpen,omitempty" desc:"cards here are excluded from open counts"`
+	CollapsedByDefault bool   `json:"collapsedByDefault,omitempty" desc:"column starts collapsed on the board view"`
+	WIPLimit           int    `json:"wipLimit,omitempty"`
+	ArchiveAfter       int    `json:"archiveAfter,omitempty" desc:"auto-archive: keeps the newest N cards"`
 }
 
 // TemplateApplyOut is the preview (dryRun) or the result of board.template.apply.
@@ -181,9 +183,17 @@ func planTemplateColumns(ib impBoard) (cols []impList, target int, err error) {
 	}
 	target = -1
 	for i, l := range cols {
-		if l.Type != "closed" {
+		if l.Type != "closed" && !l.ExcludeFromOpen && !l.CollapsedByDefault {
 			target = i
 			break
+		}
+	}
+	if target < 0 {
+		for i, l := range cols {
+			if l.Type != "closed" {
+				target = i
+				break
+			}
 		}
 	}
 	if len(cols) == 0 {
@@ -291,7 +301,16 @@ func writeApply(e *ops.Env, tx *sql.Tx, in TemplateApplyIn, t tpl, projectID str
 		return out, ev, err
 	}
 	if target > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("The template's first column, %s, closes cards: the cards move to %s, the first column that keeps them open.", cols[0].Name, cols[target].Name))
+		switch {
+		case cols[0].Type == "closed":
+			out.Warnings = append(out.Warnings, fmt.Sprintf("The template's first column, %s, closes cards: the cards move to %s, the first column that keeps them open.", cols[0].Name, cols[target].Name))
+		case cols[0].ExcludeFromOpen:
+			out.Warnings = append(out.Warnings, fmt.Sprintf("The template's first column, %s, is excluded from open counts: the cards move to %s.", cols[0].Name, cols[target].Name))
+		case cols[0].CollapsedByDefault:
+			out.Warnings = append(out.Warnings, fmt.Sprintf("The template's first column, %s, starts collapsed: the cards move to %s.", cols[0].Name, cols[target].Name))
+		default:
+			out.Warnings = append(out.Warnings, fmt.Sprintf("The cards move to %s.", cols[target].Name))
+		}
 	}
 
 	// ---- the board as it is ----
@@ -373,7 +392,7 @@ func writeApply(e *ops.Env, tx *sql.Tx, in TemplateApplyIn, t tpl, projectID str
 		}
 	}
 	for i, l := range cols {
-		ac := ApplyColumn{ID: wl.order[i], Name: l.Name, Closes: l.Type == "closed"}
+		ac := ApplyColumn{ID: wl.order[i], Name: l.Name, Closes: l.Type == "closed", ExcludeFromOpen: l.ExcludeFromOpen, CollapsedByDefault: l.CollapsedByDefault}
 		if v := importWIP(l.WIP); v != nil {
 			ac.WIPLimit = v.(int)
 		}
@@ -735,6 +754,9 @@ func settingsDiff(b Board, ib impBoard) []string {
 	if ib.Color != "" && (b.Color == nil || !strings.EqualFold(*b.Color, ib.Color)) {
 		out = append(out, "board colour")
 	}
+	if ib.BackgroundPattern != "" && (b.BackgroundPattern == nil || *b.BackgroundPattern != ib.BackgroundPattern) {
+		out = append(out, "background pattern")
+	}
 	if st("cardColorMode") && ib.CardColorMode != "" && ib.CardColorMode != b.CardColorMode {
 		out = append(out, "card colouring")
 	}
@@ -775,6 +797,13 @@ func applyBoardSettings(ctx context.Context, tx *sql.Tx, b Board, ib impBoard, n
 	if ib.Color != "" {
 		color = &ib.Color
 	}
+	pattern := b.BackgroundPattern
+	bgImg := b.BackgroundImageID
+	if ib.BackgroundPattern != "" {
+		p := ib.BackgroundPattern
+		pattern = &p
+		bgImg = nil
+	}
 	mode := b.CardColorMode
 	if st("cardColorMode") && ib.CardColorMode != "" {
 		mode = ib.CardColorMode
@@ -795,8 +824,8 @@ func applyBoardSettings(ctx context.Context, tx *sql.Tx, b Board, ib impBoard, n
 	expand := pick("expandTaskListsByDefault", f.ExpandTasks, b.ExpandTaskListsByDefault)
 	creator := pick("alwaysDisplayCardCreator", f.AlwaysCreator, b.AlwaysDisplayCardCreator)
 	inbox := b.HasInbox || (st("hasInbox") && f.Inbox)
-	_, err := tx.ExecContext(ctx, `UPDATE boards SET color=?,card_color_mode=?,always_display_card_creator=?,expand_task_lists_by_default=?,show_card_counter=?,show_card_ages=?,has_inbox=?,default_view=?,updated_at=? WHERE id=?`,
-		color, mode, boolInt(creator), boolInt(expand), boolInt(counter), boolInt(ages), boolInt(inbox), view, now, b.ID)
+	_, err := tx.ExecContext(ctx, `UPDATE boards SET color=?,background_pattern=?,background_image_id=?,card_color_mode=?,always_display_card_creator=?,expand_task_lists_by_default=?,show_card_counter=?,show_card_ages=?,has_inbox=?,default_view=?,updated_at=? WHERE id=?`,
+		color, pattern, bgImg, mode, boolInt(creator), boolInt(expand), boolInt(counter), boolInt(ages), boolInt(inbox), view, now, b.ID)
 	return err
 }
 

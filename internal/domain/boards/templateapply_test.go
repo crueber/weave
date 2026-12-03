@@ -661,3 +661,49 @@ func TestTemplateApplyRefusesToCascade(t *testing.T) {
 	// put the forced row back on its own board (CheckPlacements runs when the test ends)
 	mustExec(t, e, `UPDATE card_placements SET list_id=? WHERE card_id='stray' AND is_home=1`, ol.ID)
 }
+
+// Applying builtin:software-project skips Frozen (excluded from open counts / collapsed by default) and moves
+// existing cards into Backlog, and with applySettings applies the diamonds background pattern as well.
+func TestTemplateApplySoftwareProject(t *testing.T) {
+	e := fixture(t)
+	b, _ := applyBoard(t, e, "sw")
+	pre := apply(t, e, boards.TemplateApplyIn{ID: b.ID, TemplateID: "builtin:software-project", DryRun: true, ApplySettings: true})
+	if pre.TargetColumn.Name != "Backlog" {
+		t.Fatalf("target column = %q, want Backlog", pre.TargetColumn.Name)
+	}
+	if !strings.Contains(strings.Join(pre.SettingsAvailable, ","), "background pattern") {
+		t.Fatalf("settingsAvailable %v missing background pattern", pre.SettingsAvailable)
+	}
+	got := apply(t, e, boards.TemplateApplyIn{ID: b.ID, TemplateID: "builtin:software-project", Confirm: true, ApplySettings: true})
+	if got.TargetColumn.Name != "Backlog" || got.CardsMoved != 5 {
+		t.Fatalf("unexpected apply result: %+v", got)
+	}
+	if cols := columnNames(t, e, b.ID); !reflect.DeepEqual(cols, []string{"Frozen", "Backlog", "Ready", "In progress", "Review", "Done"}) {
+		t.Fatalf("columns = %v", cols)
+	}
+	d := call[boards.BoardDetail](t, e, "board.get", boards.BoardGetIn{ID: b.ID})
+	if d.Board.BackgroundPattern == nil || *d.Board.BackgroundPattern != "diamonds" {
+		t.Fatalf("backgroundPattern = %v, want diamonds", d.Board.BackgroundPattern)
+	}
+	if d.Board.Color == nil || *d.Board.Color != "#3e63dd" {
+		t.Fatalf("color = %v, want #3e63dd", d.Board.Color)
+	}
+	var frozenID, backlogID string
+	for _, l := range d.Lists {
+		if l.Name != nil && *l.Name == "Frozen" {
+			frozenID = l.ID
+			if !l.ExcludeFromOpen || !l.CollapsedByDefault {
+				t.Fatalf("Frozen flags: exclude=%v collapsed=%v", l.ExcludeFromOpen, l.CollapsedByDefault)
+			}
+		}
+		if l.Name != nil && *l.Name == "Backlog" {
+			backlogID = l.ID
+		}
+	}
+	if got := liveNames(t, e, frozenID); len(got) != 0 {
+		t.Fatalf("Frozen should stay empty, got %v", got)
+	}
+	if got := liveNames(t, e, backlogID); len(got) != 5 {
+		t.Fatalf("Backlog should hold all 5 moved cards, got %v", got)
+	}
+}
