@@ -1,10 +1,18 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/crueber/weave/internal/desktop"
 )
 
 func TestBackgroundFor_FollowsThemeAndSystemDarkMode(t *testing.T) {
@@ -129,5 +137,63 @@ func TestIsAllowedBridgeOrigin(t *testing.T) {
 	}
 	if isAllowedBridgeOrigin(&application.OriginInfo{Origin: "https://evil.example", IsMainFrame: true}, appURL) {
 		t.Error("expected foreign origin to be rejected")
+	}
+}
+
+func TestDesktopStartServesHomePage(t *testing.T) {
+	t.Setenv("WEAVE_DESKTOP_PORT", "")
+	ctx := context.Background()
+	inst, err := desktop.Start(ctx, desktop.Options{
+		DataDir: t.TempDir(),
+		Version: "dev",
+	})
+	if err != nil {
+		t.Fatalf("desktop.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = inst.Shutdown(shutCtx)
+	})
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+
+	resp, err := client.Get(inst.URL() + "/")
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	body := string(bodyBytes)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / status = %d, body = %s", resp.StatusCode, body)
+	}
+	if resp.Request.URL.Path != "/" {
+		t.Fatalf("final URL path = %q, want /", resp.Request.URL.Path)
+	}
+	if !strings.Contains(body, "Projects") {
+		t.Fatalf("GET / body missing Projects heading: %s", body)
+	}
+
+	setResp, err := client.Get(inst.URL() + "/settings?section=updates")
+	if err != nil {
+		t.Fatalf("GET /settings?section=updates: %v", err)
+	}
+	setResp.Body.Close()
+	if setResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /settings?section=updates status = %d, want 200", setResp.StatusCode)
+	}
+
+	panelResp, err := client.Get(inst.URL() + "/ui/desktop/update/panel")
+	if err != nil {
+		t.Fatalf("GET /ui/desktop/update/panel: %v", err)
+	}
+	panelResp.Body.Close()
+	if panelResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /ui/desktop/update/panel status = %d, want 200", panelResp.StatusCode)
 	}
 }

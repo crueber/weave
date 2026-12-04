@@ -27,6 +27,8 @@ import (
 	"github.com/crueber/weave/internal/realtime"
 	"github.com/crueber/weave/internal/server"
 	"github.com/crueber/weave/internal/version"
+
+	_ "github.com/crueber/weave/internal/all"
 )
 
 const (

@@ -22,6 +22,8 @@ import (
 	"github.com/crueber/weave/internal/desktopupdate"
 	"github.com/crueber/weave/internal/relsign"
 	"github.com/crueber/weave/internal/version"
+
+	_ "github.com/crueber/weave/internal/all"
 )
 
 const (
