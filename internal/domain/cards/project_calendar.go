@@ -331,8 +331,10 @@ type ProjectAgendaBoard struct {
 }
 
 type AgendaLabel struct {
-	Name  string `json:"name"`
-	Color string `json:"color"`
+	Name    string `json:"name"`
+	Color   string `json:"color"`
+	Pattern string `json:"pattern,omitempty"`
+	Icon    string `json:"icon,omitempty"`
 }
 
 type AgendaMember struct {
@@ -585,7 +587,7 @@ func loadProjectCalendar(e *ops.Env, projectID, projName string, viewable []proj
 						lrows.Close()
 						return nil, err
 					}
-					if idx, ok := byID[cid]; ok {
+					if idx, ok := byID[cid]; ok && col != "" {
 						res[idx].Colors = append(res[idx].Colors, col)
 					}
 				}
@@ -820,19 +822,19 @@ func loadProjectAgenda(e *ops.Env, projectID, projName string, viewable []projBo
 				cIdx[out.Items[idx].ID] = idx
 				largs = append(largs, out.Items[idx].ID)
 			}
-			lrows, err := e.DB.QueryContext(e.Ctx, `SELECT cl.card_id,COALESCE(l.name,''),l.color FROM card_labels cl JOIN labels l ON l.id=cl.label_id
+			lrows, err := e.DB.QueryContext(e.Ctx, `SELECT cl.card_id,COALESCE(l.name,''),l.color,l.pattern,l.icon FROM card_labels cl JOIN labels l ON l.id=cl.label_id
 				WHERE `+db.LabelOnBoard("l", "?1")+` AND cl.card_id IN (`+inPlaceholders(len(chunk))+`) ORDER BY l.position`, largs...)
 			if err != nil {
 				return ProjectAgendaOut{}, err
 			}
 			for lrows.Next() {
-				var cid, name, col string
-				if err := lrows.Scan(&cid, &name, &col); err != nil {
+				var cid, name, col, pat, ico string
+				if err := lrows.Scan(&cid, &name, &col, &pat, &ico); err != nil {
 					lrows.Close()
 					return ProjectAgendaOut{}, err
 				}
 				if idx, ok := cIdx[cid]; ok {
-					out.Items[idx].Labels = append(out.Items[idx].Labels, AgendaLabel{Name: name, Color: col})
+					out.Items[idx].Labels = append(out.Items[idx].Labels, AgendaLabel{Name: name, Color: col, Pattern: pat, Icon: ico})
 				}
 			}
 			if err := lrows.Err(); err != nil {
@@ -1074,19 +1076,19 @@ func loadProjectDayCards(e *ops.Env, activeIDs []string, bmeta map[string]projBo
 				cIdx[out[idx].ID] = idx
 				largs = append(largs, out[idx].ID)
 			}
-			lrows, err := e.DB.QueryContext(e.Ctx, `SELECT cl.card_id,COALESCE(l.name,''),l.color FROM card_labels cl JOIN labels l ON l.id=cl.label_id
+			lrows, err := e.DB.QueryContext(e.Ctx, `SELECT cl.card_id,COALESCE(l.name,''),l.color,l.pattern,l.icon FROM card_labels cl JOIN labels l ON l.id=cl.label_id
 				WHERE `+db.LabelOnBoard("l", "?1")+` AND cl.card_id IN (`+inPlaceholders(len(chunk))+`) ORDER BY l.position`, largs...)
 			if err != nil {
 				return nil, 0, false, err
 			}
 			for lrows.Next() {
-				var cid, name, col string
-				if err := lrows.Scan(&cid, &name, &col); err != nil {
+				var cid, name, col, pat, ico string
+				if err := lrows.Scan(&cid, &name, &col, &pat, &ico); err != nil {
 					lrows.Close()
 					return nil, 0, false, err
 				}
 				if idx, ok := cIdx[cid]; ok {
-					out[idx].Labels = append(out[idx].Labels, AgendaLabel{Name: name, Color: col})
+					out[idx].Labels = append(out[idx].Labels, AgendaLabel{Name: name, Color: col, Pattern: pat, Icon: ico})
 				}
 			}
 			lrows.Close()

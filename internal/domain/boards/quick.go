@@ -77,25 +77,85 @@ type QuickLabel struct {
 	On bool
 }
 
+// QuickLabelGroup groups labels inside Quick Edit, the keyboard L picker, and the filter dropdown.
+type QuickLabelGroup struct {
+	ID           string
+	Name         string
+	SingleSelect bool
+	Labels       []QuickLabel
+	Selected     *QuickLabel
+}
+
+func groupQuickLabels(labels []Label, groups []LabelGroup, on map[string]bool) []QuickLabelGroup {
+	byGroup := make(map[string][]QuickLabel, len(groups)+1)
+	known := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		known[g.ID] = true
+	}
+	for _, l := range labels {
+		ql := QuickLabel{Label: l, On: on != nil && on[l.ID]}
+		gid := ""
+		if l.GroupID != nil && known[*l.GroupID] {
+			gid = *l.GroupID
+		}
+		byGroup[gid] = append(byGroup[gid], ql)
+	}
+	var out []QuickLabelGroup
+	for _, g := range groups {
+		ls := byGroup[g.ID]
+		if len(ls) == 0 {
+			continue
+		}
+		var sel *QuickLabel
+		for i := range ls {
+			if ls[i].On {
+				sel = &ls[i]
+				break
+			}
+		}
+		out = append(out, QuickLabelGroup{
+			ID:           g.ID,
+			Name:         g.Name,
+			SingleSelect: g.SingleSelect,
+			Labels:       ls,
+			Selected:     sel,
+		})
+	}
+	if ungrouped := byGroup[""]; len(ungrouped) > 0 {
+		name := ""
+		if len(out) > 0 {
+			name = "Other"
+		}
+		out = append(out, QuickLabelGroup{Name: name, Labels: ungrouped})
+	}
+	return out
+}
+
+// FilterLabelGroups groups PageData.Labels by PageData.LabelGroups for the board filter dropdown.
+func (p PageData) FilterLabelGroups() []QuickLabelGroup {
+	return groupQuickLabels(p.Labels, p.LabelGroups, nil)
+}
+
 // QuickData feeds the tile quick-edit popover.
 type QuickData struct {
-	P      *PageData
-	T      Tile
-	Labels []QuickLabel
+	P           *PageData
+	T           Tile
+	Labels      []QuickLabel
+	LabelGroups []QuickLabelGroup
 	// CanRemove: "Remove from this board" (authz.CardCaps.CanRemoveFromBoard on this board: card.unplace's rule, and
 	// the card stays on another board the caller can see). The archive wording uses T.AlsoOn (the other boards).
 	CanRemove bool
 }
 
 // shell builds the page data a fragment needs (permissions, board, labels) and returns the board's finite lists
-// without loading any cards, reusing d.Labels and d.Lists from board.get.
+// without loading any cards, reusing d.Labels, d.LabelGroups and d.Lists from board.get.
 func shell(c *web.Ctx, boardID string) (*PageData, []List, error) {
 	d, err := ops.Typed[BoardDetail](c.Env, "board.get", BoardGetIn{ID: boardID})
 	if err != nil {
 		return nil, nil, err
 	}
 	caps := authz.Board(c.Env, boardID)
-	pd := &PageData{Board: d.Board, Level: levelName(caps.Level), Caps: caps, CanEdit: caps.CanEdit, CanManage: caps.CanManage, Labels: d.Labels, PageURL: "/boards/" + boardID, View: "kanban"}
+	pd := &PageData{Board: d.Board, Level: levelName(caps.Level), Caps: caps, CanEdit: caps.CanEdit, CanManage: caps.CanManage, Labels: d.Labels, LabelGroups: d.LabelGroups, PageURL: "/boards/" + boardID, View: "kanban"}
 	lists := make([]List, 0, len(d.Lists))
 	for _, l := range d.Lists {
 		if isFinite(l.Type) {
@@ -450,13 +510,14 @@ func quickData(c *web.Ctx, id string) (QuickData, error) {
 		return QuickData{}, ops.NotFound("card")
 	}
 	qd := QuickData{P: pd, T: tiles[0], CanRemove: cc.CanRemoveFromBoard(boardID)}
-	for _, l := range pd.Labels {
-		on := false
-		for _, tl := range tiles[0].Labels {
-			on = on || tl.ID == l.ID
-		}
-		qd.Labels = append(qd.Labels, QuickLabel{Label: l, On: on})
+	onMap := make(map[string]bool, len(tiles[0].Labels))
+	for _, tl := range tiles[0].Labels {
+		onMap[tl.ID] = true
 	}
+	for _, l := range pd.Labels {
+		qd.Labels = append(qd.Labels, QuickLabel{Label: l, On: onMap[l.ID]})
+	}
+	qd.LabelGroups = groupQuickLabels(pd.Labels, pd.LabelGroups, onMap)
 	return qd, nil
 }
 

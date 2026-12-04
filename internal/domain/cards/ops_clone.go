@@ -580,8 +580,10 @@ type ShareViewIn struct {
 }
 
 type SharedLabel struct {
-	Name  string `json:"name"`
-	Color string `json:"color"`
+	Name    string `json:"name"`
+	Color   string `json:"color"`
+	Pattern string `json:"pattern,omitempty"`
+	Icon    string `json:"icon,omitempty"`
 }
 
 type SharedCard struct {
@@ -667,14 +669,14 @@ func shareView(e *ops.Env, in ShareViewIn) (SharedCard, error) {
 	}
 	out.IsDueCompleted = done != nil && *done
 	out.Labels, out.Members = []SharedLabel{}, []string{}
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT COALESCE(l.name,''),l.color FROM card_labels cl JOIN labels l ON l.id=cl.label_id
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT COALESCE(l.name,''),l.color,l.pattern,l.icon FROM card_labels cl JOIN labels l ON l.id=cl.label_id
 		WHERE cl.card_id=?1 AND `+db.LabelOnBoard("l", "?2")+` ORDER BY l.position, l.id`, id, homeBoardID)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
 		var l SharedLabel
-		if err := rows.Scan(&l.Name, &l.Color); err != nil {
+		if err := rows.Scan(&l.Name, &l.Color, &l.Pattern, &l.Icon); err != nil {
 			rows.Close()
 			return out, err
 		}

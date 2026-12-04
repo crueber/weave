@@ -20,7 +20,7 @@ import (
 )
 
 type pubCardLabel struct {
-	Name, Color string
+	Name, Color, Pattern, Icon string
 }
 
 type pubCardMember struct {
@@ -181,12 +181,12 @@ func publicProjectCardSheet(c *web.Ctx, bySlug bool) error {
 	}
 
 	// Board-scoped labels (both summary and full levels).
-	if lrows, err := c.Env.DB.QueryContext(c.Env.Ctx, `SELECT COALESCE(l.name,''), l.color
+	if lrows, err := c.Env.DB.QueryContext(c.Env.Ctx, `SELECT COALESCE(l.name,''), l.color, l.pattern, l.icon
 		FROM card_labels cl JOIN labels l ON l.id=cl.label_id
 		WHERE cl.card_id=? AND `+db.LabelOnBoard("l", "?")+` ORDER BY l.position, l.id`, vc.cardID, vc.boardID); err == nil {
 		for lrows.Next() {
 			var lb pubCardLabel
-			if lrows.Scan(&lb.Name, &lb.Color) == nil {
+			if lrows.Scan(&lb.Name, &lb.Color, &lb.Pattern, &lb.Icon) == nil {
 				d.Labels = append(d.Labels, lb)
 			}
 		}

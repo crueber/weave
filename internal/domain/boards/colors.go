@@ -138,31 +138,112 @@ const (
 
 func validCardColorMode(m string) bool { return m == CardColorPill || m == CardColorFill }
 
-// FillColor is the card-fill precedence rule: the FIRST label of the card (labels are
-// ordered by label position ascending, then id, by loadTilesOnly) decides the colour.
-// Colours are never mixed. Returns "" when the board is not in fill mode, the card has
-// no labels, or the first label has no resolvable colour.
-func FillColor(mode string, labels []TileLabel) string {
+func fillColorIdx(mode string, labels []TileLabel) (string, int) {
 	if mode != CardColorFill || len(labels) == 0 {
-		return ""
+		return "", -1
 	}
-	h, _ := ResolveColor(labels[0].Color)
+	for i, l := range labels {
+		if strings.TrimSpace(l.Color) == "" {
+			continue // explicitly colourless label: never hijacks card colour
+		}
+		if h, ok := ResolveColor(l.Color); ok {
+			return h, i
+		}
+		return "", -1 // unresolvable colour does not fall through
+	}
+	return "", -1
+}
+
+// FillColor is the card-fill precedence rule: the FIRST label with a resolvable colour
+// (labels are ordered by group position then label position) decides the colour; colourless
+// labels are skipped so pattern/icon-only labels never hijack a card's colour. Colours are
+// never mixed. Returns "" when the board is not in fill mode or no label has a colour.
+func FillColor(mode string, labels []TileLabel) string {
+	h, _ := fillColorIdx(mode, labels)
 	return h
 }
 
-// ChipLabels returns the labels of a filled card that still get a chip. The first label is the card colour
-// (the fill already shows it), so it is skipped; unnamed labels have nothing to print.
+// FillPattern returns the first valid label pattern on a card when in fill mode ("" otherwise).
+func FillPattern(mode string, labels []TileLabel) string {
+	if mode != CardColorFill || len(labels) == 0 {
+		return ""
+	}
+	for _, l := range labels {
+		if ValidLabelPattern(l.Pattern) {
+			return l.Pattern
+		}
+	}
+	return ""
+}
+
+// PillPattern returns the pattern slug to render on a pill in pill mode: the label's own
+// pattern when set, or else—when the label is coloured—the first pattern from a colourless
+// modifier label on the same card so pattern always patterns the colour however it is present.
+func PillPattern(l TileLabel, labels []TileLabel) string {
+	if ValidLabelPattern(l.Pattern) {
+		return l.Pattern
+	}
+	if _, hasColor := ResolveColor(l.Color); !hasColor {
+		return ""
+	}
+	for _, other := range labels {
+		if _, ok := ResolveColor(other.Color); !ok && ValidLabelPattern(other.Pattern) {
+			return other.Pattern
+		}
+	}
+	return ""
+}
+
+// TileIcons returns the card's labels that carry a valid icon, in display order.
+func TileIcons(labels []TileLabel) []TileLabel {
+	var out []TileLabel
+	for _, l := range labels {
+		if ValidLabelIcon(l.Icon) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// ChipLabels returns the labels of a filled card that still get a chip. The label whose
+// colour drove the card fill is skipped; unnamed labels carry no text and are skipped.
 func ChipLabels(mode string, labels []TileLabel) []TileLabel {
-	if FillColor(mode, labels) == "" {
+	h, idx := fillColorIdx(mode, labels)
+	if h == "" || idx < 0 {
 		return nil
 	}
 	var out []TileLabel
-	for _, l := range labels[1:] {
+	for i, l := range labels {
+		if i == idx {
+			continue
+		}
 		if l.Name != "" {
 			out = append(out, l)
 		}
 	}
 	return out
+}
+
+// LabelClassAndStyle returns the CSS class suffix and inline CSS variable attribute for any label
+// colour (named Planka/preset colour -> cards-color-<name>, #rrggbb -> is-hex + --lc/--lc-fg, empty -> is-neutral).
+func LabelClassAndStyle(c string) (cls string, style template.HTMLAttr) {
+	c = strings.TrimSpace(c)
+	h, ok := ResolveColor(c)
+	if !ok {
+		return "is-neutral", ""
+	}
+	if IsHexColor(c) {
+		return "is-hex", template.HTMLAttr(` style="--lc:` + h + `;--lc-fg:` + ReadableOn(h) + `"`)
+	}
+	return "cards-color-" + c, ""
+}
+
+// LabelPatternAttr emits data-label-pattern="<pat>" when pat is a valid label pattern.
+func LabelPatternAttr(pat string) template.HTMLAttr {
+	if !ValidLabelPattern(pat) {
+		return ""
+	}
+	return template.HTMLAttr(` data-label-pattern="` + pat + `"`)
 }
 
 // colorVarAttr renders ` <extra> style="--name:#rrggbb"` from a validated colour, or ""
@@ -252,26 +333,71 @@ func init() {
 			}
 			return template.HTMLAttr(sb.String())
 		},
-		// boardsTileFill: attributes for a tile root in fill mode.
+		// boardsTileFill: attributes for a tile root in fill mode (colour and/or pattern).
 		"boardsTileFill": func(t Tile, p *PageData) template.HTMLAttr {
 			if p == nil {
 				return ""
 			}
 			h := FillColor(p.Board.CardColorMode, t.Labels)
-			if h == "" {
-				return ""
+			pat := FillPattern(p.Board.CardColorMode, t.Labels)
+			var sb strings.Builder
+			if h != "" {
+				sb.WriteString(` data-card-fill="1" style="--card-color:` + h + `"`)
 			}
-			return template.HTMLAttr(` data-card-fill="1" style="--card-color:` + h + `"`)
+			if pat != "" {
+				sb.WriteString(` data-card-pattern="` + pat + `"`)
+			}
+			return template.HTMLAttr(sb.String())
 		},
-		// boardsTileFilled: true when the tile is drawn as a filled card (fill mode and its first label has a colour).
+		// boardsTileFilled: true when the tile is drawn as a filled card (fill mode and a label has a colour).
 		"boardsTileFilled": func(t Tile, p *PageData) bool { return p != nil && FillColor(p.Board.CardColorMode, t.Labels) != "" },
-		// boardsChipLabels: in fill mode, the labels that still get a (neutral text) chip: every label except
-		// the first one, whose colour is the card fill. Unnamed labels carry no text and are skipped.
+		// boardsTileFillLabel: returns the label driving the fill colour, if any (for screen-reader labels).
+		"boardsTileFillLabel": func(t Tile, p *PageData) *TileLabel {
+			if p == nil {
+				return nil
+			}
+			_, idx := fillColorIdx(p.Board.CardColorMode, t.Labels)
+			if idx < 0 {
+				return nil
+			}
+			l := t.Labels[idx]
+			return &l
+		},
+		// boardsPillPattern: pattern slug to overlay on a pill in pill mode (or "" when none).
+		"boardsPillPattern": func(l TileLabel, t Tile) string { return PillPattern(l, t.Labels) },
+		// boardsTileIcons: labels on the tile that carry a monochrome icon.
+		"boardsTileIcons": func(t Tile) []TileLabel { return TileIcons(t.Labels) },
+		// boardsChipLabels: in fill mode, the labels that still get a (neutral text) chip: every named label except
+		// the one whose colour is the card fill. Unnamed labels carry no text and are skipped.
 		"boardsChipLabels": func(t Tile, p *PageData) []TileLabel { return ChipLabels(p.Board.CardColorMode, t.Labels) },
 		"boardsPresets":    func() []Preset { return Presets },
 		"boardsHexOf": func(c any) string {
 			h, _ := ResolveColor(colorStr(c))
 			return h
+		},
+		"boardsHasColor": func(c any) bool {
+			_, ok := ResolveColor(colorStr(c))
+			return ok
+		},
+		"boardsLabelStyle": func(c any) template.HTMLAttr { return colorVarAttr("--lc", "", c) },
+		"boardsLabelClass": func(c any) string {
+			cls, _ := LabelClassAndStyle(colorStr(c))
+			return cls
+		},
+		"boardsLabelAttr": func(c any) template.HTMLAttr {
+			_, st := LabelClassAndStyle(colorStr(c))
+			return st
+		},
+		"boardsLabelPatAttr": func(pat string) template.HTMLAttr { return LabelPatternAttr(pat) },
+		"boardsPillAttrs": func(c any) template.HTMLAttr {
+			s := strings.TrimSpace(colorStr(c))
+			if s == "" {
+				return template.HTMLAttr(` data-label-neutral="1"`)
+			}
+			if h, ok := ResolveColor(s); ok {
+				return template.HTMLAttr(` style="background:` + h + `;color:` + ReadableOn(h) + `;--lc-fg:` + ReadableOn(h) + `"`)
+			}
+			return template.HTMLAttr(` data-label-neutral="1"`)
 		},
 	})
 }

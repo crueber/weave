@@ -9,6 +9,7 @@
 <script src="/static/htmx.min.js"></script><script src="/static/weave.js" defer></script>{{if .User}}<script src="/static/auth_presence.js" defer></script><script src="/static/notify_live.js" defer></script>{{end}}
 </head>
 <body hx-boost="false" hx-headers='{"X-Requested-With":"weave"}'>
+{{template "label_icons_sprite"}}
 <header class="topbar">
   <a class="brand" href="/" aria-label="Weave home"><img class="brand-mark" src="/static/icon.svg" width="30" height="30" alt=""><span class="brand-word">Weave</span></a>
   {{block "topbar-page" .}}{{end}}

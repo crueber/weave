@@ -153,7 +153,15 @@
   function filterOpts(box) {
     var f = box.querySelector('[data-kpick-filter]'), q = f ? f.value.trim().toLowerCase() : '';
     var n = 0;
-    box.querySelectorAll('.boards-kopt').forEach(function (o) { var hide = !!q && (o.dataset.text || '').toLowerCase().indexOf(q) < 0; o.hidden = hide; if (!hide) n++; });
+    box.querySelectorAll('.boards-kopt').forEach(function (o) {
+      var hide = q ? ((o.dataset.text || '').toLowerCase().indexOf(q) < 0) : (o.dataset.collapsedOpt === '1');
+      o.hidden = hide;
+      if (!hide) n++;
+    });
+    box.querySelectorAll('.boards-qgroup').forEach(function (g) {
+      var anyVis = [].some.call(g.querySelectorAll('.boards-kopt'), function (o) { return !o.hidden; });
+      g.hidden = !anyVis;
+    });
     var none = box.querySelector('.boards-kpick-none'); if (none) none.hidden = n > 0;
     number(box);
   }

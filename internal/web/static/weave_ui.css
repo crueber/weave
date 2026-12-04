@@ -210,6 +210,28 @@ dialog::backdrop{background:var(--overlay);backdrop-filter:blur(3px)}
 .lc-lilac-eyes,.cards-color-lilac-eyes,.lc-sweet-lilac,.cards-color-sweet-lilac,.lc-sugar-plum,.cards-color-sugar-plum{background:var(--label-purple);color:var(--label-fg)}
 .lc-pink-tulip,.cards-color-pink-tulip{background:var(--label-pink);color:var(--label-fg)}
 .lc-muddy-grey,.cards-color-muddy-grey,.lc-dark-granite,.cards-color-dark-granite,.lc-light-concrete,.cards-color-light-concrete,.lc-light-mud,.cards-color-light-mud,.lc-grey-stone,.cards-color-grey-stone,.lc-silver-glint,.cards-color-silver-glint,.lc-gun-metal,.cards-color-gun-metal,.lc-wet-rock,.cards-color-wet-rock{background:var(--label-gray);color:var(--label-fg)}
+.cards-label.is-neutral,.pcal-lab.is-neutral,.boards-label.is-neutral,.boards-label[data-label-neutral],.cards-dot.is-neutral,.cm-labopt-dot.is-neutral{background:var(--surface-2);color:var(--fg);border:1px solid var(--border-strong);box-sizing:border-box}
+.cards-label.is-hex,.pcal-lab.is-hex,.boards-label.is-hex,.cards-dot.is-hex,.cm-labopt-dot.is-hex{background:var(--lc);color:var(--lc-fg,var(--label-fg))}
+
+/* Label monochrome icons + flat SVG mask patterns on pills and swatches (zero gradients) */
+.cm-lab-ico,.boards-lab-ico{width:.85em;height:.85em;flex:none;display:inline-block}
+[data-label-pattern]{position:relative;overflow:hidden;isolation:isolate}
+[data-label-pattern]>*{position:relative;z-index:1}
+[data-label-pattern]::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;background-color:var(--lc-fg,var(--label-fg,#fff));opacity:.28;-webkit-mask-repeat:repeat;mask-repeat:repeat;-webkit-mask-position:left center;mask-position:left center}
+.is-neutral[data-label-pattern]::before,[data-label-neutral][data-label-pattern]::before,.boards-lchip[data-label-pattern]::before,.bs-pat-mini[data-label-pattern]::before{background-color:var(--fg);opacity:.18}
+.boards-qlabel-dot[data-label-pattern]::before{opacity:.38}
+[data-label-pattern="dots"]::before{-webkit-mask-image:url("/static/patterns/dots.svg");mask-image:url("/static/patterns/dots.svg");-webkit-mask-size:12px 12px;mask-size:12px 12px}
+[data-label-pattern="grid"]::before{-webkit-mask-image:url("/static/patterns/grid.svg");mask-image:url("/static/patterns/grid.svg");-webkit-mask-size:14px 14px;mask-size:14px 14px}
+[data-label-pattern="diagonal"]::before{-webkit-mask-image:url("/static/patterns/diagonal.svg");mask-image:url("/static/patterns/diagonal.svg");-webkit-mask-size:9px 9px;mask-size:9px 9px}
+[data-label-pattern="crosshatch"]::before{-webkit-mask-image:url("/static/patterns/crosshatch.svg");mask-image:url("/static/patterns/crosshatch.svg");-webkit-mask-size:11px 11px;mask-size:11px 11px}
+[data-label-pattern="diamonds"]::before{-webkit-mask-image:url("/static/patterns/diamonds.svg");mask-image:url("/static/patterns/diamonds.svg");-webkit-mask-size:14px 14px;mask-size:14px 14px}
+[data-label-pattern="hexagons"]::before{-webkit-mask-image:url("/static/patterns/hexagons.svg");mask-image:url("/static/patterns/hexagons.svg");-webkit-mask-size:14px 24px;mask-size:14px 24px}
+[data-label-pattern="waves"]::before{-webkit-mask-image:url("/static/patterns/waves.svg");mask-image:url("/static/patterns/waves.svg");-webkit-mask-size:20px 10px;mask-size:20px 10px}
+[data-label-pattern="topography"]::before{-webkit-mask-image:url("/static/patterns/topography.svg");mask-image:url("/static/patterns/topography.svg");-webkit-mask-size:48px 48px;mask-size:48px 48px}
+[data-label-pattern="herringbone"]::before{-webkit-mask-image:url("/static/patterns/herringbone.svg");mask-image:url("/static/patterns/herringbone.svg");-webkit-mask-size:14px 14px;mask-size:14px 14px}
+[data-label-pattern="isometric"]::before{-webkit-mask-image:url("/static/patterns/isometric.svg");mask-image:url("/static/patterns/isometric.svg");-webkit-mask-size:18px 31px;mask-size:18px 31px}
+[data-label-pattern="arches"]::before{-webkit-mask-image:url("/static/patterns/arches.svg");mask-image:url("/static/patterns/arches.svg");-webkit-mask-size:18px 11px;mask-size:18px 11px}
+[data-label-pattern="terrazzo"]::before{-webkit-mask-image:url("/static/patterns/terrazzo.svg");mask-image:url("/static/patterns/terrazzo.svg");-webkit-mask-size:36px 36px;mask-size:36px 36px}
 
 /* ---- help tip: a "?" in a circle with a one-sentence tooltip (templates/_help_tip.html, positioned by weave.js) ---- */
 .help-tip{position:relative;display:inline-grid;place-items:center;flex:none;width:1.15rem;height:1.15rem;padding:0;border:1px solid var(--border-strong);border-radius:50%;background:transparent;color:var(--fg-2);font:700 .72rem/1 var(--font-sans);cursor:help;vertical-align:middle}

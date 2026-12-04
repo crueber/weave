@@ -506,10 +506,14 @@ func boardMemberIDs(ctx context.Context, q querier, boardID string) map[string]b
 	return out
 }
 
-const labelsOfBoard = `SELECT l.id,COALESCE(l.name,''),l.color,COALESCE(l.group_id,''),COALESCE(g.name,''),COALESCE(g.single_select,0)
+const labelsOfBoard = `SELECT l.id,COALESCE(l.name,''),l.color,l.pattern,l.icon,COALESCE(l.group_id,''),COALESCE(g.name,''),COALESCE(g.single_select,0)
 	FROM labels l LEFT JOIN label_groups g ON g.id=l.group_id
 	WHERE l.board_id=? OR (l.project_id=? AND (SELECT use_project_labels FROM projects WHERE id=?)=1)
-	ORDER BY COALESCE(g.position,0), l.position`
+	ORDER BY CASE WHEN l.group_id IS NULL THEN 1 ELSE 0 END, COALESCE(g.position,0), l.position, l.id`
+
+const labelGroupsOfBoard = `SELECT id,name,single_select,position FROM label_groups
+	WHERE board_id=? OR (project_id=? AND board_id IS NULL AND (SELECT use_project_labels FROM projects WHERE id=?)=1)
+	ORDER BY position, id`
 
 func labelAllowed(ctx context.Context, q querier, boardID, labelID string) bool {
 	var n int

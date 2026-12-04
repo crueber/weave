@@ -86,7 +86,7 @@ type Tile struct {
 	CanEdit bool
 	desc    string
 }
-type TileLabel struct{ ID, Name, Color string }
+type TileLabel struct{ ID, Name, Color, Pattern, Icon string }
 type TileMember struct {
 	ID, Name, Avatar string
 	IsAgent          bool
@@ -140,6 +140,7 @@ type PageData struct {
 	Columns     []Column
 	Filter      Filter
 	Labels      []Label
+	LabelGroups []LabelGroup
 	Members     []Member // user members for the member filter
 	Saved       []SavedFilter
 	Query       string // raw filter query for links
@@ -295,7 +296,7 @@ func loadPageWith(e *ops.Env, d BoardDetail, v url.Values, opts pageOpts) (*Page
 	}
 	pd := &PageData{Board: b, Level: levelName(caps.Level), Caps: caps, CanEdit: caps.CanEdit, CanManage: caps.CanManage, ReadOnly: readOnly,
 		Public: readOnly && e.User == nil, Filter: parseFilter(filterValues), Show: boardShow(v), showValues: cloneQuery(v),
-		UserID: userID, LabelID: firstQueryValue(v, "labelId"), MemberID: firstQueryValue(v, "memberId"), Labels: d.Labels}
+		UserID: userID, LabelID: firstQueryValue(v, "labelId"), MemberID: firstQueryValue(v, "memberId"), Labels: d.Labels, LabelGroups: d.LabelGroups}
 	if pd.Show != boardShowActive {
 		// Archive controls submit singular IDs. Accept the old repeated names too so existing links
 		// still select the same option; an explicit singular value takes precedence.

@@ -1701,8 +1701,10 @@ Create a label on a board (project-wide when the project uses project labels)
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--boardId` | path | string | yes |  |
-| `--name` | body | string |  | label name (may be empty for colour-only labels) |
-| `--color` | body | string | yes | palette colour name (e.g. berry-red) or #rrggbb |
+| `--name` | body | string |  | label name (may be empty for colour/pattern/icon-only labels) |
+| `--color` | body | string |  | palette colour name (e.g. berry-red), #rrggbb, or empty for no colour |
+| `--pattern` | body | string |  | optional flat pattern slug (e.g. diagonal, dots, grid) |
+| `--icon` | body | string |  | optional monochrome icon slug (e.g. bug, sparkle, flame, arrow-up) |
 | `--groupId` | body | string |  | label group id |
 | `--position` | body | number |  |  |
 
@@ -1745,7 +1747,9 @@ Create a project-wide label (project manager)
 |---|---|---|---|---|
 | `--projectId` | path | string | yes |  |
 | `--name` | body | string |  |  |
-| `--color` | body | string | yes |  |
+| `--color` | body | string |  | palette colour name, #rrggbb, or empty for no colour |
+| `--pattern` | body | string |  | optional flat pattern slug |
+| `--icon` | body | string |  | optional monochrome icon slug |
 | `--groupId` | body | string |  |  |
 | `--position` | body | number |  |  |
 
@@ -1760,14 +1764,16 @@ List project-wide labels
 
 ### `weave label update`
 
-Update a label's name, colour or group  
+Update a label's name, colour, pattern, icon or group  
 `PATCH /labels/{id}` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--id` | path | string | yes |  |
 | `--name` | body | string |  |  |
-| `--color` | body | string |  |  |
+| `--color` | body | string |  | palette colour name, #rrggbb, or empty string to clear colour |
+| `--pattern` | body | string |  | flat pattern slug, or empty string to clear pattern |
+| `--icon` | body | string |  | monochrome icon slug, or empty string to clear icon |
 | `--groupId` | body | string |  | empty string removes the label from its group |
 
 ## labelgroup

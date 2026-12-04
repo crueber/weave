@@ -126,44 +126,91 @@
 </section>{{end}}
 
 {{define "boards_set_labels"}}{{template "boards_set_labels_in" .Data}}{{end}}
+{{define "bs_label_color_pop"}}<details class="bs-pop"><summary class="bs-swatch{{if not (boardsHasColor .Color)}} bs-swatch-none{{end}}"{{if boardsHasColor .Color}} style="background:{{boardsHexOf .Color}}"{{end}} aria-label="Colour: {{if boardsHasColor .Color}}{{.Color}}{{else}}None{{end}}" title="Colour: {{if boardsHasColor .Color}}{{.Color}}{{else}}None{{end}}"></summary>
+  <div class="bs-palette" role="radiogroup" aria-label="Colour">
+    <label title="None (no colour)"><input type="radio" name="color" value="" data-swatch-hex=""{{if not (boardsHasColor .Color)}} checked{{end}}><i class="bs-sw-none"></i><span class="sr-only">None</span></label>
+    {{range boardsColors}}<label title="{{.}}"><input type="radio" name="color" value="{{.}}" data-swatch-hex="{{boardsHexOf .}}"{{if eq . $.Color}} checked{{end}}><i style="background:{{boardsColor .}}"></i><span class="sr-only">{{.}}</span></label>{{end}}
+  </div></details>{{end}}
+{{define "bs_label_pat_pop"}}<details class="bs-pop bs-pop-pat"><summary class="bs-pat-mini{{if not (boardsValidLabelPattern .Pattern)}} is-none{{end}}"{{boardsLabelPatAttr .Pattern}} aria-label="Pattern: {{if boardsValidLabelPattern .Pattern}}{{.Pattern}}{{else}}None{{end}}" title="Pattern: {{if boardsValidLabelPattern .Pattern}}{{.Pattern}}{{else}}None{{end}}"></summary>
+  <div class="bs-pat-pop" role="radiogroup" aria-label="Pattern">
+    <label title="No pattern"><input type="radio" name="pattern" value="" data-pat-slug=""{{if not (boardsValidLabelPattern .Pattern)}} checked{{end}}><span class="bs-pat-mini is-none"></span><small>None</small></label>
+    {{range boardsLabelPatterns}}<label title="{{.Label}}"><input type="radio" name="pattern" value="{{.Slug}}" data-pat-slug="{{.Slug}}"{{if eq .Slug $.Pattern}} checked{{end}}><span class="bs-pat-mini" data-label-pattern="{{.Slug}}"></span><small>{{.Label}}</small></label>{{end}}
+  </div></details>{{end}}
+{{define "bs_label_ico_pop"}}<details class="bs-pop bs-pop-ico"><summary class="bs-ico-mini{{if not (boardsValidLabelIcon .Icon)}} is-none{{end}}" aria-label="Icon: {{if boardsValidLabelIcon .Icon}}{{.Icon}}{{else}}None{{end}}" title="Icon: {{if boardsValidLabelIcon .Icon}}{{.Icon}}{{else}}None{{end}}">{{if boardsValidLabelIcon .Icon}}<svg class="ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{else}}<span aria-hidden="true">&#9675;</span>{{end}}</summary>
+  <div class="bs-ico-pop" role="radiogroup" aria-label="Icon">
+    <label title="No icon"><input type="radio" name="icon" value="" data-ico-slug=""{{if not (boardsValidLabelIcon .Icon)}} checked{{end}}><span class="bs-ico-cell is-none" aria-hidden="true">&times;</span><span class="sr-only">None</span></label>
+    {{range boardsLabelIcons}}<label title="{{.Label}}"><input type="radio" name="icon" value="{{.Slug}}" data-ico-slug="{{.Slug}}"{{if eq .Slug $.Icon}} checked{{end}}><span class="bs-ico-cell"><svg class="ico" aria-hidden="true"><use href="#li-{{.Slug}}"/></svg></span><span class="sr-only">{{.Label}}</span></label>{{end}}
+  </div></details>{{end}}
+
 {{define "boards_set_labels_in"}}<section id="set-labels" class="boards-sec bs-panel{{if eq .Active "labels"}} is-active{{end}}" data-panel="labels" aria-labelledby="set-labels-h">
   <div class="bs-sec-head"><h2 id="set-labels-h">Labels</h2></div>
-  <p class="bs-desc">Colour-code cards.{{if .Caps.CanEditLabels}} Drag the handle (or use the arrows) to reorder; rename inline.{{end}}{{if .UseProjectLabels}} This project uses project-wide labels, which only project managers can change.{{else if not .Caps.CanEditLabels}} Editors and owners change labels.{{end}}</p>
-  {{$lo := not .Caps.CanEditLabels}}{{if .Caps.CanEditLabels}}<form class="bs-add bs-add-label" data-cap="board-labels-add" hx-post="/ui/boards/{{.Board.ID}}/labels" hx-target="#set-labels" hx-swap="outerHTML">
-    <details class="bs-pop"><summary class="bs-swatch" style="background:{{boardsColor "muddy-grey"}}" aria-label="Choose colour"></summary>
-      <div class="bs-palette" role="radiogroup" aria-label="Colour">{{range $i, $c := boardsColors}}<label title="{{$c}}"><input type="radio" name="color" value="{{$c}}"{{if eq $i 0}} checked{{end}}><i style="background:{{boardsColor $c}}"></i><span class="sr-only">{{$c}}</span></label>{{end}}</div></details>
-    <label class="sr-only" for="bs-newlabel">New label name</label>
-    <input id="bs-newlabel" name="name" placeholder="New label name">
-    <label class="sr-only" for="bs-newlabel-g">Group</label>
-    <select id="bs-newlabel-g" name="groupId"><option value="">No group</option>{{range .LabelGroups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
-    <input type="hidden" name="_board" value="{{.Board.ID}}"><button class="primary">Add label</button></form>{{end}}
-  <div class="bs-labels"{{if not $lo}} data-sortable="/ui/boards/{{.Board.ID}}/labels/drop" data-target="#set-labels" data-swap="outerHTML"{{end}}>
-  {{range .LabelRows}}{{$cur := .Color}}{{$grp := deref .GroupID}}{{if $lo}}<div class="bs-label bs-ro" data-id="{{.ID}}"><span class="bs-swatch" style="background:{{boardsColor .Color}}" role="img" aria-label="Colour: {{.Color}}"></span><span class="bs-ro-name">{{if .Name}}{{deref .Name}}{{else}}<i>Unnamed label</i>{{end}}</span>{{range $.LabelGroups}}{{if eq .ID $grp}}<span class="boards-badge">{{.Name}}</span>{{end}}{{end}}</div>{{else}}<form class="bs-label" data-id="{{.ID}}" hx-patch="/ui/labels/{{.ID}}" hx-trigger="change" hx-target="#set-labels" hx-swap="outerHTML">
-    <span class="bs-grip" aria-hidden="true" title="Drag to reorder">&#8942;&#8942;</span>
-    <details class="bs-pop"><summary class="bs-swatch" style="background:{{boardsColor .Color}}" aria-label="Colour: {{.Color}}"></summary>
-      <div class="bs-palette" role="radiogroup" aria-label="Colour">{{range boardsColors}}<label title="{{.}}"><input type="radio" name="color" value="{{.}}"{{if eq . $cur}} checked{{end}}><i style="background:{{boardsColor .}}"></i><span class="sr-only">{{.}}</span></label>{{end}}</div></details>
-    <label class="sr-only" for="bs-ln-{{.ID}}">Label name</label>
-    <input id="bs-ln-{{.ID}}" name="name" value="{{deref .Name}}" placeholder="Unnamed label">
-    <label class="sr-only" for="bs-lg-{{.ID}}">Group</label>
-    <select id="bs-lg-{{.ID}}" name="groupId"><option value="">No group</option>{{range $.LabelGroups}}<option value="{{.ID}}"{{if eq .ID $grp}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-    <input type="hidden" name="_board" value="{{$.Board.ID}}">
-    <span class="bs-moves"><button type="button" aria-label="Move up"{{if not .PrevID}} disabled{{end}} hx-post="/ui/labels/{{.ID}}/move" hx-vals='{"beforeId":"{{.PrevID}}","_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML">&#9650;</button><button type="button" aria-label="Move down"{{if not .NextID}} disabled{{end}} hx-post="/ui/labels/{{.ID}}/move" hx-vals='{"afterId":"{{.NextID}}","_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML">&#9660;</button></span>
-    <button type="button" class="bs-x" aria-label="Delete label" title="Delete" hx-delete="/ui/labels/{{.ID}}" hx-vals='{"_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML" hx-confirm="Delete this label from all cards?">&times;</button>
-  </form>{{end}}{{else}}<p class="bs-empty-row">No labels yet.</p>{{end}}
+  <p class="bs-desc">Style cards with any mix of colour, pattern, and icon. Labels can have no colour at all so pattern- or icon-only labels layer cleanly onto coloured cards.{{if .Caps.CanEditLabels}} Drag the handle (or use arrows) to reorder.{{end}}{{if .UseProjectLabels}} This project uses project-wide labels, which only project managers can change.{{else if not .Caps.CanEditLabels}} Editors and owners change labels.{{end}}</p>
+  {{$lo := not .Caps.CanEditLabels}}{{$hasGroups := gt (len .LabelGroups) 0}}
+  <div class="bs-lgroups">
+  {{range .GroupedLabels}}{{$sg := .}}{{$g := .Group}}
+    <section class="bs-lgroup-card{{if not $g}} bs-lgroup-ungrouped{{end}}">
+      {{if $g}}
+      <header class="bs-lgroup-head">
+        {{if $lo}}
+          <span class="bs-ro-name"><strong>{{$g.Name}}</strong></span>
+          {{if $g.SingleSelect}}<span class="boards-badge">Single select</span>{{end}}
+        {{else}}
+          <form class="bs-group bs-lgroup-form" hx-patch="/ui/label-groups/{{$g.ID}}" hx-trigger="change" hx-target="#set-labels" hx-swap="outerHTML">
+            <label class="sr-only" for="bs-gn-{{$g.ID}}">Group name</label>
+            <input id="bs-gn-{{$g.ID}}" name="name" value="{{$g.Name}}" required>
+            <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="singleSelect" value="true"{{if $g.SingleSelect}} checked{{end}}><input type="hidden" name="singleSelect" value="false"><i aria-hidden="true"></i></span> Single select</label>
+            <input type="hidden" name="_board" value="{{$.Board.ID}}">
+            <span class="bs-moves"><button type="button" aria-label="Move group up"{{if not $sg.PrevID}} disabled{{end}} hx-post="/ui/boards/{{$.Board.ID}}/label-groups/{{$g.ID}}/move" hx-vals='{"beforeId":"{{$sg.PrevID}}"}' hx-target="#set-labels" hx-swap="outerHTML">&#9650;</button><button type="button" aria-label="Move group down"{{if not $sg.NextID}} disabled{{end}} hx-post="/ui/boards/{{$.Board.ID}}/label-groups/{{$g.ID}}/move" hx-vals='{"afterId":"{{$sg.NextID}}"}' hx-target="#set-labels" hx-swap="outerHTML">&#9660;</button></span>
+            <button type="button" class="bs-x" aria-label="Delete group {{$g.Name}}" title="Delete group" hx-delete="/ui/label-groups/{{$g.ID}}" hx-vals='{"_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML" hx-confirm="Delete group {{$g.Name}} (labels are kept)?">&times;</button>
+          </form>
+        {{end}}
+      </header>
+      {{else if $hasGroups}}
+      <header class="bs-lgroup-head bs-lgroup-head-plain"><span class="bs-lgroup-title">Ungrouped</span></header>
+      {{end}}
+      <div class="bs-labels"{{if not $lo}} data-sortable="/ui/boards/{{$.Board.ID}}/labels/drop" data-container="{{if $g}}{{$g.ID}}{{end}}" data-target="#set-labels" data-swap="outerHTML"{{end}}>
+      {{range $sg.Labels}}{{$grp := deref .GroupID}}{{if $lo}}
+        <div class="bs-label bs-ro" data-id="{{.ID}}">
+          <span class="bs-swatch{{if not (boardsHasColor .Color)}} bs-swatch-none{{end}}"{{if boardsHasColor .Color}} style="background:{{boardsHexOf .Color}}"{{end}}{{boardsLabelPatAttr .Pattern}} role="img" aria-label="Colour: {{if boardsHasColor .Color}}{{.Color}}{{else}}None{{end}}"></span>
+          {{if boardsValidLabelIcon .Icon}}<span class="bs-ico-mini"><svg class="ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg></span>{{end}}
+          <span class="bs-ro-name">{{if .Name}}{{deref .Name}}{{else}}<i>Unnamed label</i>{{end}}</span>
+          {{if boardsValidLabelPattern .Pattern}}<span class="boards-badge">{{.Pattern}}</span>{{end}}
+        </div>
+      {{else}}
+        <form class="bs-label" data-id="{{.ID}}" hx-patch="/ui/labels/{{.ID}}" hx-trigger="change" hx-target="#set-labels" hx-swap="outerHTML">
+          <span class="bs-grip" aria-hidden="true" title="Drag to reorder">&#8942;&#8942;</span>
+          {{template "bs_label_color_pop" (dict "Color" .Color)}}
+          {{template "bs_label_pat_pop" (dict "Pattern" .Pattern)}}
+          {{template "bs_label_ico_pop" (dict "Icon" .Icon)}}
+          <label class="sr-only" for="bs-ln-{{.ID}}">Label name</label>
+          <input id="bs-ln-{{.ID}}" name="name" value="{{deref .Name}}" placeholder="Unnamed label">
+          {{if $hasGroups}}<label class="sr-only" for="bs-lg-{{.ID}}">Group</label>
+          <select id="bs-lg-{{.ID}}" name="groupId"><option value="">No group</option>{{range $.LabelGroups}}<option value="{{.ID}}"{{if eq .ID $grp}} selected{{end}}>{{.Name}}</option>{{end}}</select>{{end}}
+          <input type="hidden" name="_board" value="{{$.Board.ID}}">
+          <span class="bs-moves"><button type="button" aria-label="Move up"{{if not .PrevID}} disabled{{end}} hx-post="/ui/labels/{{.ID}}/move" hx-vals='{"beforeId":"{{.PrevID}}","_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML">&#9650;</button><button type="button" aria-label="Move down"{{if not .NextID}} disabled{{end}} hx-post="/ui/labels/{{.ID}}/move" hx-vals='{"afterId":"{{.NextID}}","_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML">&#9660;</button></span>
+          <button type="button" class="bs-x" aria-label="Delete label" title="Delete" hx-delete="/ui/labels/{{.ID}}" hx-vals='{"_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML" hx-confirm="Delete this label from all cards?">&times;</button>
+        </form>
+      {{end}}{{else}}<p class="bs-empty-row">{{if $g}}No labels in {{$g.Name}} yet.{{else}}No ungrouped labels.{{end}}</p>{{end}}
+      </div>
+      {{if $.Caps.CanEditLabels}}<form class="bs-add bs-add-label bs-add-in-group"{{if not $g}} data-cap="board-labels-add"{{end}} hx-post="/ui/boards/{{$.Board.ID}}/labels" hx-target="#set-labels" hx-swap="outerHTML">
+        {{template "bs_label_color_pop" (dict "Color" "muddy-grey")}}
+        {{template "bs_label_pat_pop" (dict "Pattern" "")}}
+        {{template "bs_label_ico_pop" (dict "Icon" "")}}
+        <label class="sr-only" for="bs-newlabel-{{if $g}}{{$g.ID}}{{else}}ungrouped{{end}}">New label name</label>
+        <input id="bs-newlabel-{{if $g}}{{$g.ID}}{{else}}ungrouped{{end}}" name="name" placeholder="{{if $g}}Add label to {{$g.Name}}...{{else}}New label name...{{end}}">
+        <input type="hidden" name="groupId" value="{{if $g}}{{$g.ID}}{{end}}">
+        <input type="hidden" name="_board" value="{{$.Board.ID}}"><button class="primary">Add label</button></form>{{end}}
+    </section>
+  {{end}}
   </div>
-  <h3 class="bs-sub">Label groups</h3>
-  <p class="bs-desc">Group related labels. A single-select group lets a card carry only one of its labels.</p>
-  {{range .LabelGroups}}{{if $lo}}<div class="bs-group bs-ro"><span class="bs-ro-name">{{.Name}}</span>{{if .SingleSelect}}<span class="boards-badge">single select</span>{{end}}</div>{{else}}<form class="bs-group" hx-patch="/ui/label-groups/{{.ID}}" hx-trigger="change" hx-target="#set-labels" hx-swap="outerHTML">
-    <label class="sr-only" for="bs-gn-{{.ID}}">Group name</label>
-    <input id="bs-gn-{{.ID}}" name="name" value="{{.Name}}" required>
-    <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="singleSelect" value="true"{{if .SingleSelect}} checked{{end}}><input type="hidden" name="singleSelect" value="false"><i aria-hidden="true"></i></span> Single select</label>
-    <input type="hidden" name="_board" value="{{$.Board.ID}}">
-    <button type="button" class="bs-x" aria-label="Delete group {{.Name}}" title="Delete group" hx-delete="/ui/label-groups/{{.ID}}" hx-vals='{"_board":"{{$.Board.ID}}"}' hx-target="#set-labels" hx-swap="outerHTML" hx-confirm="Delete group (labels are kept)?">&times;</button>
-  </form>{{end}}{{else}}<p class="bs-empty-row">No groups.</p>{{end}}
-  {{if not $lo}}<form class="bs-add" hx-post="/ui/boards/{{.Board.ID}}/label-groups" hx-target="#set-labels" hx-swap="outerHTML">
-    <label class="sr-only" for="bs-newgroup">New group name</label><input id="bs-newgroup" name="name" placeholder="New group name" required>
-    <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="singleSelect" value="true"><input type="hidden" name="singleSelect" value="false"><i aria-hidden="true"></i></span> Single select</label>
-    <input type="hidden" name="_board" value="{{.Board.ID}}"><button>Add group</button></form>{{end}}
+  {{if not $lo}}<div class="bs-addgroup-bar">
+    <h3 class="bs-sub">New label group</h3>
+    <p class="bs-desc">Group related labels (like Types or Priority). A single-select group lets a card carry only one of its labels and collapses pickers once chosen.</p>
+    <form class="bs-add" hx-post="/ui/boards/{{.Board.ID}}/label-groups" hx-target="#set-labels" hx-swap="outerHTML">
+      <label class="sr-only" for="bs-newgroup">New group name</label><input id="bs-newgroup" name="name" placeholder="New group name" required>
+      <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="singleSelect" value="true"><input type="hidden" name="singleSelect" value="false"><i aria-hidden="true"></i></span> Single select</label>
+      <input type="hidden" name="_board" value="{{.Board.ID}}"><button>Add group</button></form>
+  </div>{{end}}
 </section>{{end}}
 
 {{define "boards_set_filters"}}{{template "boards_set_filters_in" .Data}}{{end}}
@@ -268,14 +315,14 @@
   </div>
 </section>{{end}}
 
-{{/* Preview of the card colouring mode: a real tile built from the board's first two labels (or sample colours). */}}
-{{define "bs_cc_preview"}}{{$a := "#8a5cf0"}}{{$b := "#d6455d"}}{{$an := "Design"}}{{$bn := "Urgent"}}
-  {{range $i, $l := .LabelRows}}{{if eq $i 0}}{{$a = boardsHexOf $l.Color}}{{$an = deref $l.Name}}{{else if eq $i 1}}{{$b = boardsHexOf $l.Color}}{{$bn = deref $l.Name}}{{end}}{{end}}
-  <article class="boards-tile bs-cc-tile"{{if eq .Board.CardColorMode "fill"}} data-card-fill="1" style="--card-color:{{$a}}"{{end}}>
-    {{if eq .Board.CardColorMode "fill"}}<div class="boards-tile-labels boards-lchips"><span class="boards-lchip">{{$bn}}</span></div>
-    {{else}}<div class="boards-tile-labels"><span class="boards-label bs-cc-label" style="background:{{$a}}"><span class="boards-label-text">{{$an}}</span></span><span class="boards-label bs-cc-label" style="background:{{$b}}"><span class="boards-label-text">{{$bn}}</span></span></div>{{end}}
+{{/* Preview of the card colouring mode: a real tile built from the board's first coloured/patterned labels (or sample colours). */}}
+{{define "bs_cc_preview"}}{{$a := "#8a5cf0"}}{{$b := "#d6455d"}}{{$an := "Design"}}{{$bn := "Urgent"}}{{$pat := ""}}{{$icoA := ""}}{{$hasA := false}}{{$hasB := false}}
+  {{range .LabelRows}}{{$h := boardsHexOf .Color}}{{if and (not $hasA) $h}}{{$a = $h}}{{$an = deref .Name}}{{$hasA = true}}{{else if and (not $hasB) (or .Name $h)}}{{$b = $h}}{{$bn = deref .Name}}{{$hasB = true}}{{end}}{{if and (not $pat) (boardsValidLabelPattern .Pattern)}}{{$pat = .Pattern}}{{end}}{{if and (not $icoA) (boardsValidLabelIcon .Icon)}}{{$icoA = .Icon}}{{end}}{{end}}
+  <article class="boards-tile bs-cc-tile"{{if eq .Board.CardColorMode "fill"}} data-card-fill="1" style="--card-color:{{$a}}"{{if $pat}} data-card-pattern="{{$pat}}"{{end}}{{end}}>
+    {{if eq .Board.CardColorMode "fill"}}<div class="boards-tile-labels boards-lchips"><span class="boards-lchip">{{if $bn}}{{$bn}}{{else}}High{{end}}</span></div>
+    {{else}}<div class="boards-tile-labels"><span class="boards-label bs-cc-label" style="background:{{$a}}"{{boardsLabelPatAttr $pat}}><span class="boards-label-text">{{$an}}</span></span><span class="boards-label bs-cc-label"{{if $b}} style="background:{{$b}}"{{else}} data-label-neutral="1"{{end}}><span class="boards-label-text">{{if $bn}}{{$bn}}{{else}}High{{end}}</span></span></div>{{end}}
     <div class="boards-tile-name"><span class="boards-tile-link">Write the launch announcement</span></div>
-    <div class="boards-tile-meta"><span class="boards-due boards-due-overdue">Overdue &middot; Nov 9</span></div>
+    <div class="boards-tile-meta">{{if $icoA}}<span class="boards-meta boards-lico"><svg class="ico" aria-hidden="true"><use href="#li-{{$icoA}}"/></svg></span>{{end}}<span class="boards-due boards-due-overdue">Overdue &middot; Nov 9</span></div>
   </article>{{end}}
 
 {{/* "Agents": connect AI agents to this board (the "Connect an agent" dialog, shown to everyone who can view the board). */}}

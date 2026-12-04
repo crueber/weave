@@ -200,7 +200,8 @@
     if (mi) { var mn = mi.closest('details'); setTimeout(function () { if (mn) mn.removeAttribute('open'); }, 0); return; }
     if (!t.closest('details.cards-pop, details.x-pop, #cm-help')) { closePops(); showHelp(false); }
   });
-  // popovers stay open across the re-render that follows each multi-select action (members, labels)
+  // popovers stay open across the re-render that follows each multi-select action (members, labels, multi lg-*),
+  // and when deselecting in a single-select group popover (so all group options immediately re-open for choosing another)
   var KEEP = { members: 1, labels: 1 };
   document.body.addEventListener('htmx:beforeSwap', function (e) {
     var t = e.detail.target;
@@ -223,10 +224,16 @@
     if (t.id !== 'card-modal') return;
     var o = t.querySelector('details.cards-pop[open]');
     var idx = -1;
-    if (o && KEEP[o.dataset.pop]) {
+    var popName = o && o.dataset.pop;
+    var isSingleGroup = o && o.dataset.single === '1';
+    var reqElt = (e.detail.requestConfig && e.detail.requestConfig.elt) || e.detail.elt;
+    var wasDeselect = !!(st.wasDeselect || (reqElt && reqElt.getAttribute && reqElt.getAttribute('aria-pressed') === 'true'));
+    st.wasDeselect = false;
+    var keepPop = !!(popName && (KEEP[popName] || (popName.indexOf('lg-') === 0 && (!isSingleGroup || wasDeselect))));
+    if (keepPop) {
       var opts = [].slice.call(o.querySelectorAll('.cm-opt, .cm-labopt'));
       idx = opts.indexOf(document.activeElement);
-      st.reopen = { name: o.dataset.pop, idx: idx, filter: (o.querySelector('.cm-filter') || {}).value || '' };
+      st.reopen = { name: popName, idx: idx, filter: (o.querySelector('.cm-filter') || {}).value || '' };
     } else st.reopen = null;
     // keep the (already loaded) sections visible during the re-render so nothing flashes to a skeleton
     st.stash = { scroll: modal() && modal().open ? modal().scrollTop : window.scrollY, html: {} };
@@ -389,6 +396,7 @@
   });
   document.body.addEventListener('htmx:beforeRequest', function (e) {
     var f = e.detail.elt;
+    st.wasDeselect = !!(f && f.getAttribute && f.getAttribute('aria-pressed') === 'true' && f.closest && f.closest('details.cards-pop'));
     if (f && f.dataset && f.dataset.skipLoad) { delete f.dataset.skipLoad; e.preventDefault(); return; }
     if (f && f.id === 'cm-comment-form' && !f.querySelector('textarea').value.trim()) e.preventDefault();
     if (f && f.matches && f.matches('[data-add-task]')) st.focusTask = f.dataset.addTask;
@@ -639,7 +647,7 @@
     if (k === 'j' || k === 'ArrowRight') { if (k === 'ArrowRight' && e.target.closest && e.target.closest('[role=tablist]')) return; e.preventDefault(); go(1); }
     else if (k === 'k' || k === 'ArrowLeft') { if (k === 'ArrowLeft' && e.target.closest && e.target.closest('[role=tablist]')) return; e.preventDefault(); go(-1); }
     else if (k === 'm') { e.preventDefault(); togglePop('members'); }
-    else if (k === 'l' || k === 'L') { e.preventDefault(); togglePop('labels'); }
+    else if (k === 'l' || k === 'L') { e.preventDefault(); if (!togglePop('labels')) { var fg = cm.querySelector('details.cards-pop[data-pop^="lg-"]'); if (fg) togglePop(fg.dataset.pop); } }
     else if (k === 'p') { e.preventDefault(); togglePop('location'); }
     else if (k === 'd') { e.preventDefault(); togglePop('due'); }
     else if (k === 'a') { e.preventDefault(); var fi = cm.querySelector('[data-attach-input]'); if (fi) fi.click(); }

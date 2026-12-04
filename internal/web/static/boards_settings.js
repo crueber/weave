@@ -49,6 +49,44 @@
     document.querySelectorAll('[data-combo]').forEach(c => { if (!c.contains(e.target)) closeCombo(c); });
     document.querySelectorAll('[data-proj-pick]').forEach(f => { if (!f.contains(e.target)) { const p = projParts(f); if (p) closeProj(p); } });
   });
+  // keep .bs-pop pickers mutually exclusive and update add-label summary previews cleanly
+  document.addEventListener('toggle', e => {
+    const d = e.target; if (!d || !d.classList?.contains('bs-pop') || !d.open) return;
+    document.querySelectorAll('.bs-pop[open]').forEach(other => { if (other !== d) other.open = false; });
+  }, true);
+  document.addEventListener('change', e => {
+    const inp = e.target; const add = inp.closest?.('.bs-add-label'); if (!add) return;
+    const pop = inp.closest('.bs-pop'); if (!pop) return;
+    const sum = pop.querySelector('summary'); if (!sum) return;
+    if (inp.name === 'color') {
+      const hex = inp.dataset.swatchHex || '';
+      sum.classList.toggle('bs-swatch-none', !hex);
+      if (hex) sum.style.background = hex; else sum.style.removeProperty('background');
+    } else if (inp.name === 'pattern') {
+      const slug = inp.dataset.patSlug || '';
+      sum.classList.toggle('is-none', !slug);
+      if (slug) sum.setAttribute('data-label-pattern', slug); else sum.removeAttribute('data-label-pattern');
+    } else if (inp.name === 'icon') {
+      const slug = inp.dataset.icoSlug || '';
+      sum.classList.toggle('is-none', !slug);
+      sum.textContent = '';
+      if (/^[a-z0-9-]+$/.test(slug)) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'ico');
+        svg.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', '#li-' + slug);
+        svg.appendChild(use);
+        sum.appendChild(svg);
+      } else {
+        const sp = document.createElement('span');
+        sp.setAttribute('aria-hidden', 'true');
+        sp.textContent = '○';
+        sum.appendChild(sp);
+      }
+    }
+    pop.open = false;
+  });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') document.querySelectorAll('.bs-pop[open]').forEach(d => { d.open = false; d.querySelector('summary').focus(); });
   });

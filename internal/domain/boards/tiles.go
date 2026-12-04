@@ -122,11 +122,11 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 		return nil, err
 	}
 	// only the labels shown on this board (its own and its project's), never another board's labels on the same card
-	if err := eachRow(e, `SELECT cl.card_id,l.id,COALESCE(l.name,''),l.color FROM card_labels cl JOIN labels l ON l.id=cl.label_id JOIN card_placements p ON p.card_id=cl.card_id`+joinLists+`
+	if err := eachRow(e, `SELECT cl.card_id,l.id,COALESCE(l.name,''),l.color,l.pattern,l.icon FROM card_labels cl JOIN labels l ON l.id=cl.label_id JOIN card_placements p ON p.card_id=cl.card_id`+joinLists+`
 		WHERE p.board_id=?1 AND `+db.LabelOnBoard("l", "?1")+whereLists+only+` ORDER BY l.position, l.id`, args, func(r *sql.Rows) {
 		var cid string
 		var l TileLabel
-		_ = r.Scan(&cid, &l.ID, &l.Name, &l.Color)
+		_ = r.Scan(&cid, &l.ID, &l.Name, &l.Color, &l.Pattern, &l.Icon)
 		if i, ok := byID[cid]; ok {
 			tiles[i].Labels = append(tiles[i].Labels, l)
 		}

@@ -399,7 +399,7 @@ func registerUI() {
 	for _, op := range []string{"label.create", "label.update", "label.move", "label.delete", "labelgroup.create", "labelgroup.update", "labelgroup.delete"} {
 		mut(op, toLabels)
 	}
-	// Drag-to-reorder on the labels list: delegates to label.move, then re-renders the section.
+	// Drag-to-reorder (and cross-group drop) on the labels list: updates group if changed, delegates to label.move, then re-renders.
 	web.Route("POST /ui/boards/{boardId}/labels/drop", func(c *web.Ctx) error {
 		if err := c.R.ParseForm(); err != nil {
 			return ops.Invalid("bad form")
@@ -408,12 +408,47 @@ func registerUI() {
 		if err := authz.RequireBoard(c.Env, boardID, authz.Edit); err != nil {
 			return err
 		}
-		form := url.Values{"id": {c.R.FormValue("id")}, "afterId": {c.R.FormValue("afterId")}, "beforeId": {c.R.FormValue("beforeId")}}
+		id := c.R.FormValue("id")
+		if c.R.Form.Has("container") {
+			wantGroup := c.R.FormValue("container")
+			var curGroup string
+			if err := c.Env.DB.QueryRowContext(c.R.Context(), `SELECT COALESCE(group_id,'') FROM labels WHERE id=?`, id).Scan(&curGroup); err == nil && curGroup != wantGroup {
+				if _, err := ops.Call(c.Env, "label.update", &LabelUpdateIn{ID: id, GroupID: &wantGroup}); err != nil {
+					return err
+				}
+			}
+		}
+		form := url.Values{"id": {id}, "afterId": {c.R.FormValue("afterId")}, "beforeId": {c.R.FormValue("beforeId")}}
 		if _, err := CallByForm(c.Env, "label.move", form); err != nil {
 			return err
 		}
 		c.W.Header().Set("HX-Retarget", "#set-labels")
 		c.W.Header().Set("HX-Reswap", "outerHTML")
+		return renderSection(c, boardID, "boards_set_labels")
+	})
+	// Move a label group up or down in Board Settings (affects label group order and card fill precedence).
+	web.Route("POST /ui/boards/{boardId}/label-groups/{id}/move", func(c *web.Ctx) error {
+		if err := c.R.ParseForm(); err != nil {
+			return ops.Invalid("bad form")
+		}
+		boardID := c.R.PathValue("boardId")
+		if err := authz.RequireBoardLabels(c.Env, boardID); err != nil {
+			return err
+		}
+		id := c.R.PathValue("id")
+		g, err := requireGroup(c.Env, id)
+		if err != nil {
+			return err
+		}
+		var pos float64
+		if g.BoardID != nil {
+			pos = PlaceBetween(c.R.Context(), c.Env.DB, "label_groups", "board_id=? AND id<>?", []any{*g.BoardID, g.ID}, c.R.FormValue("afterId"), c.R.FormValue("beforeId"))
+		} else if g.ProjectID != nil {
+			pos = PlaceBetween(c.R.Context(), c.Env.DB, "label_groups", "project_id=? AND board_id IS NULL AND id<>?", []any{*g.ProjectID, g.ID}, c.R.FormValue("afterId"), c.R.FormValue("beforeId"))
+		}
+		if _, err := ops.Call(c.Env, "labelgroup.update", &GroupUpdateIn{ID: id, Position: &pos}); err != nil {
+			return err
+		}
 		return renderSection(c, boardID, "boards_set_labels")
 	})
 	web.Route(ops.Get("label.project.list").UI, func(c *web.Ctx) error { return renderProjectLabels(c, c.R.PathValue("projectId")) })
@@ -509,6 +544,7 @@ type SettingsData struct {
 	ProjectIsPublic  bool
 	Views            []string
 	LabelRows        []LabelRow
+	GroupedLabels    []SettingsLabelGroup
 	Active           string // section shown first (?section=)
 	Done             bool   // render the "Saved" confirmation
 	Sections         []SettingsSection
@@ -555,6 +591,14 @@ type LabelRow struct {
 	PrevID, NextID string
 }
 
+// SettingsLabelGroup groups labels under one LabelGroup card (or Ungrouped when Group is nil) in Board Settings.
+type SettingsLabelGroup struct {
+	Group  *LabelGroup
+	Labels []LabelRow
+	PrevID string
+	NextID string
+}
+
 // SettingsSection is one entry of the settings navigation.
 type SettingsSection struct{ ID, Title string }
 
@@ -586,6 +630,43 @@ func loadSettings(c *web.Ctx, boardID, section string) (*SettingsData, error) {
 			}
 			sd.LabelRows = append(sd.LabelRows, r)
 		}
+		withLinks := func(ls []Label) []LabelRow {
+			rows := make([]LabelRow, len(ls))
+			for i, l := range ls {
+				rows[i] = LabelRow{Label: l}
+				if i > 0 {
+					rows[i].PrevID = ls[i-1].ID
+				}
+				if i+1 < len(ls) {
+					rows[i].NextID = ls[i+1].ID
+				}
+			}
+			return rows
+		}
+		byGroup := map[string][]Label{}
+		known := make(map[string]bool, len(sd.LabelGroups))
+		for _, g := range sd.LabelGroups {
+			known[g.ID] = true
+		}
+		for _, l := range sd.Labels {
+			gid := ""
+			if l.GroupID != nil && known[*l.GroupID] {
+				gid = *l.GroupID
+			}
+			byGroup[gid] = append(byGroup[gid], l)
+		}
+		for i := range sd.LabelGroups {
+			g := sd.LabelGroups[i]
+			sg := SettingsLabelGroup{Group: &g, Labels: withLinks(byGroup[g.ID])}
+			if i > 0 {
+				sg.PrevID = sd.LabelGroups[i-1].ID
+			}
+			if i+1 < len(sd.LabelGroups) {
+				sg.NextID = sd.LabelGroups[i+1].ID
+			}
+			sd.GroupedLabels = append(sd.GroupedLabels, sg)
+		}
+		sd.GroupedLabels = append(sd.GroupedLabels, SettingsLabelGroup{Group: nil, Labels: withLinks(byGroup[""])})
 	}
 	if full {
 		sd.Sections = settingsSections(caps)

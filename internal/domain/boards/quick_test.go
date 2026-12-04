@@ -156,3 +156,43 @@ func TestQuickTileEdit(t *testing.T) {
 		t.Fatalf("card not restored: %v", got)
 	}
 }
+
+func TestQuickAndKPickLabelGroupsCollapse(t *testing.T) {
+	e := fixture(t)
+	b := newBoard(t, e, "GroupedQuick")
+	l := addList(t, e, b.ID, "Todo")
+	gTypes := call[boards.LabelGroup](t, e, "labelgroup.create", boards.GroupCreateIn{BoardID: b.ID, Name: "Types", SingleSelect: true})
+	lBug := call[boards.Label](t, e, "label.create", boards.LabelCreateIn{BoardID: b.ID, Name: "Bug", Color: "berry-red", Icon: "bug", GroupID: gTypes.ID})
+	call[boards.Label](t, e, "label.create", boards.LabelCreateIn{BoardID: b.ID, Name: "Feature", Color: "blue", Icon: "sparkle", GroupID: gTypes.ID})
+	addCard(t, e, b.ID, l.ID, "c-grp", "Card", 1, "")
+	m := mux(e)
+
+	// Initially unset: quick edit shows both options and is NOT collapsed.
+	_, qOpen := get(t, m, "/ui/cards/c-grp/quick", true)
+	if !strings.Contains(qOpen, "Bug") || !strings.Contains(qOpen, "Feature") || strings.Contains(qOpen, "is-collapsed") {
+		t.Fatalf("expected expanded quick edit options before select: %s", qOpen)
+	}
+
+	// Select Bug -> quick edit collapses Types down to Bug only, with deselection affordance.
+	w := post(m, "/ui/cards/c-grp/quick/label", url.Values{"labelId": {lBug.ID}, "on": {"1"}}, true)
+	if w.Code != 200 {
+		t.Fatalf("quick select failed: %d", w.Code)
+	}
+	qCollapsed := w.Body.String()
+	if !strings.Contains(qCollapsed, "is-collapsed") || !strings.Contains(qCollapsed, "Bug") || strings.Contains(qCollapsed, "Feature") {
+		t.Fatalf("expected collapsed single-select group hiding Feature: %s", qCollapsed)
+	}
+
+	// Keyboard L picker also marks group collapsed, keeping unselected siblings hidden with data-collapsed-opt="1" for filter search.
+	_, kCollapsed := get(t, m, "/ui/cards/c-grp/quick/labels", true)
+	if !strings.Contains(kCollapsed, "is-collapsed") || !strings.Contains(kCollapsed, `data-collapsed-opt="1" hidden`) {
+		t.Fatalf("expected collapsed sibling in kpick DOM for filtering: %s", kCollapsed)
+	}
+
+	// Deselect Bug -> re-opens all options in Types.
+	w = post(m, "/ui/cards/c-grp/quick/label", url.Values{"labelId": {lBug.ID}, "on": {"0"}}, true)
+	qReopened := w.Body.String()
+	if strings.Contains(qReopened, "is-collapsed") || !strings.Contains(qReopened, "Bug") || !strings.Contains(qReopened, "Feature") {
+		t.Fatalf("expected deselect to re-open group options: %s", qReopened)
+	}
+}

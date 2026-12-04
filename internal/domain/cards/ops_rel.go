@@ -245,25 +245,34 @@ type LabelOpt struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Color        string `json:"color"`
+	Pattern      string `json:"pattern,omitempty"`
+	Icon         string `json:"icon,omitempty"`
 	GroupID      string `json:"groupId"`
 	GroupName    string `json:"groupName"`
 	SingleSelect bool   `json:"singleSelect"`
 }
+type LabelGroupOpt struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	SingleSelect bool    `json:"singleSelect"`
+	Position     float64 `json:"position"`
+}
 type Options struct {
-	CanEdit     bool       `json:"canEdit"`
-	CanEditHere bool       `json:"canEditHere" desc:"you may change the card's placement on the context board: move it between that board's columns (lists) and toggle that board's labels (Edit there, or the worker rule); canEdit is the card itself (any board you can edit it on)"`
-	CanComment  bool       `json:"canComment"`
-	BoardName   string     `json:"boardName"`
-	ListName    string     `json:"listName"`
-	ListType    string     `json:"listType"`
-	ProjectID   string     `json:"projectId"`
-	ProjectName string     `json:"projectName"`
-	Lists       []ListOpt  `json:"lists"`
-	Members     []UserOpt  `json:"members"`
-	CardMembers []UserOpt  `json:"cardMembers"`
-	CardLabels  []LabelOpt `json:"cardLabels"`
-	Labels      []LabelOpt `json:"labels"`
-	Watch       WatchState `json:"watch" desc:"the caller's own watch state for this card"`
+	CanEdit     bool            `json:"canEdit"`
+	CanEditHere bool            `json:"canEditHere" desc:"you may change the card's placement on the context board: move it between that board's columns (lists) and toggle that board's labels (Edit there, or the worker rule); canEdit is the card itself (any board you can edit it on)"`
+	CanComment  bool            `json:"canComment"`
+	BoardName   string          `json:"boardName"`
+	ListName    string          `json:"listName"`
+	ListType    string          `json:"listType"`
+	ProjectID   string          `json:"projectId"`
+	ProjectName string          `json:"projectName"`
+	Lists       []ListOpt       `json:"lists"`
+	Members     []UserOpt       `json:"members"`
+	CardMembers []UserOpt       `json:"cardMembers"`
+	CardLabels  []LabelOpt      `json:"cardLabels"`
+	Labels      []LabelOpt      `json:"labels"`
+	LabelGroups []LabelGroupOpt `json:"labelGroups"`
+	Watch       WatchState      `json:"watch" desc:"the caller's own watch state for this card"`
 }
 
 // WatchState is the caller's watch state of a card (per viewer; never part of events or payloads).
@@ -290,7 +299,7 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 	}
 	boardID := a.BoardID
 	cc := authz.Card(e, in.ID) // the same predicates as the card ops (worker rule included)
-	o := Options{CanEdit: cc.CanEdit, CanEditHere: cc.CanEdit && a.EditableOn(boardID), CanComment: cc.CanComment, Lists: []ListOpt{}, Members: []UserOpt{}, Labels: []LabelOpt{}}
+	o := Options{CanEdit: cc.CanEdit, CanEditHere: cc.CanEdit && a.EditableOn(boardID), CanComment: cc.CanComment, Lists: []ListOpt{}, Members: []UserOpt{}, Labels: []LabelOpt{}, LabelGroups: []LabelGroupOpt{}}
 	var listID string
 	_ = e.DB.QueryRowContext(e.Ctx, `SELECT b.name,b.project_id,COALESCE(p.name,''),COALESCE(l.name,l.type),l.type,l.id FROM card_placements c JOIN boards b ON b.id=c.board_id JOIN lists l ON l.id=c.list_id LEFT JOIN projects p ON p.id=b.project_id WHERE c.card_id=? AND c.board_id=?`, in.ID, boardID).
 		Scan(&o.BoardName, &o.ProjectID, &o.ProjectName, &o.ListName, &o.ListType, &listID)
@@ -324,12 +333,22 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 	if !isMember {
 		o.CardMembers = redactPublicUserOpts(e, o.CardMembers)
 	}
-	if rows, err := e.DB.QueryContext(e.Ctx, `SELECT l.id,COALESCE(l.name,''),l.color,COALESCE(l.group_id,''),'',0 FROM card_labels cl JOIN labels l ON l.id=cl.label_id
-		WHERE cl.card_id=?1 AND `+db.LabelOnBoard("l", "?2")+` ORDER BY l.position`, in.ID, boardID); err == nil {
+	if rows, err := e.DB.QueryContext(e.Ctx, `SELECT l.id,COALESCE(l.name,''),l.color,l.pattern,l.icon,COALESCE(l.group_id,''),COALESCE(g.name,''),COALESCE(g.single_select,0)
+		FROM card_labels cl JOIN labels l ON l.id=cl.label_id LEFT JOIN label_groups g ON g.id=l.group_id
+		WHERE cl.card_id=?1 AND `+db.LabelOnBoard("l", "?2")+`
+		ORDER BY CASE WHEN l.group_id IS NULL THEN 1 ELSE 0 END, COALESCE(g.position,0), l.position, l.id`, in.ID, boardID); err == nil {
 		for rows.Next() {
 			var l LabelOpt
-			_ = rows.Scan(&l.ID, &l.Name, &l.Color, &l.GroupID, &l.GroupName, &l.SingleSelect)
+			_ = rows.Scan(&l.ID, &l.Name, &l.Color, &l.Pattern, &l.Icon, &l.GroupID, &l.GroupName, &l.SingleSelect)
 			o.CardLabels = append(o.CardLabels, l)
+		}
+		rows.Close()
+	}
+	if rows, err := e.DB.QueryContext(e.Ctx, labelGroupsOfBoard, boardID, o.ProjectID, o.ProjectID); err == nil {
+		for rows.Next() {
+			var g LabelGroupOpt
+			_ = rows.Scan(&g.ID, &g.Name, &g.SingleSelect, &g.Position)
+			o.LabelGroups = append(o.LabelGroups, g)
 		}
 		rows.Close()
 	}
@@ -386,7 +405,7 @@ func optionsPeople(e *ops.Env, o Options, boardID string) (Options, error) {
 	if rows, err := e.DB.QueryContext(e.Ctx, labelsOfBoard, boardID, o.ProjectID, o.ProjectID); err == nil {
 		for rows.Next() {
 			var l LabelOpt
-			_ = rows.Scan(&l.ID, &l.Name, &l.Color, &l.GroupID, &l.GroupName, &l.SingleSelect)
+			_ = rows.Scan(&l.ID, &l.Name, &l.Color, &l.Pattern, &l.Icon, &l.GroupID, &l.GroupName, &l.SingleSelect)
 			o.Labels = append(o.Labels, l)
 		}
 		rows.Close()

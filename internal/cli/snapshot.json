@@ -4770,14 +4770,28 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "label name (may be empty for colour-only labels)"
+    "desc": "label name (may be empty for colour/pattern/icon-only labels)"
    },
    {
     "name": "color",
     "in": "body",
     "type": "string",
-    "required": true,
-    "desc": "palette colour name (e.g. berry-red) or #rrggbb"
+    "required": false,
+    "desc": "palette colour name (e.g. berry-red), #rrggbb, or empty for no colour"
+   },
+   {
+    "name": "pattern",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional flat pattern slug (e.g. diagonal, dots, grid)"
+   },
+   {
+    "name": "icon",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional monochrome icon slug (e.g. bug, sparkle, flame, arrow-up)"
    },
    {
     "name": "groupId",
@@ -4888,7 +4902,22 @@
     "name": "color",
     "in": "body",
     "type": "string",
-    "required": true
+    "required": false,
+    "desc": "palette colour name, #rrggbb, or empty for no colour"
+   },
+   {
+    "name": "pattern",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional flat pattern slug"
+   },
+   {
+    "name": "icon",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional monochrome icon slug"
    },
    {
     "name": "groupId",
@@ -4924,7 +4953,7 @@
  {
   "name": "label.update",
   "tag": "label",
-  "summary": "Update a label's name, colour or group",
+  "summary": "Update a label's name, colour, pattern, icon or group",
   "method": "PATCH",
   "path": "/labels/{id}",
   "auth": "user",
@@ -4946,7 +4975,22 @@
     "name": "color",
     "in": "body",
     "type": "string",
-    "required": false
+    "required": false,
+    "desc": "palette colour name, #rrggbb, or empty string to clear colour"
+   },
+   {
+    "name": "pattern",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "flat pattern slug, or empty string to clear pattern"
+   },
+   {
+    "name": "icon",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "monochrome icon slug, or empty string to clear icon"
    },
    {
     "name": "groupId",

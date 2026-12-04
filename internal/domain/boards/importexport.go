@@ -33,7 +33,8 @@ type impGroup struct {
 	SingleSelect bool
 }
 type impLabel struct {
-	Key, Name, Color, Group string
+	Key, Name, Color, Pattern, Icon, Group string
+	ColorExplicit                          bool
 }
 type impTask struct {
 	Name string
@@ -119,6 +120,8 @@ type exportLabel struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Color   string `json:"color"`
+	Pattern string `json:"pattern,omitempty"`
+	Icon    string `json:"icon,omitempty"`
 	GroupID string `json:"groupId,omitempty"`
 }
 type exportTaskList struct {
@@ -337,8 +340,12 @@ func writeImportSettings(ctx context.Context, tx *sql.Tx, boardID string, ib imp
 	return err
 }
 
-// importLabelColor is the stored colour of a document label: its own when valid, else one derived from its name.
+// importLabelColor is the stored colour of a document label: "" when explicitly colourless in Weave JSON,
+// its own colour when valid, else one derived from its name (legacy/Trello/CSV).
 func importLabelColor(l impLabel) string {
+	if l.ColorExplicit && strings.TrimSpace(l.Color) == "" {
+		return ""
+	}
 	if validColor(l.Color) {
 		return l.Color
 	}
@@ -368,14 +375,16 @@ func writeImportLabels(ctx context.Context, tx *sql.Tx, boardID, projectID strin
 	}
 	for i, l := range ib.Labels {
 		color := importLabelColor(l)
+		pattern, _ := NormalizeLabelPattern(l.Pattern)
+		icon, _ := NormalizeLabelIcon(l.Icon)
 		// With project-wide labels, reuse a matching project label by name+colour or create one.
 		if useProject {
 			var id string
-			err := tx.QueryRowContext(ctx, `SELECT id FROM labels WHERE project_id=? AND board_id IS NULL AND COALESCE(name,'')=? AND color=?`, projectID, l.Name, color).Scan(&id)
+			err := tx.QueryRowContext(ctx, `SELECT id FROM labels WHERE project_id=? AND board_id IS NULL AND COALESCE(name,'')=? AND color=? AND pattern=? AND icon=?`, projectID, l.Name, color, pattern, icon).Scan(&id)
 			if err == sql.ErrNoRows {
 				id = db.NewID()
 				projPos += db.PositionGap
-				_, err = tx.ExecContext(ctx, `INSERT INTO labels(id,project_id,name,color,position,created_at) VALUES(?,?,?,?,?,?)`, id, projectID, nullStr(l.Name), color, projPos, now)
+				_, err = tx.ExecContext(ctx, `INSERT INTO labels(id,project_id,name,color,pattern,icon,position,created_at) VALUES(?,?,?,?,?,?,?,?)`, id, projectID, nullStr(l.Name), color, pattern, icon, projPos, now)
 			}
 			if err != nil {
 				return nil, err
@@ -389,7 +398,7 @@ func writeImportLabels(ctx context.Context, tx *sql.Tx, boardID, projectID strin
 		if g, ok := groups[l.Group]; ok {
 			grp = g
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,board_id,group_id,name,color,position,created_at) VALUES(?,?,?,?,?,?,?)`, id, boardID, grp, nullStr(l.Name), color, float64(i+1)*db.PositionGap, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,board_id,group_id,name,color,pattern,icon,position,created_at) VALUES(?,?,?,?,?,?,?,?,?)`, id, boardID, grp, nullStr(l.Name), color, pattern, icon, float64(i+1)*db.PositionGap, now); err != nil {
 			return nil, err
 		}
 	}
@@ -646,7 +655,9 @@ func impFromDoc(d *exportDoc) impBoard {
 		ib.Groups = append(ib.Groups, impGroup{Key: g.ID, Name: g.Name, SingleSelect: g.SingleSelect})
 	}
 	for _, l := range d.Labels {
-		ib.Labels = append(ib.Labels, impLabel{Key: l.ID, Name: l.Name, Color: l.Color, Group: l.GroupID})
+		pat, _ := NormalizeLabelPattern(l.Pattern)
+		ico, _ := NormalizeLabelIcon(l.Icon)
+		ib.Labels = append(ib.Labels, impLabel{Key: l.ID, Name: l.Name, Color: l.Color, Pattern: pat, Icon: ico, Group: l.GroupID, ColorExplicit: true})
 	}
 	for _, c := range d.Cards {
 		ic := impCard{Key: c.ID, ListKey: c.ListID, Name: c.Name, Desc: c.Description, Due: c.DueDate, DueDone: c.IsDueCompleted, Closed: c.IsClosed, ClosedAt: normDue(c.ClosedAt), DueOffsetDays: c.DueOffsetDays, Pos: c.Position,
@@ -953,14 +964,14 @@ func buildExport(ctx context.Context, d querier, b Board, opts exportOpts) (*exp
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = d.QueryContext(ctx, `SELECT l.id,COALESCE(l.name,''),l.color,COALESCE(l.group_id,'') FROM labels l WHERE l.board_id=?1 OR (l.id IN
+	rows, err = d.QueryContext(ctx, `SELECT l.id,COALESCE(l.name,''),l.color,l.pattern,l.icon,COALESCE(l.group_id,'') FROM labels l WHERE l.board_id=?1 OR (l.id IN
 		(SELECT cl.label_id FROM card_labels cl JOIN card_placements p ON p.card_id=cl.card_id WHERE p.board_id=?1) AND `+db.LabelOnBoard("l", "?1")+`) ORDER BY l.position`, b.ID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var l exportLabel
-		if err := rows.Scan(&l.ID, &l.Name, &l.Color, &l.GroupID); err != nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.Color, &l.Pattern, &l.Icon, &l.GroupID); err != nil {
 			rows.Close()
 			return nil, err
 		}

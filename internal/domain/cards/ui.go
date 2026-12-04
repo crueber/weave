@@ -94,6 +94,31 @@ func init() {
 		"cards_rec":      func(s *string) *Recurrence { return parseRecurrence(s) },
 		"cards_freqs":    func() []string { return []string{"daily", "weekly", "monthly", "yearly"} },
 		"cards_weekdays": func() []string { return weekdayNames },
+		"cards_valid_icon": boards.ValidLabelIcon,
+		"cards_valid_pat":  boards.ValidLabelPattern,
+		"cards_label_class": func(c string) string {
+			cls, _ := boards.LabelClassAndStyle(c)
+			return cls
+		},
+		"cards_label_style": func(c string) template.HTMLAttr {
+			_, st := boards.LabelClassAndStyle(c)
+			return st
+		},
+		"cards_label_pat": boards.LabelPatternAttr,
+		"cards_pill_pat": func(pat, color string, all []LabelOpt) string {
+			if boards.ValidLabelPattern(pat) {
+				return pat
+			}
+			if _, ok := boards.ResolveColor(color); !ok {
+				return ""
+			}
+			for _, o := range all {
+				if _, ok := boards.ResolveColor(o.Color); !ok && boards.ValidLabelPattern(o.Pattern) {
+					return o.Pattern
+				}
+			}
+			return ""
+		},
 		"cards_initials": func(n string) string {
 			f := strings.Fields(n)
 			switch len(f) {
@@ -349,13 +374,24 @@ func doOn(c *web.Ctx, op string) (any, error) {
 	return ops.Call(c.Env, op, in)
 }
 
+type ModalLabelGroup struct {
+	ID           string
+	Name         string
+	SingleSelect bool
+	Options      []LabelOpt
+	Selected     []LabelOpt
+}
+
 type modalData struct {
-	Card     Card
-	Opts     Options
-	Editors  []EditHolder
-	DescMode string // view | edit | locked
-	Locker   *EditHolder
-	Origin   string
+	Card              Card
+	Opts              Options
+	Editors           []EditHolder
+	DescMode          string // view | edit | locked
+	Locker            *EditHolder
+	Origin            string
+	LabelGroups       []ModalLabelGroup
+	UngroupedLabels   []LabelOpt
+	UngroupedSelected []LabelOpt
 	// Boards are the card's placements the caller can see (home first), for the breadcrumb switcher and the
 	// Boards row; both show only when Multi (more than one visible placement).
 	Boards []sheetBoard
@@ -393,6 +429,43 @@ func buildModal(c *web.Ctx, id, mode string, locker *EditHolder) (modalData, err
 	if d.Opts, err = ops.Typed[Options](c.Env, "card.options", OptionsIn{ID: id, BoardID: d.Card.BoardID}); err != nil {
 		return d, err
 	}
+	// Partition board labels & selected card labels into first-class LabelGroups (Option 1) + ungrouped.
+	optsByGroup := make(map[string][]LabelOpt, len(d.Opts.LabelGroups)+1)
+	knownGroups := make(map[string]bool, len(d.Opts.LabelGroups))
+	for _, g := range d.Opts.LabelGroups {
+		knownGroups[g.ID] = true
+	}
+	for _, l := range d.Opts.Labels {
+		gid := ""
+		if knownGroups[l.GroupID] {
+			gid = l.GroupID
+		}
+		optsByGroup[gid] = append(optsByGroup[gid], l)
+	}
+	selByGroup := make(map[string][]LabelOpt, len(d.Opts.LabelGroups)+1)
+	for _, l := range d.Opts.CardLabels {
+		gid := ""
+		if knownGroups[l.GroupID] {
+			gid = l.GroupID
+		}
+		selByGroup[gid] = append(selByGroup[gid], l)
+	}
+	for _, g := range d.Opts.LabelGroups {
+		opts := optsByGroup[g.ID]
+		sel := selByGroup[g.ID]
+		if len(opts) == 0 && len(sel) == 0 {
+			continue
+		}
+		d.LabelGroups = append(d.LabelGroups, ModalLabelGroup{
+			ID:           g.ID,
+			Name:         g.Name,
+			SingleSelect: g.SingleSelect,
+			Options:      opts,
+			Selected:     sel,
+		})
+	}
+	d.UngroupedLabels = optsByGroup[""]
+	d.UngroupedSelected = selByGroup[""]
 	d.Caps = authz.CardPlacing(c.Env, id)
 	d.Boards, d.Multi = sheetBoards(d.Card, d.Caps), len(d.Card.Placements) > 1
 	d.ShowBoards = !d.Card.IsDraft && !d.Card.IsTemplate && (d.Multi || d.Caps.CanPlace)

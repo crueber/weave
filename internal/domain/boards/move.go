@@ -236,8 +236,10 @@ func migrateProjectLabelsOnMove(ctx context.Context, tx *sql.Tx, boardID, oldPro
 		groupID sql.NullString
 		name    sql.NullString
 		color   string
+		pattern string
+		icon    string
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT l.id, l.group_id, l.name, l.color
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT l.id, l.group_id, l.name, l.color, l.pattern, l.icon
 		FROM card_labels cl
 		JOIN card_placements p ON p.card_id=cl.card_id AND p.board_id=?1
 		JOIN labels l ON l.id=cl.label_id
@@ -249,7 +251,7 @@ func migrateProjectLabelsOnMove(ctx context.Context, tx *sql.Tx, boardID, oldPro
 	var used []srcLabel
 	for rows.Next() {
 		var l srcLabel
-		if err := rows.Scan(&l.id, &l.groupID, &l.name, &l.color); err != nil {
+		if err := rows.Scan(&l.id, &l.groupID, &l.name, &l.color, &l.pattern, &l.icon); err != nil {
 			rows.Close()
 			return err
 		}
@@ -298,15 +300,15 @@ func migrateProjectLabelsOnMove(ctx context.Context, tx *sql.Tx, boardID, oldPro
 		nameStr := src.name.String
 		if dstUsesProjectLabels {
 			var existing string
-			if err := tx.QueryRowContext(ctx, `SELECT id FROM labels WHERE project_id=? AND board_id IS NULL AND COALESCE(name,'')=? AND color=?`,
-				newProjectID, nameStr, src.color).Scan(&existing); err == nil {
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM labels WHERE project_id=? AND board_id IS NULL AND COALESCE(name,'')=? AND color=? AND pattern=? AND icon=?`,
+				newProjectID, nameStr, src.color, src.pattern, src.icon).Scan(&existing); err == nil {
 				labelMap[src.id] = existing
 				continue
 			}
 		}
 		var existing string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM labels WHERE board_id=? AND COALESCE(name,'')=? AND color=?`,
-			boardID, nameStr, src.color).Scan(&existing); err == nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM labels WHERE board_id=? AND COALESCE(name,'')=? AND color=? AND pattern=? AND icon=?`,
+			boardID, nameStr, src.color, src.pattern, src.icon).Scan(&existing); err == nil {
 			labelMap[src.id] = existing
 			continue
 		}
@@ -316,8 +318,8 @@ func migrateProjectLabelsOnMove(ctx context.Context, tx *sql.Tx, boardID, oldPro
 		}
 		id := db.NewID()
 		labelPos += db.PositionGap
-		if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,board_id,group_id,name,color,position,created_at) VALUES(?,?,?,?,?,?,?)`,
-			id, boardID, gid, src.name, src.color, labelPos, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,board_id,group_id,name,color,pattern,icon,position,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			id, boardID, gid, src.name, src.color, src.pattern, src.icon, labelPos, now); err != nil {
 			return err
 		}
 		labelMap[src.id] = id

@@ -11,9 +11,9 @@
 
 {{define "boards_projlabels"}}{{with .Data}}<section id="project-labels" class="boards-sec"><h3>Project-wide labels</h3>
   {{range .Groups}}<div class="boards-badge">{{.Name}}{{if .SingleSelect}} (single select){{end}}</div> {{end}}
-  {{range .Labels}}<span class="boards-label" style="background:{{boardsColor .Color}}">{{deref .Name}}</span> {{else}}<em>No project labels</em>{{end}}
+  {{range .Labels}}<span class="boards-label {{boardsLabelClass .Color}}"{{boardsLabelAttr .Color}}{{boardsLabelPatAttr .Pattern}}>{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{deref .Name}}</span> {{else}}<em>No project labels</em>{{end}}
   {{if .CanEdit}}<form class="boards-inline" hx-post="/ui/projects/{{.ProjectID}}/labels" hx-target="#project-labels" hx-swap="outerHTML">
-    <input name="name" placeholder="Label name"><select name="color">{{range boardsColors}}<option value="{{.}}">{{.}}</option>{{end}}</select><button class="primary">Add label</button></form>
+    <input name="name" placeholder="Label name"><select name="color"><option value="">No colour</option>{{range boardsColors}}<option value="{{.}}">{{.}}</option>{{end}}</select><select name="pattern"><option value="">No pattern</option>{{range boardsLabelPatterns}}<option value="{{.Slug}}">{{.Label}}</option>{{end}}</select><select name="icon"><option value="">No icon</option>{{range boardsLabelIcons}}<option value="{{.Slug}}">{{.Label}}</option>{{end}}</select><button class="primary">Add label</button></form>
   <form class="boards-inline" hx-post="/ui/projects/{{.ProjectID}}/label-groups" hx-target="#project-labels" hx-swap="outerHTML">
     <input name="name" placeholder="Group name" required><label class="chk"><input type="checkbox" name="singleSelect" value="true"><input type="hidden" name="singleSelect" value="false"> single select</label><button>Add group</button></form>{{end}}
 </section>{{end}}{{end}}

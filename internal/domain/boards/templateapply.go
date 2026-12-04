@@ -695,13 +695,15 @@ func mergeLabels(e *ops.Env, tx *sql.Tx, boardID, projectID string, useProject, 
 		}
 		id := db.NewID()
 		labelPos += db.PositionGap
-		created := Label{ID: id, Color: color, Position: labelPos, CreatedAt: now}
+		pattern, _ := NormalizeLabelPattern(l.Pattern)
+		icon, _ := NormalizeLabelIcon(l.Icon)
+		created := Label{ID: id, Color: color, Pattern: pattern, Icon: icon, Position: labelPos, CreatedAt: now}
 		if named {
 			nameCopy := trimmed
 			created.Name = &nameCopy
 		}
 		if useProject {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,project_id,name,color,position,created_at) VALUES(?,?,?,?,?,?)`, id, projectID, nullStr(trimmed), color, labelPos, now); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,project_id,name,color,pattern,icon,position,created_at) VALUES(?,?,?,?,?,?,?,?)`, id, projectID, nullStr(trimmed), color, pattern, icon, labelPos, now); err != nil {
 				return nil, err
 			}
 			pid := projectID
@@ -724,7 +726,7 @@ func mergeLabels(e *ops.Env, tx *sql.Tx, boardID, projectID string, useProject, 
 				gidCopy := gid
 				created.GroupID = &gidCopy
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,board_id,group_id,name,color,position,created_at) VALUES(?,?,?,?,?,?,?)`, id, boardID, grp, nullStr(trimmed), color, labelPos, now); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO labels(id,board_id,group_id,name,color,pattern,icon,position,created_at) VALUES(?,?,?,?,?,?,?,?,?)`, id, boardID, grp, nullStr(trimmed), color, pattern, icon, labelPos, now); err != nil {
 				return nil, err
 			}
 			bid := boardID

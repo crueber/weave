@@ -17,6 +17,8 @@ type Label struct {
 	GroupID   *string `json:"groupId,omitempty"`
 	Name      *string `json:"name,omitempty"`
 	Color     string  `json:"color"`
+	Pattern   string  `json:"pattern,omitempty"`
+	Icon      string  `json:"icon,omitempty"`
 	Position  float64 `json:"position"`
 	CreatedAt string  `json:"createdAt"`
 }
@@ -31,11 +33,12 @@ type LabelGroup struct {
 	Position     float64 `json:"position"`
 }
 
-const labelCols = `id,board_id,project_id,group_id,name,color,position,created_at`
+const labelCols = `id,board_id,project_id,group_id,name,color,pattern,icon,position,created_at`
+const labelColsAliased = `l.id,l.board_id,l.project_id,l.group_id,l.name,l.color,l.pattern,l.icon,l.position,l.created_at`
 
 func scanLabel(r interface{ Scan(...any) error }) (Label, error) {
 	var l Label
-	err := r.Scan(&l.ID, &l.BoardID, &l.ProjectID, &l.GroupID, &l.Name, &l.Color, &l.Position, &l.CreatedAt)
+	err := r.Scan(&l.ID, &l.BoardID, &l.ProjectID, &l.GroupID, &l.Name, &l.Color, &l.Pattern, &l.Icon, &l.Position, &l.CreatedAt)
 	return l, err
 }
 
@@ -55,7 +58,7 @@ func labelsOfProject(e *ops.Env, boardID, pid string, use bool) ([]Label, error)
 		q += ` OR (project_id=? AND board_id IS NULL)`
 		args = append(args, pid)
 	}
-	rows, err := e.DB.QueryContext(e.Ctx, q+` ORDER BY position,id`, args...)
+	rows, err := e.DB.QueryContext(e.Ctx, q+` ORDER BY position, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +137,10 @@ type LabelListIn struct {
 }
 type LabelCreateIn struct {
 	BoardID  string   `path:"boardId"`
-	Name     string   `json:"name" desc:"label name (may be empty for colour-only labels)"`
-	Color    string   `json:"color" required:"true" desc:"palette colour name (e.g. berry-red) or #rrggbb"`
+	Name     string   `json:"name" desc:"label name (may be empty for colour/pattern/icon-only labels)"`
+	Color    string   `json:"color" desc:"palette colour name (e.g. berry-red), #rrggbb, or empty for no colour"`
+	Pattern  string   `json:"pattern" desc:"optional flat pattern slug (e.g. diagonal, dots, grid)"`
+	Icon     string   `json:"icon" desc:"optional monochrome icon slug (e.g. bug, sparkle, flame, arrow-up)"`
 	GroupID  string   `json:"groupId" desc:"label group id"`
 	Position *float64 `json:"position"`
 }
@@ -145,14 +150,18 @@ type ProjectLabelListIn struct {
 type ProjectLabelCreateIn struct {
 	ProjectID string   `path:"projectId"`
 	Name      string   `json:"name"`
-	Color     string   `json:"color" required:"true"`
+	Color     string   `json:"color" desc:"palette colour name, #rrggbb, or empty for no colour"`
+	Pattern   string   `json:"pattern" desc:"optional flat pattern slug"`
+	Icon      string   `json:"icon" desc:"optional monochrome icon slug"`
 	GroupID   string   `json:"groupId"`
 	Position  *float64 `json:"position"`
 }
 type LabelUpdateIn struct {
 	ID      string  `path:"id"`
 	Name    *string `json:"name"`
-	Color   *string `json:"color"`
+	Color   *string `json:"color" desc:"palette colour name, #rrggbb, or empty string to clear colour"`
+	Pattern *string `json:"pattern" desc:"flat pattern slug, or empty string to clear pattern"`
+	Icon    *string `json:"icon" desc:"monochrome icon slug, or empty string to clear icon"`
 	GroupID *string `json:"groupId" desc:"empty string removes the label from its group"`
 }
 type LabelMoveIn struct {
@@ -198,9 +207,23 @@ func groupFits(e *ops.Env, groupID, boardID, projectID string) bool {
 	return gp.Valid && gp.String == projectID
 }
 
+func validLabelColor(c string) bool {
+	c = strings.TrimSpace(c)
+	return c == "" || validColor(c)
+}
+
 func createLabel(e *ops.Env, boardID, projectID string, in LabelCreateIn) (Label, error) {
-	if !validColor(in.Color) {
+	color := strings.TrimSpace(in.Color)
+	if !validLabelColor(color) {
 		return Label{}, ops.Invalid("invalid color")
+	}
+	pattern, err := NormalizeLabelPattern(in.Pattern)
+	if err != nil {
+		return Label{}, err
+	}
+	icon, err := NormalizeLabelIcon(in.Icon)
+	if err != nil {
+		return Label{}, err
 	}
 	if err := ops.CheckLen("name", in.Name, ops.MaxNameLen); err != nil {
 		return Label{}, err
@@ -223,8 +246,8 @@ func createLabel(e *ops.Env, boardID, projectID string, in LabelCreateIn) (Label
 	if in.Position != nil {
 		pos = *in.Position
 	}
-	if _, err := e.DB.ExecContext(e.Ctx, `INSERT INTO labels(id,board_id,project_id,group_id,name,color,position,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		id, bcol, pcol, nullStr(in.GroupID), nullStr(in.Name), in.Color, pos, db.Now()); err != nil {
+	if _, err := e.DB.ExecContext(e.Ctx, `INSERT INTO labels(id,board_id,project_id,group_id,name,color,pattern,icon,position,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		id, bcol, pcol, nullStr(in.GroupID), nullStr(in.Name), color, pattern, icon, pos, db.Now()); err != nil {
 		return Label{}, err
 	}
 	l, err := scanLabel(e.DB.QueryRowContext(e.Ctx, `SELECT `+labelCols+` FROM labels WHERE id=?`, id))
@@ -309,13 +332,13 @@ func registerLabelOps() {
 		if err := authz.RequireProject(e, in.ProjectID, authz.Manage); err != nil {
 			return Label{}, err
 		}
-		l, err := createLabel(e, "", in.ProjectID, LabelCreateIn{Name: in.Name, Color: in.Color, GroupID: in.GroupID, Position: in.Position})
+		l, err := createLabel(e, "", in.ProjectID, LabelCreateIn{Name: in.Name, Color: in.Color, Pattern: in.Pattern, Icon: in.Icon, GroupID: in.GroupID, Position: in.Position})
 		if err == nil {
 			emitLabel(e, "labelCreate", "label.created", l)
 		}
 		return l, err
 	})
-	ops.Register(ops.Op{Name: "label.update", Summary: "Update a label's name, colour or group", Method: "PATCH", Path: "/labels/{id}",
+	ops.Register(ops.Op{Name: "label.update", Summary: "Update a label's name, colour, pattern, icon or group", Method: "PATCH", Path: "/labels/{id}",
 		UI: ui("PATCH", "/labels/{id}")}, func(e *ops.Env, in LabelUpdateIn) (Label, error) {
 		l, err := requireLabel(e, in.ID)
 		if err != nil {
@@ -331,11 +354,28 @@ func registerLabelOps() {
 			args = append(args, nullStr(*in.Name))
 		}
 		if in.Color != nil {
-			if !validColor(*in.Color) {
+			c := strings.TrimSpace(*in.Color)
+			if !validLabelColor(c) {
 				return l, ops.Invalid("invalid color")
 			}
 			sets = append(sets, "color=?")
-			args = append(args, *in.Color)
+			args = append(args, c)
+		}
+		if in.Pattern != nil {
+			p, err := NormalizeLabelPattern(*in.Pattern)
+			if err != nil {
+				return l, err
+			}
+			sets = append(sets, "pattern=?")
+			args = append(args, p)
+		}
+		if in.Icon != nil {
+			ic, err := NormalizeLabelIcon(*in.Icon)
+			if err != nil {
+				return l, err
+			}
+			sets = append(sets, "icon=?")
+			args = append(args, ic)
 		}
 		if in.GroupID != nil {
 			if *in.GroupID != "" {

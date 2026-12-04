@@ -109,10 +109,38 @@
 .boards-tile[data-card-fill] .boards-tile-cover{margin-left:calc(-.6rem + 2px)}
 /* drag placeholder keeps its dashed accent look (the ghost is a clone and keeps the fill) */
 .boards-tile[data-card-fill].is-origin{background:var(--accent-soft);border:2px dashed var(--drop-indicator,var(--accent));padding-left:.6rem}
+/* label pattern on the card surface (fill mode: overlays the card colour, or subtle --fg when uncoloured) */
+.boards-tile[data-card-pattern]{overflow:hidden}
+.boards-tile[data-card-pattern]>*:not(.boards-tile-edit){position:relative;z-index:1}
+.boards-tile[data-card-pattern]::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;background-color:var(--fg);opacity:.06;-webkit-mask-repeat:repeat;mask-repeat:repeat;-webkit-mask-position:left top;mask-position:left top}
+.boards-tile[data-card-fill][data-card-pattern]::before{background-color:color-mix(in oklab,var(--card-color) 72%,var(--fg));opacity:.12}
+:root[data-theme="dark"] .boards-tile[data-card-pattern]::before{opacity:.08}
+:root[data-theme="dark"] .boards-tile[data-card-fill][data-card-pattern]::before{background-color:color-mix(in oklab,var(--card-color) 70%,var(--fg));opacity:.14}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .boards-tile[data-card-pattern]::before{opacity:.08}
+  :root:not([data-theme="light"]) .boards-tile[data-card-fill][data-card-pattern]::before{background-color:color-mix(in oklab,var(--card-color) 70%,var(--fg));opacity:.14}
+}
+.boards-tile[data-card-pattern="dots"]::before{-webkit-mask-image:url("/static/patterns/dots.svg");mask-image:url("/static/patterns/dots.svg");-webkit-mask-size:18px 18px;mask-size:18px 18px}
+.boards-tile[data-card-pattern="grid"]::before{-webkit-mask-image:url("/static/patterns/grid.svg");mask-image:url("/static/patterns/grid.svg");-webkit-mask-size:24px 24px;mask-size:24px 24px}
+.boards-tile[data-card-pattern="diagonal"]::before{-webkit-mask-image:url("/static/patterns/diagonal.svg");mask-image:url("/static/patterns/diagonal.svg");-webkit-mask-size:14px 14px;mask-size:14px 14px}
+.boards-tile[data-card-pattern="crosshatch"]::before{-webkit-mask-image:url("/static/patterns/crosshatch.svg");mask-image:url("/static/patterns/crosshatch.svg");-webkit-mask-size:16px 16px;mask-size:16px 16px}
+.boards-tile[data-card-pattern="diamonds"]::before{-webkit-mask-image:url("/static/patterns/diamonds.svg");mask-image:url("/static/patterns/diamonds.svg");-webkit-mask-size:24px 24px;mask-size:24px 24px}
+.boards-tile[data-card-pattern="hexagons"]::before{-webkit-mask-image:url("/static/patterns/hexagons.svg");mask-image:url("/static/patterns/hexagons.svg");-webkit-mask-size:21px 36px;mask-size:21px 36px}
+.boards-tile[data-card-pattern="waves"]::before{-webkit-mask-image:url("/static/patterns/waves.svg");mask-image:url("/static/patterns/waves.svg");-webkit-mask-size:36px 18px;mask-size:36px 18px}
+.boards-tile[data-card-pattern="topography"]::before{-webkit-mask-image:url("/static/patterns/topography.svg");mask-image:url("/static/patterns/topography.svg");-webkit-mask-size:88px 88px;mask-size:88px 88px}
+.boards-tile[data-card-pattern="herringbone"]::before{-webkit-mask-image:url("/static/patterns/herringbone.svg");mask-image:url("/static/patterns/herringbone.svg");-webkit-mask-size:24px 24px;mask-size:24px 24px}
+.boards-tile[data-card-pattern="isometric"]::before{-webkit-mask-image:url("/static/patterns/isometric.svg");mask-image:url("/static/patterns/isometric.svg");-webkit-mask-size:28px 48px;mask-size:28px 48px}
+.boards-tile[data-card-pattern="arches"]::before{-webkit-mask-image:url("/static/patterns/arches.svg");mask-image:url("/static/patterns/arches.svg");-webkit-mask-size:30px 18px;mask-size:30px 18px}
+.boards-tile[data-card-pattern="terrazzo"]::before{-webkit-mask-image:url("/static/patterns/terrazzo.svg");mask-image:url("/static/patterns/terrazzo.svg");-webkit-mask-size:72px 72px;mask-size:72px 72px}
+
+/* label icons in the bottom-left meta row of a card tile */
+.boards-lico{display:inline-flex;align-items:center;color:var(--fg-2)}
+.boards-lico .ico{width:.92rem;height:.92rem}
+.boards-tile:not([data-card-fill]) .boards-lico[style*="--lico"]{color:color-mix(in oklab,var(--lico) 68%,var(--fg))}
 /* other labels on a filled card: neutral outline text chips (.boards-lchip, never the compact .boards-label bars).
    Natural width, wrapping onto more lines; ellipsis only when one name is longer than the tile. */
 .boards-lchips{gap:.25rem}
-.boards-lchip{display:inline-block;max-width:100%;box-sizing:border-box;padding:0 .5rem;border:1px solid color-mix(in oklab,var(--fg) 35%,transparent);border-radius:var(--radius-pill);color:var(--fg-2);font-size:.72rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.boards-lchip{display:inline-flex;align-items:center;gap:.25rem;max-width:100%;box-sizing:border-box;padding:0 .5rem;border:1px solid color-mix(in oklab,var(--fg) 35%,transparent);border-radius:var(--radius-pill);background:color-mix(in oklab,var(--tile-bg) 45%,transparent);color:var(--fg-2);font-size:.72rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* meta on a filled tile: neutral surfaces only (an overdue red badge must never sit on a coloured tile) */
 .boards-tile[data-card-fill] .boards-tile-meta{color:var(--fg-2)}
 .boards-tile[data-card-fill] .boards-due{background:var(--surface);color:var(--fg);border:1px solid var(--border-strong)}
