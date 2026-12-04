@@ -1,8 +1,15 @@
-name: cli release
-# Builds the whole release matrix with cmd/weave-release and attaches it to the GitHub release for the
-# pushed tag: the same assets the Forgejo release job publishes (CLI archives, raw CLI and server
-# binaries, install.sh, install.ps1, SHA256SUMS.txt), plus SHA256SUMS.txt.sig only when the optional
-# RELEASE_SIGNING_KEY secret is set. One packager for both hosts: no hand-rolled build steps to drift.
+name: release
+# Builds the CLI/server release matrix (cmd/weave-release) and the 3-OS Wails desktop installers
+# (Linux AppImage + .deb, macOS universal .dmg, Windows NSIS installer), writes ONE unified
+# SHA256SUMS.txt, optionally signs it with ed25519 (RELEASE_SIGNING_KEY -> SHA256SUMS.txt.sig),
+# and attaches everything to the GitHub release for the pushed tag.
+#
+# Optional secrets:
+#   RELEASE_SIGNING_KEY                           base64 ed25519 seed -> SHA256SUMS.txt.sig
+#   MACOS_SIGN_P12 / MACOS_SIGN_P12_PASSWORD      base64 .p12 self-signed macOS code-signing cert
+#                                                 (absent: ad-hoc signature `codesign --sign -`)
+#   WINDOWS_SIGN_PFX / WINDOWS_SIGN_PFX_PASSWORD  base64 .pfx self-signed Authenticode cert
+#                                                 (absent: unsigned installer)
 on:
   push:
     tags: ['v*']
@@ -11,7 +18,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  cli:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -19,15 +26,170 @@ jobs:
         with:
           go-version: '1.27'
           cache: true
-      - name: Build and package
+      - name: Build CLI and server matrix
         env:
-          # base64 ed25519 seed (generate: go run ./cmd/weave-release -genkey -keyfile PATH). When it
-          # is absent the release is published UNSIGNED and the packager prints a warning.
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          # Leave empty here so SHA256SUMS.txt + SHA256SUMS.txt.sig are computed ONCE in the final
+          # release job over ALL CLI, server, and desktop artifacts.
+          RELEASE_SIGNING_KEY: ""
         run: |
           go run ./cmd/weave-skillgen -check
-          go run ./cmd/weave-release -out dist -version "${{ github.ref_name }}"
-          if [ -f dist/SHA256SUMS.txt.sig ]; then
+          go run ./cmd/weave-release -out dist-cli -version "${{ github.ref_name }}"
+          rm -f dist-cli/SHA256SUMS.txt dist-cli/SHA256SUMS.txt.sig
+          ls -la dist-cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cli-assets
+          path: dist-cli/*
+          if-no-files-found: error
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux
+          - os: macos-latest
+            name: macos
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: desktop/go.mod
+          cache: true
+          cache-dependency-path: desktop/go.sum
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev wget
+      - name: Windows deps
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 4; $i++) {
+            choco install nsis -y --no-progress
+            if (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") { break }
+            Write-Host "nsis install attempt $i failed; retrying in 20 s"
+            Start-Sleep -Seconds 20
+          }
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { throw "NSIS could not be installed" }
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Tools
+        shell: bash
+        working-directory: desktop
+        run: |
+          WAILS=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          go install -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@"$WAILS"
+          go install github.com/go-task/task/v3/cmd/task@v3.54.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Update channel
+        shell: bash
+        working-directory: desktop
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          echo "WEAVE_CHANNEL=github" >> "$GITHUB_ENV"
+          echo "WEAVE_RELEASE_API=https://api.github.com/repos/${{ github.repository }}/releases" >> "$GITHUB_ENV"
+          PUB=$(go run ./scripts/relsign pubkey)
+          echo "WEAVE_RELEASE_PUBKEY=$PUB" >> "$GITHUB_ENV"
+      - name: Linux package (AppImage + deb)
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: desktop
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          task package
+          ls -la bin
+      - name: macOS universal package
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: desktop
+        env:
+          VERSION: ${{ github.ref_name }}
+          P12: ${{ secrets.MACOS_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          task darwin:package:universal
+          APP=bin/weave.app
+          if [ -n "$P12" ]; then
+            KC=$RUNNER_TEMP/sign.keychain-db
+            security create-keychain -p tmp "$KC" && security set-keychain-settings "$KC" && security unlock-keychain -p tmp "$KC"
+            printf "%s" "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            security set-key-partition-list -S apple-tool:,apple: -s -k tmp "$KC" >/dev/null
+            SIGN_ID=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(.*\)".*/\1/p' | head -n 1)
+            codesign --force --deep --options runtime --timestamp=none --sign "${SIGN_ID:-Weave Self-Signed}" "$APP"
+          else
+            echo "::warning::MACOS_SIGN_P12 not set: ad-hoc signing (keychain prompts will reappear after every update)"
+            codesign --force --deep --sign - "$APP"
+          fi
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          hdiutil create -volname Weave -srcfolder "$APP" -ov -format UDZO "bin/Weave-${VERSION}-macos-universal.dmg"
+          ls -la bin
+      - name: Windows package (NSIS)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: desktop
+        env:
+          VERSION: ${{ github.ref_name }}
+          PFX: ${{ secrets.WINDOWS_SIGN_PFX }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          if ($env:PFX) {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:PFX))
+          } else {
+            Write-Host "::warning::WINDOWS_SIGN_PFX not set: installer is unsigned"
+          }
+          task windows:package
+          $inst = Get-ChildItem bin -Filter "*-installer.exe" | Select-Object -First 1
+          if (-not $inst) { throw "no NSIS installer in bin/" }
+          $setup = "bin\Weave-$env:VERSION-windows-amd64-setup.exe"
+          Copy-Item $inst.FullName $setup
+          if ($env:PFX) { & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:PFX_PASSWORD $setup; if ($LASTEXITCODE -ne 0) { exit 1 } }
+          Get-ChildItem bin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: |
+            desktop/bin/*.AppImage
+            desktop/bin/*.deb
+            desktop/bin/*.dmg
+            desktop/bin/*-setup.exe
+          if-no-files-found: error
+
+  release:
+    needs: [cli, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.27'
+          cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums (+ optional ed25519 signature)
+        env:
+          # base64 ed25519 seed (generate: go run ./cmd/weave-release -genkey -keyfile PATH). When it
+          # is absent the release is published UNSIGNED and a warning is printed.
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          rm -f dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig
+          (
+            cd dist
+            ls -1 | grep -v -E '^(SHA256SUMS\.txt|.*\.sig)$' | sort | xargs sha256sum > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+          if [ -n "$RELEASE_SIGNING_KEY" ]; then
+            (cd desktop && go run ./scripts/relsign sign -in ../dist/SHA256SUMS.txt -out ../dist/SHA256SUMS.txt.sig)
             # fail the release now if the signature does not verify with the key embedded in the CLI
             go run ./cmd/weave-cli verify-release dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig
           else
@@ -39,8 +201,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Re-publishing a version force-pushes the tag, which runs this job again for the SAME tag.
-          # A release object outlives its tag, so drop it: otherwise assets from the previous run (the
-          # old flat checksum file and raw binaries) would linger next to the new set.
+          # A release object outlives its tag, so drop it: otherwise assets from the previous run would
+          # linger next to the new set.
           gh release delete "${{ github.ref_name }}" --yes --cleanup-tag=false || true
       - name: Publish release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -48,6 +210,13 @@ jobs:
           files: dist/*
           name: Weave ${{ github.ref_name }}
           body: |
+            Desktop builds for macOS (universal `.dmg`), Windows (`-setup.exe`), and Linux (`.AppImage`, `.deb`), plus the CLI and server binaries.
+
             CLI: `curl -fsSL https://github.com/crueber/weave/releases/download/${{ github.ref_name }}/install.sh | sh` (Windows: `install.ps1`).
 
-            Archives `weave_*_<os>_<arch>` contain the CLI, shell completions and the agent skill; `weave-server-linux-*` are the full server binaries; verify with `SHA256SUMS.txt` (`sha256sum -c`) and, when the release carries `SHA256SUMS.txt.sig`, the ed25519 signature with `weave verify-release`.
+            Archives `weave_*_<os>_<arch>` contain the CLI, shell completions and the agent skill; `weave-server-linux-*` are the full server binaries. Verify downloads with `SHA256SUMS.txt` (`sha256sum -c`) and, when the release carries `SHA256SUMS.txt.sig`, the ed25519 signature with `weave verify-release`.
+
+            **Desktop builds are self-signed, not notarised.** First launch:
+            - **macOS:** right-click `Weave.app` → Open → Open (or System Settings → Privacy & Security → Open Anyway).
+            - **Windows:** SmartScreen → "More info" → "Run anyway".
+            - **Linux:** `chmod +x Weave-*.AppImage` (or `sudo apt install ./weave_*.deb`).

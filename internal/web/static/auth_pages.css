@@ -50,3 +50,13 @@ body:has(.auth-landing) main{padding:0}
 .auth-settings .as-key{flex-wrap:wrap}
 .auth-settings .as-key .bs-member-t small code{font-size:inherit}
 @media(max-width:640px){.auth-settings .as-key form{flex:1 1 100%}.auth-settings .as-create .bs-btns{flex-wrap:wrap;width:100%}.auth-settings .as-create .bs-btns>input{flex:1 1 100%}.auth-settings .as-create .bs-btns>select{flex:1 1 0;min-width:0}}
+
+/* ---- desktop update banner & settings panel ---- */
+.du-banner{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap;padding:var(--space-2) var(--space-4);background:var(--accent-soft);border-bottom:1px solid var(--border);color:var(--fg);font-size:var(--text-sm)}
+.du-banner-err{background:var(--danger-soft);border-bottom-color:var(--danger);color:var(--danger)}
+.du-banner-msg{font-weight:600;min-width:0;flex:1 1 16rem}
+.du-banner-actions{display:inline-flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.du-banner-actions button,.du-banner-actions .btn{padding:.28rem .75rem;font-size:var(--text-sm)}
+#set-updates>.bs-row:first-of-type{border-top:0;padding-top:0}
+#set-updates .bs-form>.bs-row:first-of-type{border-top:1px solid var(--border)}
+@media(max-width:640px){.du-banner{padding:var(--space-2) var(--space-3)}.du-banner-actions{width:100%}}

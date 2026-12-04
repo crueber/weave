@@ -1,0 +1,61 @@
+{{define "desktop_update_banner"}}{{$b := .Data}}{{$st := $b.Status}}<div id="desktop-update-banner"{{if $b.Show}} class="du-banner{{if $b.ErrorMsg}} du-banner-err{{end}}"{{else}} hidden{{end}}{{if $b.ErrorMsg}} role="alert"{{else if $b.Show}} role="status"{{end}}{{if $b.Polling}} hx-get="/ui/desktop/update/banner" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+  {{- if $b.Show -}}
+  <link rel="stylesheet" href="/static/auth_pages.css">
+  <span class="du-banner-msg">
+    {{- if $b.ErrorMsg}}{{$b.ErrorMsg}}
+    {{- else if eq $st.Phase "restarting"}}Weave {{if $st.Available}}{{$st.Available.Version}} {{end}}is installed. Restarting&hellip;
+    {{- else if eq $st.Phase "installing"}}Installing Weave {{if $st.Available}}{{$st.Available.Version}}{{end}}&hellip;
+    {{- else if eq $st.Phase "verifying"}}Verifying Weave {{if $st.Available}}{{$st.Available.Version}}{{end}}&hellip;
+    {{- else if eq $st.Phase "downloading"}}Downloading Weave {{if $st.Available}}{{$st.Available.Version}}{{end}}{{if $b.Progress}} ({{$b.Progress}}){{end}}&hellip;
+    {{- else if eq $st.Phase "checking"}}Checking for updates&hellip;
+    {{- else if $st.Available}}Weave {{$st.Available.Version}} is available.
+    {{- end -}}
+  </span>
+  {{if not $b.Polling}}<span class="du-banner-actions">
+    {{if and $st.Available (ne $st.Phase "restarting")}}
+      {{if $st.Available.CanInstall}}<button type="button" class="primary" hx-post="/ui/desktop/update/install" hx-target="#desktop-update-banner" hx-swap="outerHTML">Update &amp; restart</button>
+      {{else if $st.Available.PageURL}}<a class="btn primary btn-sm" href="{{$st.Available.PageURL}}" target="_blank" rel="noopener">Download</a>{{end}}
+    {{end}}
+    {{if ne $st.Phase "restarting"}}<button type="button" hx-post="/ui/desktop/update/dismiss"{{if $st.Available}} hx-vals='{"version":"{{$st.Available.Version}}"}'{{end}} hx-target="#desktop-update-banner" hx-swap="outerHTML">Dismiss</button>{{end}}
+  </span>{{end}}
+  {{- end -}}
+</div>{{end}}
+
+{{define "desktop_update_panel"}}{{$p := .Data}}{{$st := $p.Status}}<section id="set-updates" class="boards-sec bs-panel" data-panel="updates" aria-labelledby="set-updates-h"{{if $p.Busy}} hx-get="/ui/desktop/update/panel" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+  <div class="bs-sec-head"><h2 id="set-updates-h">Updates</h2>{{template "bs_status" $p}}</div>
+  {{if $p.ErrorMsg}}<div class="auth-error" role="alert">{{$p.ErrorMsg}}</div>{{end}}
+  <div class="bs-row">
+    <span class="bs-text"><b>Current version</b><small>{{if not $p.Supported}}Dev build &mdash; updates disabled{{else if $st.Channel}}Channel: {{$st.Channel}}{{else}}Desktop build{{end}}</small></span>
+    <span class="bs-value"><span class="boards-badge">{{$st.CurrentVersion}}</span></span>
+  </div>
+  <div class="bs-row">
+    <span class="bs-text"><b>Last checked</b><small>{{$p.LastCheckedLabel}}</small></span>
+    <span class="bs-btns">
+      <button type="button" hx-post="/ui/desktop/update/check" hx-target="#set-updates" hx-swap="outerHTML"{{if or (not $p.Supported) $p.Busy}} disabled{{end}}>Check for updates</button>
+    </span>
+  </div>
+  <form class="bs-form" hx-post="/ui/desktop/update/toggle" hx-trigger="change" hx-target="#set-updates" hx-swap="outerHTML" method="post" action="/ui/desktop/update/toggle">
+    {{template "bs_toggle" dict "ID" "du-enabled" "Name" "enabled" "Title" "Check for updates daily" "Help" "Automatically check once a day for signed Weave desktop releases." "On" $st.Enabled "Off" (not $p.Supported)}}
+  </form>
+  {{if $p.Busy}}
+  <div class="bs-row" role="status">
+    <span class="bs-text"><b>Update in progress</b><small>{{if eq $st.Phase "checking"}}Checking for updates&hellip;{{else if eq $st.Phase "downloading"}}Downloading Weave {{if $st.Available}}{{$st.Available.Version}}{{end}}{{if $p.Progress}} ({{$p.Progress}}){{end}}&hellip;{{else if eq $st.Phase "verifying"}}Verifying signature and checksum&hellip;{{else if eq $st.Phase "installing"}}Installing Weave {{if $st.Available}}{{$st.Available.Version}}{{end}}&hellip;{{end}}</small></span>
+  </div>
+  {{else if eq $st.Phase "restarting"}}
+  <div class="bs-row" role="status">
+    <span class="bs-text"><b>Update installed</b><small>Weave {{if $st.Available}}{{$st.Available.Version}} {{end}}is ready. Restarting&hellip;</small></span>
+  </div>
+  {{else if $st.Available}}
+  <div class="bs-row">
+    <span class="bs-text"><b>Weave {{$st.Available.Version}} is available</b><small>{{if $p.PublishedLabel}}Released {{$p.PublishedLabel}}{{else}}A newer signed desktop release is ready.{{end}}</small></span>
+    <span class="bs-btns">
+      {{if $st.Available.CanInstall}}<button type="button" class="primary" hx-post="/ui/desktop/update/install?view=panel" hx-target="#set-updates" hx-swap="outerHTML">Update &amp; restart</button>
+      {{else if $st.Available.PageURL}}<a class="btn primary" href="{{$st.Available.PageURL}}" target="_blank" rel="noopener">Download</a>{{end}}
+    </span>
+  </div>
+  {{else if and $p.Supported (gt $st.LastCheckedAt 0) (not $st.LastError)}}
+  <div class="bs-row">
+    <span class="bs-text"><b>Status</b><small>Weave is up to date.</small></span>
+  </div>
+  {{end}}
+</section>{{end}}

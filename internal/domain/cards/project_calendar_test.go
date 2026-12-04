@@ -44,7 +44,7 @@ func TestProjectCalendarAndAgenda(t *testing.T) {
 	call[Card](t, f.e, "card.place", PlaceIn{ID: cMulti.ID, BoardID: "b2", ListID: closed2.ID})
 	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-08-13T09:00:00Z' WHERE id=?`, cMulti.ID)
 
-	// 1. project.calendar across all boards of p1
+	// 1. project.calendar across all boards of p1 (default show=active excludes archived)
 	cal := call[ProjectCalendarOut](t, f.e, "project.calendar", ProjectCalendarIn{ProjectID: "p1", Month: "2026-08"})
 	if len(cal.Boards) != 2 {
 		t.Fatalf("expected 2 boards, got %d: %+v", len(cal.Boards), cal.Boards)
@@ -56,14 +56,14 @@ func TestProjectCalendarAndAgenda(t *testing.T) {
 		}
 		byID[c.ID] = c
 	}
-	if len(byID) != 4 {
-		t.Fatalf("expected 4 deduplicated cards in Aug, got %d: %+v", len(byID), cal.Cards)
+	if len(byID) != 3 {
+		t.Fatalf("expected 3 deduplicated active cards in Aug, got %d: %+v", len(byID), cal.Cards)
 	}
 	if byID[cMulti.ID].BoardID != f.board {
 		t.Errorf("multi-board card should prefer home board %s, got %s", f.board, byID[cMulti.ID].BoardID)
 	}
-	if !byID[c2Arch.ID].IsArchived || !byID[c2Arch.ID].IsClosed {
-		t.Errorf("archived done card flags wrong: %+v", byID[c2Arch.ID])
+	if _, ok := byID[c2Arch.ID]; ok {
+		t.Error("archived card should not appear in default active project calendar")
 	}
 	if _, ok := byID[c2Trash.ID]; ok {
 		t.Error("trashed card leaked into project calendar")
@@ -72,23 +72,47 @@ func TestProjectCalendarAndAgenda(t *testing.T) {
 		t.Fatalf("unscheduled=%+v want only c1Unsched", cal.Unscheduled)
 	}
 
+	// show=all includes archived card with IsArchived=true
+	calAll := call[ProjectCalendarOut](t, f.e, "project.calendar", ProjectCalendarIn{ProjectID: "p1", Month: "2026-08", Show: "all"})
+	allByID := map[string]ProjectCalCard{}
+	for _, c := range calAll.Cards {
+		allByID[c.ID] = c
+	}
+	if len(allByID) != 4 {
+		t.Fatalf("expected 4 deduplicated cards with show=all in Aug, got %d: %+v", len(allByID), calAll.Cards)
+	}
+	if !allByID[c2Arch.ID].IsArchived || !allByID[c2Arch.ID].IsClosed {
+		t.Errorf("archived done card flags wrong: %+v", allByID[c2Arch.ID])
+	}
+
 	// Board filter on project.calendar
 	calB2 := call[ProjectCalendarOut](t, f.e, "project.calendar", ProjectCalendarIn{ProjectID: "p1", Month: "2026-08", BoardID: "b2"})
-	if len(calB2.Cards) != 2 { // c2Arch + cMulti (which is placed on b2)
-		t.Fatalf("b2 filtered calendar: got %d cards: %+v", len(calB2.Cards), calB2.Cards)
+	if len(calB2.Cards) != 1 { // cMulti only under default active
+		t.Fatalf("b2 filtered active calendar: got %d cards: %+v", len(calB2.Cards), calB2.Cards)
+	}
+	calB2All := call[ProjectCalendarOut](t, f.e, "project.calendar", ProjectCalendarIn{ProjectID: "p1", Month: "2026-08", BoardID: "b2", Show: "all"})
+	if len(calB2All.Cards) != 2 { // c2Arch + cMulti
+		t.Fatalf("b2 filtered all calendar: got %d cards: %+v", len(calB2All.Cards), calB2All.Cards)
 	}
 
 	// 2. project.agenda date-range query (Aug 12..Aug 14 inclusive)
 	ag := call[ProjectAgendaOut](t, f.e, "project.agenda", ProjectAgendaIn{ProjectID: "p1", From: "2026-08-12", To: "2026-08-14"})
-	if ag.Total != 3 || len(ag.Items) != 3 {
-		t.Fatalf("agenda total=%d items=%+v want 3", ag.Total, ag.Items)
+	if ag.Total != 2 || len(ag.Items) != 2 {
+		t.Fatalf("active agenda total=%d items=%+v want 2", ag.Total, ag.Items)
+	}
+	if ag.Items[0].ID != cMulti.ID || ag.Items[1].ID != c1Closed.ID {
+		t.Fatalf("active agenda order wrong: %+v", ag.Items)
+	}
+	agAll := call[ProjectAgendaOut](t, f.e, "project.agenda", ProjectAgendaIn{ProjectID: "p1", From: "2026-08-12", To: "2026-08-14", Show: "all"})
+	if agAll.Total != 3 || len(agAll.Items) != 3 {
+		t.Fatalf("all agenda total=%d items=%+v want 3", agAll.Total, agAll.Items)
 	}
 	// Newest first: B2 Archived Done (Aug 14), Shared Card (Aug 13), B1 Closed (Aug 12)
-	if ag.Items[0].ID != c2Arch.ID || ag.Items[1].ID != cMulti.ID || ag.Items[2].ID != c1Closed.ID {
-		t.Fatalf("agenda order wrong: %+v", ag.Items)
+	if agAll.Items[0].ID != c2Arch.ID || agAll.Items[1].ID != cMulti.ID || agAll.Items[2].ID != c1Closed.ID {
+		t.Fatalf("all agenda order wrong: %+v", agAll.Items)
 	}
 	// Narrow range excludes Aug 14
-	agNarrow := call[ProjectAgendaOut](t, f.e, "project.agenda", ProjectAgendaIn{ProjectID: "p1", From: "2026-08-12", To: "2026-08-13"})
+	agNarrow := call[ProjectAgendaOut](t, f.e, "project.agenda", ProjectAgendaIn{ProjectID: "p1", From: "2026-08-12", To: "2026-08-13", Show: "all"})
 	if agNarrow.Total != 2 {
 		t.Fatalf("narrow agenda total=%d want 2", agNarrow.Total)
 	}
@@ -99,16 +123,20 @@ func TestProjectCalendarAndAgenda(t *testing.T) {
 		t.Fatalf("project calendar HTML %d: %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, want := range []string{"B1 Open Due", "B1 Closed", "B2 Archived Done", "Shared Card", "B1 Unscheduled", "All boards"} {
+	for _, want := range []string{"B1 Open Due", "B1 Closed", "Shared Card", "B1 Unscheduled", "All boards"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("calendar HTML missing %q", want)
 		}
 	}
-	if strings.Contains(body, "B2 Trashed") {
-		t.Error("trashed card leaked into project calendar HTML")
+	if strings.Contains(body, "B2 Archived Done") || strings.Contains(body, "B2 Trashed") {
+		t.Error("archived or trashed card leaked into default active project calendar HTML")
+	}
+	w = do(mux, "GET", "/projects/p1/calendar?month=2026-08&show=all", nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "B2 Archived Done") {
+		t.Fatalf("project calendar show=all HTML %d missing B2 Archived Done", w.Code)
 	}
 
-	w = do(mux, "GET", "/projects/p1/calendar?view=agenda&from=2026-08-12&to=2026-08-14", nil)
+	w = do(mux, "GET", "/projects/p1/calendar?view=agenda&from=2026-08-12&to=2026-08-14&show=all", nil)
 	if w.Code != 200 {
 		t.Fatalf("project agenda HTML %d: %s", w.Code, w.Body.String())
 	}
@@ -122,10 +150,14 @@ func TestProjectCalendarAndAgenda(t *testing.T) {
 		t.Error("open or trashed card leaked into agenda HTML")
 	}
 
-	// Day view on both project calendar and board calendar shows all cards (open due + closed/archived) for that day
+	// Day view on both project calendar and board calendar shows cards matching show filter for that day
 	w = do(mux, "GET", "/projects/p1/calendar?view=day&date=2026-08-14", nil)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "B2 Archived Done") {
+		t.Fatalf("default active project day view should exclude archived card: %d", w.Code)
+	}
+	w = do(mux, "GET", "/projects/p1/calendar?view=day&date=2026-08-14&show=all", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "B2 Archived Done") || !strings.Contains(w.Body.String(), "1 card on 2026-08-14") {
-		t.Fatalf("project day view %d: %s", w.Code, w.Body.String())
+		t.Fatalf("project day view show=all %d: %s", w.Code, w.Body.String())
 	}
 	w = do(mux, "GET", "/boards/"+f.board+"/calendar?view=day&date=2026-08-10", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "B1 Open Due") || !strings.Contains(w.Body.String(), "1 card on 2026-08-10") {
@@ -475,9 +507,26 @@ func TestCalendarHoverCardAndDueVsClosedDelta(t *testing.T) {
 
 	mux := mount(f, testutil.As(f.e, &ops.Principal{UserID: f.e.User.UserID, Name: f.e.User.Name, Role: f.e.User.Role}))
 
+	// Default active view excludes Archived Late Card
 	for _, path := range []string{
 		"/boards/" + f.board + "/calendar?month=2026-11",
 		"/projects/p1/calendar?month=2026-11",
+		"/boards/" + f.board + "/calendar?view=day&date=2026-11-26",
+		"/projects/p1/calendar?view=day&date=2026-11-26",
+		"/projects/p1/calendar?view=agenda&from=2026-11-26&to=2026-11-26",
+	} {
+		w := do(mux, "GET", path, nil)
+		if w.Code != 200 {
+			t.Fatalf("GET %s -> %d: %s", path, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "Archived Late Card") {
+			t.Errorf("GET %s should exclude archived card under default show=active", path)
+		}
+	}
+
+	for _, path := range []string{
+		"/boards/" + f.board + "/calendar?month=2026-11&show=all",
+		"/projects/p1/calendar?month=2026-11&show=all",
 	} {
 		w := do(mux, "GET", path, nil)
 		if w.Code != 200 {
@@ -504,9 +553,9 @@ func TestCalendarHoverCardAndDueVsClosedDelta(t *testing.T) {
 
 	// Day view (Board + Project) and Completed Agenda render inline Due + delta pills.
 	for _, path := range []string{
-		"/boards/" + f.board + "/calendar?view=day&date=2026-11-26",
-		"/projects/p1/calendar?view=day&date=2026-11-26",
-		"/projects/p1/calendar?view=agenda&from=2026-11-26&to=2026-11-26",
+		"/boards/" + f.board + "/calendar?view=day&date=2026-11-26&show=all",
+		"/projects/p1/calendar?view=day&date=2026-11-26&show=all",
+		"/projects/p1/calendar?view=agenda&from=2026-11-26&to=2026-11-26&show=all",
 	} {
 		w := do(mux, "GET", path, nil)
 		if w.Code != 200 {
@@ -521,6 +570,247 @@ func TestCalendarHoverCardAndDueVsClosedDelta(t *testing.T) {
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("GET %s missing inline retro pill %q", path, want)
+			}
+		}
+	}
+}
+
+func TestProjectCalendarShowFilterAndHooks(t *testing.T) {
+	f := seed(t)
+	mustExec(t, f.e, `UPDATE users SET timezone='UTC' WHERE id=?`, f.e.User.UserID)
+	mustExec(t, f.e, `INSERT INTO lists(id,board_id,type,position,name,created_at) VALUES('l-b2-closed','b2','closed',2,'Done','2024-01-01T00:00:00Z')`)
+	mustExec(t, f.e, `INSERT INTO lists(id,board_id,type,position,name,created_at) VALUES('l-b2-arch','b2','archive',NULL,NULL,'2024-01-01T00:00:00Z')`)
+	mustExec(t, f.e, `INSERT INTO lists(id,board_id,type,position,name,created_at) VALUES('l-b2-trash','b2','trash',NULL,NULL,'2024-01-01T00:00:00Z')`)
+
+	// Active cards
+	openDue := f.card(t, f.todo, "Active Open Due")
+	call[Card](t, f.e, "card.due.set", DueIn{ID: openDue.ID, DueDate: "2026-10-10"})
+	closedActive := f.card(t, f.closed, "Active Closed")
+	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-10-10T10:00:00Z' WHERE id=?`, closedActive.ID)
+	openUnsched := f.card(t, f.todo, "Active Unscheduled")
+
+	// Archived cards (dated closed, dated open, undated open, undated closed-without-closed_at)
+	archClosed := f.card(t, "l-b2-closed", "Archived Closed")
+	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-10-10T14:00:00Z' WHERE id=?`, archClosed.ID)
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archClosed.ID})
+
+	archDue := f.card(t, f.todo, "Archived Open Due")
+	call[Card](t, f.e, "card.due.set", DueIn{ID: archDue.ID, DueDate: "2026-10-12"})
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archDue.ID})
+
+	archUnschedOpen := f.card(t, f.todo, "Archived Undated Open")
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archUnschedOpen.ID})
+
+	archUnschedClosedNull := f.card(t, "l-b2-closed", "Archived Undated ClosedNull")
+	mustExec(t, f.e, `UPDATE cards SET closed_at=NULL WHERE id=?`, archUnschedClosedNull.ID)
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archUnschedClosedNull.ID})
+
+	// Trashed card (never shown)
+	trashed := f.card(t, "l-b2-closed", "Trashed Card")
+	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-10-10T16:00:00Z' WHERE id=?`, trashed.ID)
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: trashed.ID, Trash: true})
+
+	// API validation: invalid show returns error
+	if _, err := projectCalendarOp(f.e, ProjectCalendarIn{ProjectID: "p1", Month: "2026-10", Show: "bogus"}); err == nil {
+		t.Fatal("project.calendar should reject invalid show")
+	}
+	if _, err := projectAgendaOp(f.e, ProjectAgendaIn{ProjectID: "p1", From: "2026-10-10", To: "2026-10-10", Show: "bogus"}); err == nil {
+		t.Fatal("project.agenda should reject invalid show")
+	}
+
+	idSet := func(cards []ProjectCalCard) map[string]ProjectCalCard {
+		m := make(map[string]ProjectCalCard, len(cards))
+		for _, c := range cards {
+			m[c.ID] = c
+		}
+		return m
+	}
+
+	// show=active (default)
+	calActive := call[ProjectCalendarOut](t, f.e, "project.calendar", ProjectCalendarIn{ProjectID: "p1", Month: "2026-10"})
+	gotC, gotU := idSet(calActive.Cards), idSet(calActive.Unscheduled)
+	if len(gotC) != 2 || gotC[openDue.ID].ID == "" || gotC[closedActive.ID].ID == "" {
+		t.Fatalf("active cards=%+v", calActive.Cards)
+	}
+	if len(gotU) != 1 || gotU[openUnsched.ID].ID == "" {
+		t.Fatalf("active unscheduled=%+v", calActive.Unscheduled)
+	}
+
+	// show=archived (whitespace + mixed case normalized)
+	calArch := call[ProjectCalendarOut](t, f.e, "project.calendar", ProjectCalendarIn{ProjectID: "p1", Month: "2026-10", Show: " ARCHIVED "})
+	gotC, gotU = idSet(calArch.Cards), idSet(calArch.Unscheduled)
+	if len(gotC) != 2 || !gotC[archClosed.ID].IsArchived || !gotC[archDue.ID].IsArchived {
+		t.Fatalf("archived cards=%+v", calArch.Cards)
+	}
+	if len(gotU) != 2 || !gotU[archUnschedOpen.ID].IsArchived || !gotU[archUnschedClosedNull.ID].IsArchived {
+		t.Fatalf("archived unscheduled=%+v", calArch.Unscheduled)
+	}
+
+	// show=all
+	calAll := call[ProjectCalendarOut](t, f.e, "project.calendar", ProjectCalendarIn{ProjectID: "p1", Month: "2026-10", Show: "all"})
+	gotC, gotU = idSet(calAll.Cards), idSet(calAll.Unscheduled)
+	if len(gotC) != 4 || len(gotU) != 3 {
+		t.Fatalf("all cards=%d unscheduled=%d", len(gotC), len(gotU))
+	}
+	if gotU[openUnsched.ID].IsArchived || !gotU[archUnschedOpen.ID].IsArchived {
+		t.Fatalf("unscheduled IsArchived flags wrong: %+v", calAll.Unscheduled)
+	}
+
+	// project.agenda respects show
+	agActive := call[ProjectAgendaOut](t, f.e, "project.agenda", ProjectAgendaIn{ProjectID: "p1", From: "2026-10-10", To: "2026-10-10"})
+	if agActive.Total != 1 || agActive.Items[0].ID != closedActive.ID {
+		t.Fatalf("agenda active=%+v", agActive)
+	}
+	agArch := call[ProjectAgendaOut](t, f.e, "project.agenda", ProjectAgendaIn{ProjectID: "p1", From: "2026-10-10", To: "2026-10-10", Show: "archived"})
+	if agArch.Total != 1 || agArch.Items[0].ID != archClosed.ID || !agArch.Items[0].IsArchived {
+		t.Fatalf("agenda archived=%+v", agArch)
+	}
+	agAll := call[ProjectAgendaOut](t, f.e, "project.agenda", ProjectAgendaIn{ProjectID: "p1", From: "2026-10-10", To: "2026-10-10", Show: "all"})
+	if agAll.Total != 2 {
+		t.Fatalf("agenda all=%+v", agAll)
+	}
+
+	mux := mount(f, f.e)
+
+	// HTML Month view: template hooks, filter pills, URL preservation, unscheduled drag/classes
+	w := do(mux, "GET", "/projects/p1/calendar?month=2026-10&board=b1&show=archived", nil)
+	if w.Code != 200 {
+		t.Fatalf("project month archived %d: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`id="cards-cal" class="cards-cal pcal cards-cal-month" data-project="p1"`,
+		`<div class="cards-cal-grid" data-weeks="5" role="grid">`,
+		`<aside class="cards-cal-unsched" data-unsched="1">`,
+		`<nav class="cal-filter pcal-mode" aria-label="Card status">`,
+		`href="/projects/p1/calendar?board=b1&amp;month=2026-10&amp;show=archived" aria-current="page">Archived</a>`,
+		`href="/projects/p1/calendar?board=b1&amp;month=2026-10">Active</a>`,
+		`href="/projects/p1/calendar?board=b1&amp;month=2026-10&amp;show=all">All</a>`,
+		`href="/projects/p1/calendar?board=b1&amp;month=2026-09&amp;show=archived"`,
+		`href="/projects/p1/calendar?board=b1&amp;month=2026-11&amp;show=archived"`,
+		`href="/projects/p1/calendar?view=day&amp;date=2026-10-12&amp;board=b1&amp;show=archived"`,
+		`Archived Open Due`,
+		`Archived Undated Open`,
+		`<span class="sr-only">Archived: </span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("project month archived HTML missing %q", want)
+		}
+	}
+	for _, forbid := range []string{"Active Open Due", "Active Unscheduled", "Trashed Card"} {
+		if strings.Contains(body, forbid) {
+			t.Errorf("project month archived HTML should not contain %q", forbid)
+		}
+	}
+
+	// show=all unscheduled: active card draggable="true", archived card draggable="false"
+	w = do(mux, "GET", "/projects/p1/calendar?month=2026-10&show=all", nil)
+	if w.Code != 200 {
+		t.Fatalf("project month all %d", w.Code)
+	}
+	body = w.Body.String()
+	unschedIdx := strings.Index(body, `data-unsched="1"`)
+	if unschedIdx < 0 {
+		t.Fatal("missing data-unsched=1")
+	}
+	unschedHTML := body[unschedIdx:]
+	if !strings.Contains(unschedHTML, `draggable="true" data-card="`+openUnsched.ID+`"`) {
+		t.Errorf("active unscheduled card should be draggable=true: %s", unschedHTML)
+	}
+	if !strings.Contains(unschedHTML, `is-archived"`) || !strings.Contains(unschedHTML, `draggable="false" data-card="`+archUnschedOpen.ID+`"`) {
+		t.Errorf("archived unscheduled card should be is-archived and draggable=false: %s", unschedHTML)
+	}
+
+	// Day view board pill counts & hidden input obey show
+	w = do(mux, "GET", "/projects/p1/calendar?view=day&date=2026-10-10&show=archived", nil)
+	if w.Code != 200 {
+		t.Fatalf("project day archived %d", w.Code)
+	}
+	dayArch := w.Body.String()
+	for _, want := range []string{
+		`All boards <span class="pcal-cnt">1</span>`,
+		`<input type="hidden" name="show" value="archived">`,
+		`Archived Closed`,
+	} {
+		if !strings.Contains(dayArch, want) {
+			t.Errorf("project day archived missing %q", want)
+		}
+	}
+	if strings.Contains(dayArch, "Active Open Due") || strings.Contains(dayArch, "Active Closed") {
+		t.Error("project day archived leaked active cards")
+	}
+
+	// Agenda view hidden input & presets preserve show
+	w = do(mux, "GET", "/projects/p1/calendar?view=agenda&from=2026-10-10&to=2026-10-10&show=all", nil)
+	if w.Code != 200 {
+		t.Fatalf("project agenda all %d", w.Code)
+	}
+	agHTML := w.Body.String()
+	for _, want := range []string{
+		`<input type="hidden" name="show" value="all">`,
+		`<b>2</b> cards completed`,
+		`Active Closed`,
+		`Archived Closed`,
+	} {
+		if !strings.Contains(agHTML, want) {
+			t.Errorf("project agenda all missing %q", want)
+		}
+	}
+
+	// Invalid ?show=bogus on UI silently falls back to active (no hidden input, Active selected)
+	w = do(mux, "GET", "/projects/p1/calendar?view=day&date=2026-10-10&show=bogus", nil)
+	if w.Code != 200 {
+		t.Fatalf("project day bogus %d", w.Code)
+	}
+	bogusHTML := w.Body.String()
+	if strings.Contains(bogusHTML, `Archived Closed`) || strings.Contains(bogusHTML, `name="show"`) {
+		t.Error("invalid UI show must fall back silently to active")
+	}
+	if !strings.Contains(bogusHTML, `All boards <span class="pcal-cnt">2</span>`) || !strings.Contains(bogusHTML, `Active Open Due`) {
+		t.Error("invalid UI show did not render active cards")
+	}
+
+	// Public project calendar (/p/{slug}/calendar) respects show, sets data-public="1" and omits data-unsched="1"
+	mustExec(t, f.e, `UPDATE projects SET is_public=1, public_slug='p1-cal', public_token='tok-p1-cal' WHERE id='p1'`)
+	for _, tc := range []struct {
+		url    string
+		want   []string
+		forbid []string
+	}{
+		{
+			url:    "/p/p1-cal/calendar?month=2026-10",
+			want:   []string{`data-project="p1" data-public="1"`, `data-weeks="5"`, `Active Open Due`, `Active Unscheduled`},
+			forbid: []string{`data-unsched="1"`, `Archived Open Due`, `Archived Undated Open`, `draggable="true"`},
+		},
+		{
+			url:    "/p/p1-cal/calendar?month=2026-10&show=archived",
+			want:   []string{`data-project="p1" data-public="1"`, `Archived Open Due`, `Archived Undated Open`, `show=archived`},
+			forbid: []string{`data-unsched="1"`, `Active Open Due`, `Active Unscheduled`},
+		},
+		{
+			url:    "/p/p1-cal/calendar?view=day&date=2026-10-10&show=all",
+			want:   []string{`data-project="p1" data-public="1"`, `Active Open Due`, `Active Closed`, `Archived Closed`, `<input type="hidden" name="show" value="all">`},
+			forbid: []string{`Trashed Card`},
+		},
+		{
+			url:    "/p/p1-cal/calendar?view=agenda&from=2026-10-10&to=2026-10-10&show=bogus",
+			want:   []string{`Active Closed`, `<b>1</b> card completed`},
+			forbid: []string{`Archived Closed`, `name="show"`},
+		},
+	} {
+		pw := do(mux, "GET", tc.url, nil, "X-Anon", "1")
+		if pw.Code != 200 {
+			t.Fatalf("GET %s -> %d: %s", tc.url, pw.Code, pw.Body.String())
+		}
+		pb := pw.Body.String()
+		for _, s := range tc.want {
+			if !strings.Contains(pb, s) {
+				t.Errorf("GET %s missing %q", tc.url, s)
+			}
+		}
+		for _, s := range tc.forbid {
+			if strings.Contains(pb, s) {
+				t.Errorf("GET %s should not contain %q", tc.url, s)
 			}
 		}
 	}

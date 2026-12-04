@@ -12,7 +12,13 @@
   function ctxBoard() { var c = root(); return c ? (c.dataset.board || '') : ''; }
   // the sheet's address: /cards/{id}, plus ?board= when the card is on several boards the caller can see
   function sheetURL() { var c = root(); if (!c) return ''; return '/cards/' + c.dataset.card + (c.dataset.multi && c.dataset.board ? '?board=' + encodeURIComponent(c.dataset.board) : ''); }
-  var pageURL = location.pathname + location.search;   // the page under the sheet (the sheet pushes /cards/{id})
+  var calPageURL = '';   // the page under the sheet (the sheet pushes /cards/{id})
+  function syncCalPageURL() {
+    if (location.pathname.indexOf('/cards/') !== 0) {
+      calPageURL = location.pathname + location.search;
+    }
+  }
+  syncCalPageURL();
   function tileOf(id) { return document.getElementById('tile-' + id); }
   function sheetActive() { var cm = root(); if (!cm) return false; var d = cm.closest('dialog'); return !d || d.open; }
   function toast(msg, err) { W.toast(msg, { error: !!err }); }
@@ -45,33 +51,225 @@
     if (board) location.href = '/boards/' + board;
   });
   document.body.addEventListener('cardCreated', function () { document.body.dispatchEvent(new CustomEvent('cardsRefresh')); });
+  document.body.addEventListener('cardsRefresh', function () {
+    if (document.getElementById('cards-cal')) scheduleCalRefresh(60, false);
+  });
 
-  // ---- calendar: drag a chip onto a day cell to set the due date (time of day is kept) ----
+  // ---- calendar: coalesced refresh, live SSE updates, drag-to-schedule/unschedule ----
   var dragged = null;
+  var draggedFromUnsched = false;
+  var calRefreshTimer = null;
+  var calRefreshAt = 0;
+  var calPendingBg = true;
+  var calInFlight = false;
+  var calNeedFollowUp = false;
+  var calFollowUpBg = true;
+  var calDeferred = false;
+  var calDeferredBg = true;
+  var calBoardHooked = false;
+  var calProjHooked = false;
+
+  function calBusy() {
+    if (dragged != null) return true;
+    var cal = document.getElementById('cards-cal');
+    var ae = document.activeElement;
+    if (cal && ae && cal.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return true;
+    return false;
+  }
+
+  function runCalRefresh() {
+    calRefreshTimer = null;
+    calRefreshAt = 0;
+    var bg = calPendingBg;
+    calPendingBg = true;
+    if (!document.getElementById('cards-cal') || !window.htmx) {
+      calDeferred = false;
+      calDeferredBg = true;
+      return;
+    }
+    if (calInFlight) {
+      calNeedFollowUp = true;
+      if (!bg) calFollowUpBg = false;
+      return;
+    }
+    if (calBusy()) {
+      calDeferred = true;
+      if (!bg) calDeferredBg = false;
+      return;
+    }
+    calDeferred = false;
+    calDeferredBg = true;
+    syncCalPageURL();
+    if (!calPageURL) return;
+    calInFlight = true;
+    calNeedFollowUp = false;
+    calFollowUpBg = true;
+    var finish = function () {
+      calInFlight = false;
+      if (calNeedFollowUp) {
+        var fbg = calFollowUpBg;
+        calNeedFollowUp = false;
+        calFollowUpBg = true;
+        scheduleCalRefresh(60, fbg);
+      }
+    };
+    try {
+      var req = htmx.ajax('GET', calPageURL, {
+        target: '#cards-cal',
+        select: '#cards-cal',
+        swap: 'outerHTML',
+        headers: bg ? { 'X-Weave-Background': '1' } : {}
+      });
+      if (req && typeof req.then === 'function') req.then(finish, finish);
+      else setTimeout(finish, 0);
+    } catch (err) {
+      calInFlight = false;
+    }
+  }
+
+  function scheduleCalRefresh(delayMs, isBackground) {
+    if (!document.getElementById('cards-cal') || !window.htmx) return;
+    syncCalPageURL();
+    if (!calPageURL) return;
+    var bg = !!isBackground;
+    if (calInFlight) {
+      calNeedFollowUp = true;
+      if (!bg) calFollowUpBg = false;
+      return;
+    }
+    var ms = typeof delayMs === 'number' && delayMs >= 0 ? delayMs : 60;
+    var targetAt = Date.now() + ms;
+    if (!bg) calPendingBg = false;
+    if (calRefreshTimer) {
+      // Do not let a slower background burst delay an already-queued foreground redraw.
+      if (!calPendingBg && bg && calRefreshAt && targetAt > calRefreshAt) return;
+      clearTimeout(calRefreshTimer);
+    }
+    calRefreshAt = targetAt;
+    calRefreshTimer = setTimeout(runCalRefresh, ms);
+  }
+
+  function resumeCalRefresh() {
+    if (!calDeferred || calBusy()) return;
+    var bg = calDeferredBg;
+    calDeferred = false;
+    calDeferredBg = true;
+    scheduleCalRefresh(60, bg);
+  }
+
+  function onCalLiveEvent() {
+    if (!document.getElementById('cards-cal')) return;
+    scheduleCalRefresh(180, true);
+  }
+
+  function bindCalLive() {
+    var cal = document.getElementById('cards-cal');
+    var live = window.WeaveLive;
+    if (!cal || !live) return;
+    if (cal.dataset.board) {
+      live.setRooms('calendar', ['board:' + cal.dataset.board]);
+      if (!calBoardHooked) {
+        calBoardHooked = true;
+        ['card.created', 'card.updated', 'card.moved', 'card.deleted', 'card.archived', 'card.restored',
+          'card.placed', 'card.unplaced', 'card.placement.changed', 'list.updated', 'message', 'reconnect'].forEach(function (evName) {
+          live.on(evName, onCalLiveEvent);
+        });
+      }
+    } else if (cal.dataset.project && !cal.dataset.public) {
+      live.setProject(cal.dataset.project);
+      if (!calProjHooked) {
+        calProjHooked = true;
+        ['project.activity', 'reconnect'].forEach(function (evName) {
+          live.on(evName, onCalLiveEvent);
+        });
+      }
+    }
+  }
+  bindCalLive();
+  document.addEventListener('DOMContentLoaded', bindCalLive);
+
+  document.addEventListener('focusout', function () {
+    if (calDeferred) setTimeout(resumeCalRefresh, 0);
+  });
+
+  document.body.addEventListener('htmx:afterRequest', function (e) {
+    var d = e.detail;
+    if (!d || !d.successful || !document.getElementById('cards-cal')) return;
+    var rc = d.requestConfig;
+    var verb = rc && rc.verb ? String(rc.verb).toLowerCase() : '';
+    if (!verb || verb === 'get') return;
+    var elt = d.elt;
+    if (elt && elt.closest && elt.closest('#card-modal')) {
+      scheduleCalRefresh(60, false);
+    }
+  });
+  document.body.addEventListener('htmx:afterSwap', function (e) {
+    var t = e.detail && e.detail.target;
+    if (t && (t.id === 'cards-cal' || (t.querySelector && t.querySelector('#cards-cal')))) syncCalPageURL();
+  });
+  document.body.addEventListener('htmx:afterSettle', function (e) {
+    var t = e.detail && e.detail.target;
+    var et = e.target;
+    if ((t && (t.id === 'cards-cal' || (t.querySelector && t.querySelector('#cards-cal')))) ||
+        (et && (et.id === 'cards-cal' || (et.querySelector && et.querySelector('#cards-cal'))))) {
+      syncCalPageURL();
+      bindCalLive();
+    }
+  });
+  document.body.addEventListener('htmx:pushedIntoHistory', syncCalPageURL);
+  document.body.addEventListener('htmx:replacedInHistory', syncCalPageURL);
+
+  function calDropTarget(el) {
+    if (!dragged || !el || !el.closest) return null;
+    var cell = el.closest('.cards-cal-cell');
+    if (cell) return cell;
+    if (!draggedFromUnsched) return el.closest('.cards-cal-unsched[data-unsched="1"]');
+    return null;
+  }
   document.addEventListener('dragstart', function (e) {
     var chip = e.target.closest && e.target.closest('.cards-cal-chip[data-card][draggable="true"]');
-    if (chip) { dragged = chip.dataset.card; e.dataTransfer.setData('text/plain', dragged); e.dataTransfer.effectAllowed = 'move'; }
+    if (chip) {
+      dragged = chip.dataset.card;
+      draggedFromUnsched = !!chip.closest('.cards-cal-unsched');
+      if (e.dataTransfer) {
+        e.dataTransfer.setData('text/plain', dragged);
+        e.dataTransfer.effectAllowed = 'move';
+      }
+    }
   });
   document.addEventListener('dragover', function (e) {
-    var cell = dragged && e.target.closest && e.target.closest('.cards-cal-cell');
-    if (cell) { e.preventDefault(); cell.classList.add('cards-cal-over'); }
+    var target = calDropTarget(e.target);
+    if (target) { e.preventDefault(); target.classList.add('cards-cal-over'); }
   });
   document.addEventListener('dragleave', function (e) {
-    var cell = e.target.closest && e.target.closest('.cards-cal-cell');
-    if (cell) cell.classList.remove('cards-cal-over');
+    var target = e.target.closest && e.target.closest('.cards-cal-cell, .cards-cal-unsched[data-unsched="1"]');
+    if (target && (!e.relatedTarget || !target.contains(e.relatedTarget))) {
+      target.classList.remove('cards-cal-over');
+    }
   });
   document.addEventListener('drop', function (e) {
-    var cell = dragged && e.target.closest && e.target.closest('.cards-cal-cell');
-    if (!cell) return;
+    var target = calDropTarget(e.target);
+    if (!target) return;
     e.preventDefault();
-    var id = dragged; dragged = null;
-    cell.classList.remove('cards-cal-over');
-    htmx.ajax('POST', '/ui/cards/' + id + '/due', { target: 'body', swap: 'none', values: { dueDate: cell.dataset.date, _part: 'none' } })
-      .then(function () {
-        htmx.ajax('GET', location.pathname + location.search, { target: '#cards-cal', select: '#cards-cal', swap: 'outerHTML' });
+    var id = dragged;
+    dragged = null;
+    draggedFromUnsched = false;
+    target.classList.remove('cards-cal-over');
+    var dueDate = target.classList.contains('cards-cal-cell') ? (target.dataset.date || '') : '';
+    W.post('/ui/cards/' + id + '/due', { dueDate: dueDate, _part: 'none' })
+      .then(function (r) {
+        if (!r || !r.ok) {
+          toast('Could not update due date', true);
+          return;
+        }
+        scheduleCalRefresh(0, false);
       });
   });
-  document.addEventListener('dragend', function () { dragged = null; });
+  document.addEventListener('dragend', function () {
+    dragged = null;
+    draggedFromUnsched = false;
+    resumeCalRefresh();
+  });
 
   // =====================================================================================
   // The card sheet
@@ -96,6 +294,7 @@
     // o.board: the board to show the card on (default: the board page under the sheet); the server falls back to the
     // card's default board when the card is not on it or the caller cannot see it
     open: function (id, o) {
+      syncCalPageURL();
       o = o || {};
       var board = o.board || (window.Boards && Boards.boardId && Boards.boardId()) || '';
       var q = board ? '?board=' + encodeURIComponent(board) : '';
@@ -116,7 +315,7 @@
     else if (location.pathname + location.search !== url) {
       // one history entry per sheet session: further swaps (next/prev, duplicate, publish, another board...) replace it
       if (st.pushed) history.replaceState({ card: id, board: board }, '', url);
-      else { history.pushState({ card: id, board: board }, '', url); st.pushed = true; }
+      else { syncCalPageURL(); history.pushState({ card: id, board: board }, '', url); st.pushed = true; }
     }
     st.fromPop = false; st.nav = false; st.id = id;
     if (!m.contains(document.activeElement) || document.activeElement === m) m.focus({ preventScroll: true });
@@ -129,7 +328,7 @@
     if (st.pushed) { st.pushed = false; history.back(); }
     m.innerHTML = '';
     // calendar: redraw the month (the card may have been closed, re-opened, renamed or rescheduled in the sheet)
-    if (id && document.getElementById('cards-cal') && window.htmx) htmx.ajax('GET', pageURL, { target: '#cards-cal', select: '#cards-cal', swap: 'outerHTML' });
+    if (id && document.getElementById('cards-cal')) scheduleCalRefresh(0, false);
     var B = window.Boards;
     if (!B || !id) return;
     var t = tileOf(id);
@@ -139,6 +338,7 @@
   // capture on document: pages that load this script before the layout's <dialog id=modal> (calendar) get it too
   document.addEventListener('close', function (e) { if (e.target === modal()) onClose(); }, true);
   window.addEventListener('popstate', function (e) {
+    syncCalPageURL();
     var m = modal();
     if (m && m.open) { st.pushed = false; if (window.ListSheet) ListSheet.popped(); m.close(); }
     else if (e.state && e.state.card && window.Boards) CardSheet.open(e.state.card, { fromPop: true, board: e.state.board });

@@ -374,14 +374,62 @@ func TestBuiltinSoftwareProjectTemplate(t *testing.T) {
 			t.Errorf("col %d: got {name=%q typ=%q color=%q exclude=%v collapsed=%v arch=%d desc=%q}, want %+v", i, name, g.Type, color, g.ExcludeFromOpen, g.CollapsedByDefault, arch, desc, w)
 		}
 	}
-	wantLabels := [][2]string{{"Feature", "blue"}, {"Bug", "crimson"}, {"Chore", "slate"}, {"Spike", "violet"}}
+	wantGroups := []struct {
+		name         string
+		singleSelect bool
+	}{
+		{"Types", true},
+		{"Priority", true},
+	}
+	if len(d.LabelGroups) != len(wantGroups) {
+		t.Fatalf("got %d label groups, want %d: %+v", len(d.LabelGroups), len(wantGroups), d.LabelGroups)
+	}
+	groupNameByID := map[string]string{}
+	for i, w := range wantGroups {
+		g := d.LabelGroups[i]
+		if g.Name != w.name || g.SingleSelect != w.singleSelect {
+			t.Errorf("group %d: got %+v, want %+v", i, g, w)
+		}
+		groupNameByID[g.ID] = g.Name
+	}
+
+	wantLabels := []struct {
+		name, color, icon, group string
+	}{
+		{"Feature", "blue", "", "Types"},
+		{"Bug", "crimson", "", "Types"},
+		{"Chore", "shady-rust", "", "Types"},
+		{"Spike", "desert-sand", "", "Types"},
+		{"Epic", "sugar-plum", "", "Types"},
+		{"High", "", "arrow-up", "Priority"},
+		{"Medium", "", "minus", "Priority"},
+		{"Low", "", "arrow-down", "Priority"},
+	}
 	if len(d.Labels) != len(wantLabels) {
 		t.Fatalf("got %d labels, want %d", len(d.Labels), len(wantLabels))
 	}
 	for i, w := range wantLabels {
 		g := d.Labels[i]
-		if g.Name == nil || *g.Name != w[0] || g.Color != w[1] {
-			t.Errorf("label %d: got %+v, want %v", i, g, w)
+		gotGroup := ""
+		if g.GroupID != nil {
+			gotGroup = groupNameByID[*g.GroupID]
+		}
+		if g.Name == nil || *g.Name != w.name || g.Color != w.color || g.Icon != w.icon || gotGroup != w.group {
+			t.Errorf("label %d: got %+v (group=%q), want %+v", i, g, gotGroup, w)
+		}
+	}
+
+	prev := call[boards.TemplatePreview](t, e, "board.template.get", boards.TemplateGetIn{TemplateID: "builtin:software-project"})
+	if len(prev.LabelGroups) != 2 || prev.LabelGroups[0] != "Types" || prev.LabelGroups[1] != "Priority" {
+		t.Fatalf("preview labelGroups = %v, want [Types Priority]", prev.LabelGroups)
+	}
+	if len(prev.Labels) != len(wantLabels) {
+		t.Fatalf("preview labels count = %d, want %d", len(prev.Labels), len(wantLabels))
+	}
+	for i, w := range wantLabels {
+		pl := prev.Labels[i]
+		if pl.Name != w.name || pl.Color != w.color || pl.Icon != w.icon || pl.Group != w.group {
+			t.Errorf("preview label %d = %+v, want %+v", i, pl, w)
 		}
 	}
 }

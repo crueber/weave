@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "0.0.1",
+		"product_version": "0.0.1"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "0.0.1",
+			"ProductVersion": "0.0.1",
+			"CompanyName": "crueber",
+			"FileDescription": "Project management for people and AI agents",
+			"LegalCopyright": "(c) 2026, crueber",
+			"ProductName": "Weave",
+			"Comments": "Weave desktop application"
+		}
+	}
+}

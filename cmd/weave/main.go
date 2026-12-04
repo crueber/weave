@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,10 +17,12 @@ import (
 	"github.com/crueber/weave/internal/cli/opsbridge"
 	"github.com/crueber/weave/internal/config"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/desktop"
 	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/domain/notify"
 	"github.com/crueber/weave/internal/realtime"
 	"github.com/crueber/weave/internal/server"
+	"github.com/crueber/weave/internal/version"
 
 	_ "github.com/crueber/weave/internal/all"
 )
@@ -32,6 +35,9 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "desktop" {
+		os.Exit(runDesktop())
 	}
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(healthcheck())
@@ -196,5 +202,36 @@ func relink(args []string) int {
 		return 1
 	}
 	fmt.Println(`{"item":{"ok":true}}`)
+	return 0
+}
+
+func runDesktop() int {
+	inst, err := desktop.Start(context.Background(), desktop.Options{Version: version.Version})
+	if err != nil {
+		var running *desktop.ErrAlreadyRunning
+		if errors.As(err, &running) && running.URL != "" {
+			fmt.Println("weave desktop already running at", running.URL)
+			if berr := desktop.OpenBrowser(running.URL); berr != nil {
+				fmt.Fprintf(os.Stderr, "weave: could not open browser (%v); open %s manually\n", berr, running.URL)
+			}
+			return 0
+		}
+		fmt.Fprintln(os.Stderr, "weave:", err)
+		return 1
+	}
+	fmt.Println("weave desktop listening at", inst.URL())
+	if err := inst.OpenBrowser(); err != nil {
+		fmt.Fprintf(os.Stderr, "weave: could not open browser (%v); open %s manually\n", err, inst.URL())
+	}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+	signal.Stop(sigCh)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := inst.Shutdown(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "weave: shutdown:", err)
+		return 1
+	}
 	return 0
 }

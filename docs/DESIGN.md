@@ -196,7 +196,7 @@ AI agents attach to board **lists** and take work through the board; humans see 
   `resource` (RFC 8707) must be `<base>/mcp`, scopes `mcp:read` `mcp:write` `mcp:admin` (unknown = `invalid_scope`; default read+write). The consent page names the
   client (marked unverified: the name is self-declared) and the redirect host, offers *Read and change* or *Read only*, and an admin-only unticked
   *System administration* box (`mcp:admin`, ignored for read only and dropped again at token time for non-admins); the form carries an HMAC token bound to the user and the
-  exact request (20 min) on top of the global cross-origin protection, and its own CSP adds only the app's registered origin to `form-action` (Chrome applies it to the redirect after the POST).
+  exact request (20 min) on top of the global cross-origin protection, and its own CSP keeps script/frame/connect lockdown while omitting `form-action` on valid consent forms (keeping `form-action 'self'` on error pages) because Chrome/Safari enforce `form-action` across every subsequent redirect hop of a client's callback (such as `www.` -> apex or custom app schemes).
   Code: 60 s, single use, bound to client, redirect URI and PKCE; consumed on first presentation; a replay revokes the grant it produced. `POST /oauth/token`
   (`authorization_code`, `refresh_token`; body only, 16 KiB): access token `wat_...` 1 h, refresh `wrt_...` 30 days sliding, rotated on every use; presenting a rotated
   refresh token revokes the whole grant (family). A person re-authorizing the same client replaces its earlier grant. `POST /oauth/revoke` (RFC 7009) revokes the grant

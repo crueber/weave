@@ -5,3 +5,11 @@ package version
 
 // Version is the build version ("dev" for local builds).
 var Version = "dev"
+
+// Desktop release update channel settings, stamped by the GitHub desktop release workflow via -ldflags.
+// Dev/local builds leave them empty so no update checks are ever made.
+var (
+	DesktopChannel       = ""
+	DesktopReleaseAPI    = ""
+	DesktopReleasePubKey = ""
+)

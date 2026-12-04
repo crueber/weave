@@ -213,6 +213,11 @@ func oauthToken(c *web.Ctx) error {
 	}
 	f := r.PostForm // never the query string: parameters travel in the body only
 	clientID := f.Get("client_id")
+	if clientID == "" {
+		if u, pw, ok := r.BasicAuth(); ok && pw == "" && u != "" {
+			clientID = u
+		}
+	}
 	if _, ok := loadClient(e, clientID); !ok {
 		oauthErr(w, 401, "invalid_client", "unknown client_id (registrations expire when unused: register again)")
 		return nil

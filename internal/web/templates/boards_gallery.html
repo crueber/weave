@@ -64,7 +64,7 @@
   </section>
 
   <div class="tg-notes">
-    {{if $t.Labels}}<section class="tg-note"><h4>Labels</h4><div class="tg-labels">{{range $t.Labels}}<span class="tg-label"><i{{boardsListAttr .Color}}></i>{{.Name}}{{if .Group}}<small>{{.Group}}</small>{{end}}</span>{{end}}</div>
+    {{if $t.Labels}}<section class="tg-note"><h4>Labels</h4><div class="tg-labels">{{range $t.Labels}}<span class="tg-label">{{if boardsHasColor .Color}}<i{{boardsListAttr .Color}}></i>{{end}}{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{.Name}}{{if .Group}}<small>{{.Group}}</small>{{end}}</span>{{end}}</div>
       {{if $t.LabelGroups}}<p class="tg-hint">{{range $i, $g := $t.LabelGroups}}{{if $i}}, {{end}}{{$g}}{{end}}: a card takes only one of these.</p>{{end}}</section>{{end}}
     {{if $t.CustomFields}}<section class="tg-note"><h4>Custom fields</h4>{{range $t.CustomFields}}<p class="tg-fields"><b>{{.Name}}</b>{{range .Fields}}<span class="tg-chip">{{.}}</span>{{end}}</p>{{end}}</section>{{end}}
     {{$closing := false}}{{range .Cols}}{{if .Closed}}{{$closing = true}}{{end}}{{end}}{{if $closing}}<section class="tg-note"><h4>Columns that close cards</h4><p class="tg-closing">{{range .Cols}}{{if .Closed}}<span class="tg-chip tg-chip-closes">{{template "closed_mark_ico"}}{{.Name}}</span>{{end}}{{end}}</p>

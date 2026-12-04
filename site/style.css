@@ -187,6 +187,16 @@ html:not(.js) .theme{display:none}
 .feat p{font-size:var(--text-md);color:var(--fg-2)}
 
 /* ---- self-host ---- */
+.install-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:var(--space-5);box-shadow:var(--shadow-1);margin-bottom:var(--space-7)}
+@media (min-width:700px){.install-card{padding:var(--space-6)}}
+.desktop-grid{display:grid;gap:var(--space-5);align-items:start}
+@media (min-width:980px){.desktop-grid{grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:var(--space-6)}}
+.desktop-copy h3,.host-sub{font-size:var(--text-xl);margin-bottom:var(--space-3)}
+.desktop-copy > p{color:var(--fg-2)}
+.desktop-actions{display:grid;gap:var(--space-4);min-width:0;align-content:start}
+.desktop-actions .note{margin-top:0}
+.desktop-cta{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center}
+.host-sub{margin-bottom:var(--space-5)}
 .host-grid{display:grid;gap:var(--space-6)}
 @media (min-width:980px){.host-grid{grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:var(--space-7)}}
 .steps{list-style:none;padding:0;margin:0;counter-reset:step;display:grid;gap:var(--space-5)}

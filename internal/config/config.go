@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -13,6 +14,9 @@ type Config struct {
 	AgentInstallURL                   string // release page shown in the column "Agent prompt"
 	TrustProxy                        bool
 	SessionHours                      int
+	DesktopMode                       bool
+	OIDCOverrides                     map[string]string
+	OIDCHTTPClient                    *http.Client
 }
 
 func env(k, d string) string {

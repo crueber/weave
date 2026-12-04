@@ -389,10 +389,31 @@ func TestOAuthTokenRules(t *testing.T) {
 	if st, _, _ := o.form("POST", "/oauth/authorize", f, map[string]string{"Cookie": cookie}); st != 403 {
 		t.Fatalf("bad csrf: %d", st)
 	}
-	// the consent CSP allows returning to the app's own origin, nothing wider
+	// the consent CSP keeps script/frame/connect lockdown and omits form-action so multi-hop client callbacks
+	// (e.g. www.cursor.com -> cursor.com -> app scheme) are not blocked after the POST; error pages keep form-action 'self'
 	_, hh, _ := o.form("GET", "/oauth/authorize?"+o.params(client, challenge, "").Encode(), nil, map[string]string{"Cookie": cookie})
-	if csp := hh.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' http://127.0.0.1:53682") || strings.Contains(csp, "unsafe-eval") {
+	if csp := hh.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "form-action") || strings.Contains(csp, "unsafe-eval") {
 		t.Fatalf("consent CSP: %s", csp)
+	}
+	_, errHdr, _ := o.form("GET", "/oauth/authorize?client_id=nope", nil, map[string]string{"Cookie": cookie})
+	if csp := errHdr.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") {
+		t.Fatalf("error consent CSP missing form-action 'self': %s", csp)
+	}
+	_, fPost, _ := o.consent(cookie, o.params(client, challenge, ""))
+	fPost.Set("decision", "allow")
+	stPost, hPost, _ := o.form("POST", "/oauth/authorize", fPost, map[string]string{"Cookie": cookie})
+	if stPost != 303 || strings.Contains(hPost.Get("Content-Security-Policy"), "form-action") {
+		t.Fatalf("consent POST redirect st=%d csp=%s", stPost, hPost.Get("Content-Security-Policy"))
+	}
+	// public-client Basic Auth (client_id with empty password) is accepted on POST /oauth/token
+	locURL, _ := url.Parse(hPost.Get("Location"))
+	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(client+":"))
+	stTok, _, bodyTok := o.form("POST", "/oauth/token", url.Values{
+		"grant_type": {"authorization_code"}, "code": {locURL.Query().Get("code")},
+		"redirect_uri": {oauthRedirect}, "code_verifier": {verifier},
+	}, map[string]string{"Authorization": basicAuth})
+	if stTok != 200 || !strings.Contains(bodyTok, `"access_token":"wat_`) {
+		t.Fatalf("basic auth public token exchange failed: %d %s", stTok, bodyTok)
 	}
 	// the token endpoint ignores the query string and refuses GET
 	if st, _, _ := o.form("GET", "/oauth/token", nil, nil); st == 200 {

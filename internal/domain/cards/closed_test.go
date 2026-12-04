@@ -296,65 +296,86 @@ func TestCalendarClosedDate(t *testing.T) {
 	}
 }
 
-// Archived cards (closed or with a due date) stay on the calendar marked isArchived; trashed cards and unscheduled
-// archived cards are excluded.
+// Default calendar (`show=active`) excludes archived cards; `show=archived` and `show=all` include archived
+// cards marked isArchived (with unscheduled archived cards listed under Unscheduled), while trashed cards are
+// always excluded.
 func TestCalendarArchivedCards(t *testing.T) {
 	f := seed(t)
 	mux := mount(f, f.e)
 
-	// Closed card that is then archived keeps its closed_at and stays on the calendar
+	// Closed card that is then archived keeps its closed_at and appears when archived cards are shown
 	archClosed := f.card(t, f.closed, "Archived done")
 	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-07-08T15:00:00Z' WHERE id=?`, archClosed.ID)
 	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archClosed.ID})
 
-	// Open card with a due date that is archived stays on the calendar on its due date
+	// Open card with a due date that is archived appears on its due date when archived cards are shown
 	archDue := f.card(t, f.todo, "Archived scheduled")
 	call[Card](t, f.e, "card.due.set", DueIn{ID: archDue.ID, DueDate: "2026-07-12"})
 	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archDue.ID})
 
-	// Open card without a due date that is archived must NOT show up in Unscheduled
+	// Open card without a due date that is archived appears in Unscheduled only for show=archived/all
 	archNone := f.card(t, f.todo, "Archived unscheduled")
 	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archNone.ID})
 
-	// Trashed card (even closed or with a due date) must NOT appear on the calendar
+	// Trashed card (even closed or with a due date) must NOT appear on the calendar under any filter
 	trashed := f.card(t, f.closed, "Trashed done")
 	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-07-14T10:00:00Z' WHERE id=?`, trashed.ID)
 	call[Card](t, f.e, "card.archive", ArchiveIn{ID: trashed.ID, Trash: true})
 
-	july := call[CalendarOut](t, f.e, "card.calendar", CalendarIn{BoardID: f.board, Month: "2026-07"})
-	byID := map[string]CalendarCard{}
-	for _, c := range july.Cards {
-		byID[c.ID] = c
+	julyDefault := call[CalendarOut](t, f.e, "card.calendar", CalendarIn{BoardID: f.board, Month: "2026-07"})
+	if len(julyDefault.Cards) != 0 || len(julyDefault.Unscheduled) != 0 {
+		t.Fatalf("default active calendar must exclude archived cards, got cards=%+v unsched=%+v", julyDefault.Cards, julyDefault.Unscheduled)
 	}
-	if len(byID) != 2 {
-		t.Fatalf("expected 2 archived cards in July, got %d: %+v", len(byID), july.Cards)
+	wDef := do(mux, "GET", "/boards/"+f.board+"/calendar?month=2026-07", nil)
+	if wDef.Code != 200 {
+		t.Fatalf("default calendar HTML: %d", wDef.Code)
 	}
-	if c, ok := byID[archClosed.ID]; !ok || !c.IsArchived || !c.IsClosed || c.CalendarDate != "2026-07-08T15:00:00Z" {
-		t.Errorf("archClosed=%+v", c)
-	}
-	if c, ok := byID[archDue.ID]; !ok || !c.IsArchived || c.IsClosed || !strings.HasPrefix(c.CalendarDate, "2026-07-12") {
-		t.Errorf("archDue=%+v", c)
-	}
-	if _, ok := byID[trashed.ID]; ok {
-		t.Error("trashed card must not appear on the calendar")
-	}
-	for _, u := range july.Unscheduled {
-		if u.ID == archNone.ID {
-			t.Error("archived card without due date must not appear in Unscheduled")
+	for _, hidden := range []string{"Archived done", "Archived scheduled", "Archived unscheduled", "Trashed done"} {
+		if strings.Contains(wDef.Body.String(), hidden) {
+			t.Errorf("default calendar HTML leaked %q", hidden)
 		}
 	}
 
-	w := do(mux, "GET", "/boards/"+f.board+"/calendar?month=2026-07", nil)
-	if w.Code != 200 {
-		t.Fatalf("calendar HTML: %d", w.Code)
-	}
-	body := w.Body.String()
-	for _, want := range []string{"Archived done", "Archived scheduled", "is-archived", `draggable="false"`, "Archived · "} {
-		if !strings.Contains(body, want) {
-			t.Errorf("calendar HTML missing %q", want)
+	for _, show := range []string{"archived", "all"} {
+		july := call[CalendarOut](t, f.e, "card.calendar", CalendarIn{BoardID: f.board, Month: "2026-07", Show: show})
+		byID := map[string]CalendarCard{}
+		for _, c := range july.Cards {
+			byID[c.ID] = c
 		}
-	}
-	if strings.Contains(body, "Trashed done") || strings.Contains(body, "Archived unscheduled") {
-		t.Error("trashed or unscheduled-archived card leaked into calendar HTML")
+		if len(byID) != 2 {
+			t.Fatalf("show=%s: expected 2 archived cards in July, got %d: %+v", show, len(byID), july.Cards)
+		}
+		if c, ok := byID[archClosed.ID]; !ok || !c.IsArchived || !c.IsClosed || c.CalendarDate != "2026-07-08T15:00:00Z" {
+			t.Errorf("show=%s archClosed=%+v", show, c)
+		}
+		if c, ok := byID[archDue.ID]; !ok || !c.IsArchived || c.IsClosed || !strings.HasPrefix(c.CalendarDate, "2026-07-12") {
+			t.Errorf("show=%s archDue=%+v", show, c)
+		}
+		if _, ok := byID[trashed.ID]; ok {
+			t.Errorf("show=%s: trashed card must not appear on the calendar", show)
+		}
+		foundUnsched := false
+		for _, u := range july.Unscheduled {
+			if u.ID == archNone.ID {
+				foundUnsched = u.IsArchived
+			}
+		}
+		if !foundUnsched {
+			t.Errorf("show=%s: expected archived undated card %s in Unscheduled: %+v", show, archNone.ID, july.Unscheduled)
+		}
+
+		w := do(mux, "GET", "/boards/"+f.board+"/calendar?month=2026-07&show="+show, nil)
+		if w.Code != 200 {
+			t.Fatalf("show=%s calendar HTML: %d", show, w.Code)
+		}
+		body := w.Body.String()
+		for _, want := range []string{"Archived done", "Archived scheduled", "Archived unscheduled", "is-archived", `draggable="false"`, "Archived · "} {
+			if !strings.Contains(body, want) {
+				t.Errorf("show=%s calendar HTML missing %q", show, want)
+			}
+		}
+		if strings.Contains(body, "Trashed done") {
+			t.Errorf("show=%s: trashed card leaked into calendar HTML", show)
+		}
 	}
 }

@@ -529,6 +529,151 @@ func TestCalendarAndMap(t *testing.T) {
 	}
 }
 
+func TestCalendarShowFilterBoard(t *testing.T) {
+	f := seed(t)
+
+	openDue := f.card(t, f.todo, "Board Active Due")
+	call[Card](t, f.e, "card.due.set", DueIn{ID: openDue.ID, DueDate: "2026-11-10"})
+	closedActive := f.card(t, f.closed, "Board Active Closed")
+	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-11-10T11:00:00Z' WHERE id=?`, closedActive.ID)
+	openUnsched := f.card(t, f.todo, "Board Active Unscheduled")
+
+	archDue := f.card(t, f.todo, "Board Archived Due")
+	call[Card](t, f.e, "card.due.set", DueIn{ID: archDue.ID, DueDate: "2026-11-12"})
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archDue.ID})
+
+	archClosed := f.card(t, f.closed, "Board Archived Closed")
+	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-11-10T15:00:00Z' WHERE id=?`, archClosed.ID)
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archClosed.ID})
+
+	archUnsched := f.card(t, f.todo, "Board Archived Undated")
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: archUnsched.ID})
+
+	trashed := f.card(t, f.closed, "Board Trashed")
+	mustExec(t, f.e, `UPDATE cards SET closed_at='2026-11-10T18:00:00Z' WHERE id=?`, trashed.ID)
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: trashed.ID, Trash: true})
+
+	if _, err := ops.Typed[CalendarOut](f.e, "card.calendar", CalendarIn{BoardID: f.board, Month: "2026-11", Show: "bogus"}); err == nil {
+		t.Fatal("card.calendar must reject invalid show")
+	}
+
+	toMap := func(cs []CalendarCard) map[string]CalendarCard {
+		m := make(map[string]CalendarCard, len(cs))
+		for _, c := range cs {
+			m[c.ID] = c
+		}
+		return m
+	}
+
+	calActive := call[CalendarOut](t, f.e, "card.calendar", CalendarIn{BoardID: f.board, Month: "2026-11"})
+	if cm, um := toMap(calActive.Cards), toMap(calActive.Unscheduled); len(cm) != 2 || len(um) != 1 || um[openUnsched.ID].ID == "" {
+		t.Fatalf("board active calendar mismatch: cards=%+v unsched=%+v", calActive.Cards, calActive.Unscheduled)
+	}
+
+	calArch := call[CalendarOut](t, f.e, "card.calendar", CalendarIn{BoardID: f.board, Month: "2026-11", Show: "archived"})
+	cm, um := toMap(calArch.Cards), toMap(calArch.Unscheduled)
+	if len(cm) != 2 || !cm[archDue.ID].IsArchived || !cm[archClosed.ID].IsArchived {
+		t.Fatalf("board archived cards=%+v", calArch.Cards)
+	}
+	if len(um) != 1 || um[archUnsched.ID].ID == "" || !um[archUnsched.ID].IsArchived {
+		t.Fatalf("board archived unscheduled=%+v", calArch.Unscheduled)
+	}
+
+	calAll := call[CalendarOut](t, f.e, "card.calendar", CalendarIn{BoardID: f.board, Month: "2026-11", Show: " ALL "})
+	cm, um = toMap(calAll.Cards), toMap(calAll.Unscheduled)
+	if len(cm) != 4 || len(um) != 2 {
+		t.Fatalf("board all cards=%d unsched=%d", len(cm), len(um))
+	}
+	if um[openUnsched.ID].IsArchived || !um[archUnsched.ID].IsArchived {
+		t.Fatalf("board all unscheduled IsArchived mismatch: %+v", calAll.Unscheduled)
+	}
+
+	mux := mount(f, f.e)
+
+	// Month view HTML hooks + filter preservation
+	w := do(mux, "GET", "/boards/"+f.board+"/calendar?month=2026-11&show=archived", nil)
+	if w.Code != 200 {
+		t.Fatalf("board month archived %d: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`<div id="cards-cal" class="cards-cal cards-cal-month" data-board="` + f.board + `">`,
+		`<div class="cards-cal-grid" data-weeks="6" role="grid">`,
+		`<aside class="cards-cal-unsched" data-unsched="1">`,
+		`<nav class="cal-filter pcal-mode" aria-label="Card status">`,
+		`href="/boards/` + f.board + `/calendar?month=2026-11&amp;show=archived" aria-current="page">Archived</a>`,
+		`href="/boards/` + f.board + `/calendar?month=2026-11">Active</a>`,
+		`href="/boards/` + f.board + `/calendar?month=2026-10&amp;show=archived"`,
+		`href="/boards/` + f.board + `/calendar?month=2026-12&amp;show=archived"`,
+		`href="/boards/` + f.board + `/calendar?view=day&amp;date=2026-11-12&amp;show=archived"`,
+		`Board Archived Due`,
+		`Board Archived Closed`,
+		`Board Archived Undated`,
+		`<span class="sr-only">Archived: </span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("board month archived HTML missing %q", want)
+		}
+	}
+	for _, forbid := range []string{"Board Active Due", "Board Active Unscheduled", "Board Trashed"} {
+		if strings.Contains(body, forbid) {
+			t.Errorf("board month archived HTML leaked %q", forbid)
+		}
+	}
+
+	// show=all unscheduled: active draggable="true", archived draggable="false"
+	w = do(mux, "GET", "/boards/"+f.board+"/calendar?month=2026-11&show=all", nil)
+	if w.Code != 200 {
+		t.Fatalf("board month all %d", w.Code)
+	}
+	unschedIdx := strings.Index(w.Body.String(), `data-unsched="1"`)
+	if unschedIdx < 0 {
+		t.Fatal("missing data-unsched=1")
+	}
+	unschedHTML := w.Body.String()[unschedIdx:]
+	if !strings.Contains(unschedHTML, `class="cards-cal-chip" draggable="true" data-card="`+openUnsched.ID+`"`) {
+		t.Errorf("active unscheduled chip should be draggable=true: %s", unschedHTML)
+	}
+	if !strings.Contains(unschedHTML, `is-archived" draggable="false" data-card="`+archUnsched.ID+`"`) {
+		t.Errorf("archived unscheduled chip should be is-archived and draggable=false: %s", unschedHTML)
+	}
+
+	// Day view HTML: no cards-cal-month class, hidden show input, respects show
+	w = do(mux, "GET", "/boards/"+f.board+"/calendar?view=day&date=2026-11-10&show=archived", nil)
+	if w.Code != 200 {
+		t.Fatalf("board day archived %d", w.Code)
+	}
+	dayHTML := w.Body.String()
+	if strings.Contains(dayHTML, "cards-cal-month") {
+		t.Error("board day view should not have cards-cal-month class")
+	}
+	for _, want := range []string{
+		`<input type="hidden" name="show" value="archived">`,
+		`1 card on 2026-11-10`,
+		`Board Archived Closed`,
+	} {
+		if !strings.Contains(dayHTML, want) {
+			t.Errorf("board day archived missing %q", want)
+		}
+	}
+	if strings.Contains(dayHTML, "Board Active Due") {
+		t.Error("board day archived leaked active card")
+	}
+
+	// Invalid ?show=bogus on board UI falls back silently to active
+	w = do(mux, "GET", "/boards/"+f.board+"/calendar?view=day&date=2026-11-10&show=bogus", nil)
+	if w.Code != 200 {
+		t.Fatalf("board day bogus %d", w.Code)
+	}
+	bogusHTML := w.Body.String()
+	if strings.Contains(bogusHTML, `Board Archived Closed`) || strings.Contains(bogusHTML, `name="show"`) {
+		t.Error("invalid UI show on board calendar must fall back silently to active")
+	}
+	if !strings.Contains(bogusHTML, `2 cards on 2026-11-10`) {
+		t.Errorf("expected 2 active cards on 2026-11-10, got: %s", bogusHTML)
+	}
+}
+
 func TestRoutesDoNotConflict(t *testing.T) {
 	mux := http.NewServeMux() // panics on ambiguous patterns
 	n := 0

@@ -277,6 +277,7 @@ type ProjectCalendarIn struct {
 	ProjectID string `path:"projectId" desc:"project id"`
 	Month     string `query:"month" desc:"YYYY-MM, default current month"`
 	BoardID   string `query:"boardId" desc:"optional comma-separated board ids to filter"`
+	Show      string `query:"show" desc:"which cards to include: active (default), archived, or all"`
 }
 
 type ProjectCalBoard struct {
@@ -320,6 +321,7 @@ type ProjectAgendaIn struct {
 	From      string `query:"from" desc:"start date YYYY-MM-DD (inclusive, default 7 days ago)"`
 	To        string `query:"to" desc:"end date YYYY-MM-DD (inclusive, default today)"`
 	BoardID   string `query:"boardId" desc:"optional comma-separated board ids to filter"`
+	Show      string `query:"show" desc:"which cards to include: active (default), archived, or all"`
 }
 
 type ProjectAgendaBoard struct {
@@ -371,16 +373,59 @@ type ProjectAgendaOut struct {
 }
 
 func init() {
-	ops.Register(ops.Op{Name: "project.calendar", Summary: "Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date, archived cards included)",
+	ops.Register(ops.Op{Name: "project.calendar", Summary: "Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date; active by default, or archived/all via show)",
 		Method: "GET", Path: "/projects/{projectId}/calendar",
 		UI: "GET /projects/{id}/calendar"}, projectCalendarOp)
-	ops.Register(ops.Op{Name: "project.agenda", Summary: "Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first",
+	ops.Register(ops.Op{Name: "project.agenda", Summary: "Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first (active by default, or archived/all via show)",
 		Method: "GET", Path: "/projects/{projectId}/agenda",
 		UI: "GET /projects/{id}/calendar"}, projectAgendaOp)
 
 	web.Route("GET /projects/{id}/calendar", uiProjectCalendar)
 	web.RoutePublic("GET /public/projects/{token}/calendar", func(c *web.Ctx) error { return uiPublicProjectCalendar(c, false) })
 	web.RoutePublic("GET /p/{slug}/calendar", func(c *web.Ctx) error { return uiPublicProjectCalendar(c, true) })
+}
+
+func normalizeCalShow(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "active":
+		return "active", nil
+	case "archived":
+		return "archived", nil
+	case "all":
+		return "all", nil
+	default:
+		return "", ops.Invalid("show must be active, archived, or all")
+	}
+}
+
+func parseCalShowUI(raw string) string {
+	s, err := normalizeCalShow(raw)
+	if err != nil {
+		return "active"
+	}
+	return s
+}
+
+func calListTypePred(show string) string {
+	switch show {
+	case "archived":
+		return "l.type='archive'"
+	case "all":
+		return "l.type IN ('active','closed','archive')"
+	default:
+		return "l.type IN ('active','closed')"
+	}
+}
+
+func calUnschedPred(show string) string {
+	switch show {
+	case "archived":
+		return "l.type='archive' AND c.due_date IS NULL AND (c.is_closed=0 OR c.closed_at IS NULL)"
+	case "all":
+		return "((l.type='active' AND c.is_closed=0) OR (l.type='archive' AND (c.is_closed=0 OR c.closed_at IS NULL))) AND c.due_date IS NULL"
+	default:
+		return "l.type='active' AND c.is_closed=0 AND c.due_date IS NULL"
+	}
 }
 
 type projBoardMeta struct {
@@ -464,10 +509,14 @@ func projectCalendarOp(e *ops.Env, in ProjectCalendarIn) (ProjectCalendarOut, er
 	if err != nil {
 		return ProjectCalendarOut{}, err
 	}
-	return loadProjectCalendar(e, in.ProjectID, projName, viewable, activeIDs, in.Month, viewerLocation(e, false))
+	show, err := normalizeCalShow(in.Show)
+	if err != nil {
+		return ProjectCalendarOut{}, err
+	}
+	return loadProjectCalendar(e, in.ProjectID, projName, viewable, activeIDs, in.Month, show, viewerLocation(e, false))
 }
 
-func loadProjectCalendar(e *ops.Env, projectID, projName string, viewable []projBoardMeta, activeIDs []string, month string, loc *time.Location) (ProjectCalendarOut, error) {
+func loadProjectCalendar(e *ops.Env, projectID, projName string, viewable []projBoardMeta, activeIDs []string, month, show string, loc *time.Location) (ProjectCalendarOut, error) {
 	if loc == nil {
 		loc = auth.DefaultLocation()
 	}
@@ -612,18 +661,18 @@ func loadProjectCalendar(e *ops.Env, projectID, projName string, viewable []proj
 		JOIN cards c ON c.id=p.card_id
 		JOIN lists l ON l.id=p.list_id
 		JOIN boards b ON b.id=p.board_id
-		WHERE p.board_id IN (`+bph+`) AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed','archive')
+		WHERE p.board_id IN (`+bph+`) AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND `+calListTypePred(show)+`
 		ORDER BY cal_date, c.id, p.is_home DESC, b.position, b.id`, cargs...)
 	if err != nil {
 		return ProjectCalendarOut{}, err
 	}
-	out.Unscheduled, err = load(false, `SELECT c.id,c.name,p.board_id,c.due_date,c.closed_at,NULL,c.is_due_completed,c.is_closed,0,p.list_id
+	out.Unscheduled, err = load(false, `SELECT c.id,c.name,p.board_id,c.due_date,c.closed_at,NULL,c.is_due_completed,c.is_closed,(l.type='archive'),p.list_id
 		FROM card_placements p
 		JOIN cards c ON c.id=p.card_id
 		JOIN lists l ON l.id=p.list_id
 		JOIN boards b ON b.id=p.board_id
-		WHERE p.board_id IN (`+bph+`) AND c.is_closed=0 AND c.due_date IS NULL AND c.is_draft=0 AND c.is_template=0 AND l.type='active'
-		ORDER BY c.updated_at DESC, c.id DESC, p.is_home DESC, b.position, b.id LIMIT 100`, bargs...)
+		WHERE p.board_id IN (`+bph+`) AND `+calUnschedPred(show)+` AND c.is_draft=0 AND c.is_template=0
+		ORDER BY (l.type='archive') ASC, c.updated_at DESC, c.id DESC, p.is_home DESC, b.position, b.id LIMIT 100`, bargs...)
 	if err != nil {
 		return ProjectCalendarOut{}, err
 	}
@@ -635,10 +684,14 @@ func projectAgendaOp(e *ops.Env, in ProjectAgendaIn) (ProjectAgendaOut, error) {
 	if err != nil {
 		return ProjectAgendaOut{}, err
 	}
-	return loadProjectAgenda(e, in.ProjectID, projName, viewable, activeIDs, in.From, in.To, false, viewerLocation(e, false))
+	show, err := normalizeCalShow(in.Show)
+	if err != nil {
+		return ProjectAgendaOut{}, err
+	}
+	return loadProjectAgenda(e, in.ProjectID, projName, viewable, activeIDs, in.From, in.To, show, false, viewerLocation(e, false))
 }
 
-func loadProjectAgenda(e *ops.Env, projectID, projName string, viewable []projBoardMeta, activeIDs []string, fromIn, toIn string, publicPrivacy bool, loc *time.Location) (ProjectAgendaOut, error) {
+func loadProjectAgenda(e *ops.Env, projectID, projName string, viewable []projBoardMeta, activeIDs []string, fromIn, toIn, show string, publicPrivacy bool, loc *time.Location) (ProjectAgendaOut, error) {
 	if loc == nil {
 		loc = auth.DefaultLocation()
 	}
@@ -706,7 +759,7 @@ func loadProjectAgenda(e *ops.Env, projectID, projName string, viewable []projBo
 		FROM card_placements p
 		JOIN cards c ON c.id=p.card_id
 		JOIN lists l ON l.id=p.list_id
-		WHERE p.board_id IN (`+inPlaceholders(len(viewable))+`) AND c.is_closed=1 AND c.closed_at>=? AND c.closed_at<? AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed','archive')`, cntArgs...)
+		WHERE p.board_id IN (`+inPlaceholders(len(viewable))+`) AND c.is_closed=1 AND c.closed_at>=? AND c.closed_at<? AND c.is_draft=0 AND c.is_template=0 AND `+calListTypePred(show), cntArgs...)
 	if err != nil {
 		return ProjectAgendaOut{}, err
 	}
@@ -758,7 +811,7 @@ func loadProjectAgenda(e *ops.Env, projectID, projName string, viewable []projBo
 		JOIN cards c ON c.id=p.card_id
 		JOIN lists l ON l.id=p.list_id
 		JOIN boards b ON b.id=p.board_id
-		WHERE p.board_id IN (`+inPlaceholders(len(activeIDs))+`) AND c.is_closed=1 AND c.closed_at>=? AND c.closed_at<? AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed','archive')
+		WHERE p.board_id IN (`+inPlaceholders(len(activeIDs))+`) AND c.is_closed=1 AND c.closed_at>=? AND c.closed_at<? AND c.is_draft=0 AND c.is_template=0 AND `+calListTypePred(show)+`
 		ORDER BY c.closed_at DESC, c.id DESC, p.is_home DESC, b.position, b.id`, qargs...)
 	if err != nil {
 		return ProjectAgendaOut{}, err
@@ -928,6 +981,12 @@ type agendaPreset struct {
 	Active bool
 }
 
+type calShowPill struct {
+	Label    string
+	Href     string
+	Selected bool
+}
+
 func boardColorStyle(hex string) template.CSS {
 	if c, err := boards.NormalizeColor(hex); err == nil && c != "" {
 		return template.CSS("--bc:" + c)
@@ -935,7 +994,7 @@ func boardColorStyle(hex string) template.CSS {
 	return ""
 }
 
-func projCalURLAt(calBase, view, month, from, to, boardFilter string) string {
+func projCalURLAt(calBase, view, month, from, to, boardFilter, showFilter string) string {
 	v := url.Values{}
 	switch view {
 	case "agenda":
@@ -959,10 +1018,30 @@ func projCalURLAt(calBase, view, month, from, to, boardFilter string) string {
 	if boardFilter != "" {
 		v.Set("board", boardFilter)
 	}
+	if showFilter != "" && showFilter != "active" {
+		v.Set("show", showFilter)
+	}
 	if q := v.Encode(); q != "" {
 		return calBase + "?" + q
 	}
 	return calBase
+}
+
+func calShowFilters(calBase, view, month, from, to, boardFilter, curShow string) []calShowPill {
+	specs := []struct{ val, label string }{
+		{"active", "Active"},
+		{"archived", "Archived"},
+		{"all", "All"},
+	}
+	out := make([]calShowPill, 0, len(specs))
+	for _, sp := range specs {
+		out = append(out, calShowPill{
+			Label:    sp.label,
+			Href:     projCalURLAt(calBase, view, month, from, to, boardFilter, sp.val),
+			Selected: curShow == sp.val,
+		})
+	}
+	return out
 }
 
 type dayListRow struct {
@@ -982,10 +1061,10 @@ type dayListRow struct {
 	Members    []AgendaMember
 }
 
-// loadProjectDayCards loads every card (open due OR closed on dayStr in loc, including archived, excluding trash)
+// loadProjectDayCards loads cards (open due OR closed on dayStr in loc, excluding trash) matching show
 // across activeIDs, deduplicated per card, with labels and assignees attached. Returns up to calDisplayLimit rows
 // along with the true total matching count and whether results were truncated.
-func loadProjectDayCards(e *ops.Env, activeIDs []string, bmeta map[string]projBoardMeta, dayStr string, loc *time.Location, todayStr string, publicPrivacy bool) ([]dayListRow, int, bool, error) {
+func loadProjectDayCards(e *ops.Env, activeIDs []string, bmeta map[string]projBoardMeta, dayStr string, loc *time.Location, todayStr string, publicPrivacy bool, show string) ([]dayListRow, int, bool, error) {
 	if len(activeIDs) == 0 {
 		return nil, 0, false, nil
 	}
@@ -1009,7 +1088,7 @@ func loadProjectDayCards(e *ops.Env, activeIDs []string, bmeta map[string]projBo
 		JOIN cards c ON c.id=p.card_id
 		JOIN lists l ON l.id=p.list_id
 		JOIN boards b ON b.id=p.board_id
-		WHERE p.board_id IN (`+inPlaceholders(len(activeIDs))+`) AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed','archive')
+		WHERE p.board_id IN (`+inPlaceholders(len(activeIDs))+`) AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND `+calListTypePred(show)+`
 		ORDER BY c.is_closed ASC, cal_date DESC, c.id DESC, p.is_home DESC, b.position, b.id`, qargs...)
 	if err != nil {
 		return nil, 0, false, err
@@ -1200,6 +1279,7 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 	if view != "agenda" && view != "day" {
 		view = "calendar"
 	}
+	show := parseCalShowUI(q.Get("show"))
 	month := strings.TrimSpace(q.Get("month"))
 	dateQ := strings.TrimSpace(q.Get("date"))
 	fromQ := strings.TrimSpace(q.Get("from"))
@@ -1221,6 +1301,7 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 		"IsPublic":     isPublic,
 		"View":         view,
 		"BoardFilter":  boardFilter,
+		"Show":         show,
 	}
 
 	if view == "day" {
@@ -1248,7 +1329,7 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 			cargs := append(append([]any{}, allViewIDs...), sqlFrom, sqlToExcl)
 			if crows, err := c.Env.DB.QueryContext(c.R.Context(), `SELECT p.board_id, c.id, `+calExpr+`
 				FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
-				WHERE p.board_id IN (`+inPlaceholders(len(viewable))+`) AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed','archive')`, cargs...); err == nil {
+				WHERE p.board_id IN (`+inPlaceholders(len(viewable))+`) AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND `+calListTypePred(show), cargs...); err == nil {
 				seenBoard := make(map[string]map[string]bool, len(viewable))
 				seenAll := map[string]bool{}
 				for crows.Next() {
@@ -1269,15 +1350,15 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 				allDayTotal = len(seenAll)
 			}
 		}
-		items, total, truncated, err := loadProjectDayCards(c.Env, activeIDs, bmeta, dayStr, loc, todayStr, isPublic)
+		items, total, truncated, err := loadProjectDayCards(c.Env, activeIDs, bmeta, dayStr, loc, todayStr, isPublic, show)
 		if err != nil {
 			return err
 		}
 		var pills []projBoardPill
 		for _, b := range viewable {
-			href := projCalURLAt(calBase, "day", "", dayStr, "", b.ID)
+			href := projCalURLAt(calBase, "day", "", dayStr, "", b.ID, show)
 			if b.Selected && boardFilter == b.ID {
-				href = projCalURLAt(calBase, "day", "", dayStr, "", "")
+				href = projCalURLAt(calBase, "day", "", dayStr, "", "", show)
 			}
 			pills = append(pills, projBoardPill{
 				ID: b.ID, Name: b.Name, Style: boardColorStyle(b.Color), Selected: b.Selected, Count: counts[b.ID], Href: href,
@@ -1285,13 +1366,14 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 		}
 		data["Date"] = dayStr
 		data["DayTitle"] = dayDate.Format("Monday, January 2, 2006")
-		data["PrevDayHref"] = projCalURLAt(calBase, "day", "", prevDayStr, "", boardFilter)
-		data["NextDayHref"] = projCalURLAt(calBase, "day", "", nextDayStr, "", boardFilter)
-		data["TodayHref"] = projCalURLAt(calBase, "day", "", todayStr, "", boardFilter)
-		data["CalendarHref"] = projCalURLAt(calBase, "calendar", monthStr, "", "", boardFilter)
-		data["DayHref"] = projCalURLAt(calBase, "day", "", dayStr, "", boardFilter)
-		data["AgendaHref"] = projCalURLAt(calBase, "agenda", "", dayStr, dayStr, boardFilter)
-		data["AllBoardsHref"] = projCalURLAt(calBase, "day", "", dayStr, "", "")
+		data["PrevDayHref"] = projCalURLAt(calBase, "day", "", prevDayStr, "", boardFilter, show)
+		data["NextDayHref"] = projCalURLAt(calBase, "day", "", nextDayStr, "", boardFilter, show)
+		data["TodayHref"] = projCalURLAt(calBase, "day", "", todayStr, "", boardFilter, show)
+		data["CalendarHref"] = projCalURLAt(calBase, "calendar", monthStr, "", "", boardFilter, show)
+		data["DayHref"] = projCalURLAt(calBase, "day", "", dayStr, "", boardFilter, show)
+		data["AgendaHref"] = projCalURLAt(calBase, "agenda", "", dayStr, dayStr, boardFilter, show)
+		data["AllBoardsHref"] = projCalURLAt(calBase, "day", "", dayStr, "", "", show)
+		data["ShowFilters"] = calShowFilters(calBase, "day", "", dayStr, "", boardFilter, show)
 		data["AllDayTotal"] = allDayTotal
 		data["Boards"] = pills
 		data["DayItems"] = items
@@ -1302,7 +1384,7 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 	}
 
 	if view == "agenda" {
-		out, err := loadProjectAgenda(c.Env, projectID, projName, viewable, activeIDs, fromQ, toQ, isPublic, loc)
+		out, err := loadProjectAgenda(c.Env, projectID, projName, viewable, activeIDs, fromQ, toQ, show, isPublic, loc)
 		if err != nil {
 			return err
 		}
@@ -1311,18 +1393,19 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 		data["Total"] = out.Total
 		data["Shown"] = out.Shown
 		data["Truncated"] = out.Truncated
-		data["CalendarHref"] = projCalURLAt(calBase, "calendar", "", "", "", boardFilter)
-		data["DayHref"] = projCalURLAt(calBase, "day", "", out.To, "", boardFilter)
-		data["AgendaHref"] = projCalURLAt(calBase, "agenda", "", out.From, out.To, boardFilter)
-		data["AllBoardsHref"] = projCalURLAt(calBase, "agenda", "", out.From, out.To, "")
+		data["CalendarHref"] = projCalURLAt(calBase, "calendar", "", "", "", boardFilter, show)
+		data["DayHref"] = projCalURLAt(calBase, "day", "", out.To, "", boardFilter, show)
+		data["AgendaHref"] = projCalURLAt(calBase, "agenda", "", out.From, out.To, boardFilter, show)
+		data["AllBoardsHref"] = projCalURLAt(calBase, "agenda", "", out.From, out.To, "", show)
+		data["ShowFilters"] = calShowFilters(calBase, "agenda", "", out.From, out.To, boardFilter, show)
 
 		var pills []projBoardPill
 		allCompleted := 0
 		for _, b := range out.Boards {
 			allCompleted += b.Completed
-			href := projCalURLAt(calBase, "agenda", "", out.From, out.To, b.ID)
+			href := projCalURLAt(calBase, "agenda", "", out.From, out.To, b.ID, show)
 			if b.Selected && boardFilter == b.ID {
-				href = projCalURLAt(calBase, "agenda", "", out.From, out.To, "")
+				href = projCalURLAt(calBase, "agenda", "", out.From, out.To, "", show)
 			}
 			pills = append(pills, projBoardPill{
 				ID: b.ID, Name: b.Name, Style: boardColorStyle(b.Color), Selected: b.Selected, Count: b.Completed, Href: href,
@@ -1347,7 +1430,7 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 		for _, ps := range presetSpecs {
 			presets = append(presets, agendaPreset{
 				Label:  ps.label,
-				Href:   projCalURLAt(calBase, "agenda", "", ps.from, ps.to, boardFilter),
+				Href:   projCalURLAt(calBase, "agenda", "", ps.from, ps.to, boardFilter, show),
 				Active: out.From == ps.from && out.To == ps.to,
 			})
 		}
@@ -1390,7 +1473,7 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 		return c.Render("cards_project_calendar.html", data)
 	}
 
-	out, err := loadProjectCalendar(c.Env, projectID, projName, viewable, activeIDs, month, loc)
+	out, err := loadProjectCalendar(c.Env, projectID, projName, viewable, activeIDs, month, show, loc)
 	if err != nil {
 		return err
 	}
@@ -1421,22 +1504,24 @@ func renderProjectCalendar(c *web.Ctx, projectID, basePrefix string, isPublic bo
 	}
 	var pills []projBoardPill
 	for _, b := range out.Boards {
-		href := projCalURLAt(calBase, "calendar", out.Month, "", "", b.ID)
+		href := projCalURLAt(calBase, "calendar", out.Month, "", "", b.ID, show)
 		if b.Selected && boardFilter == b.ID {
-			href = projCalURLAt(calBase, "calendar", out.Month, "", "", "")
+			href = projCalURLAt(calBase, "calendar", out.Month, "", "", "", show)
 		}
 		pills = append(pills, projBoardPill{
 			ID: b.ID, Name: b.Name, Style: boardColorStyle(b.Color), Selected: b.Selected, Href: href,
 		})
 	}
 	data["Title"] = first.Format("January 2006")
-	data["PrevHref"] = projCalURLAt(calBase, "calendar", first.AddDate(0, -1, 0).Format("2006-01"), "", "", boardFilter)
-	data["NextHref"] = projCalURLAt(calBase, "calendar", first.AddDate(0, 1, 0).Format("2006-01"), "", "", boardFilter)
-	data["TodayHref"] = projCalURLAt(calBase, "calendar", "", "", "", boardFilter)
-	data["CalendarHref"] = projCalURLAt(calBase, "calendar", out.Month, "", "", boardFilter)
-	data["DayHref"] = projCalURLAt(calBase, "day", "", todayStr, "", boardFilter)
-	data["AgendaHref"] = projCalURLAt(calBase, "agenda", "", "", "", boardFilter)
-	data["AllBoardsHref"] = projCalURLAt(calBase, "calendar", out.Month, "", "", "")
+	data["PrevHref"] = projCalURLAt(calBase, "calendar", first.AddDate(0, -1, 0).Format("2006-01"), "", "", boardFilter, show)
+	data["NextHref"] = projCalURLAt(calBase, "calendar", first.AddDate(0, 1, 0).Format("2006-01"), "", "", boardFilter, show)
+	data["TodayHref"] = projCalURLAt(calBase, "calendar", "", "", "", boardFilter, show)
+	data["CalendarHref"] = projCalURLAt(calBase, "calendar", out.Month, "", "", boardFilter, show)
+	data["DayHref"] = projCalURLAt(calBase, "day", "", todayStr, "", boardFilter, show)
+	data["AgendaHref"] = projCalURLAt(calBase, "agenda", "", "", "", boardFilter, show)
+	data["AllBoardsHref"] = projCalURLAt(calBase, "calendar", out.Month, "", "", "", show)
+	data["ShowFilters"] = calShowFilters(calBase, "calendar", out.Month, "", "", boardFilter, show)
+	data["Weeks"] = len(days) / 7
 	data["Weekdays"] = []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
 	data["Days"] = days
 	data["Unscheduled"] = unsched

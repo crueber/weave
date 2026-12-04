@@ -45,7 +45,13 @@ func init() {
 
 func sha(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 
-func cfgOf(e *ops.Env) config.Config { c, _ := e.Svc["config"].(config.Config); return c }
+func cfgOf(e *ops.Env) config.Config {
+	if e == nil || e.Svc == nil {
+		return config.Config{}
+	}
+	c, _ := e.Svc["config"].(config.Config)
+	return c
+}
 
 func dataDir(e *ops.Env) string {
 	if d := cfgOf(e).DataDir; d != "" {
@@ -76,8 +82,11 @@ func envName(key string) string {
 	return b.String()
 }
 
-// GetConfig returns a setting: environment first, then the config table.
+// GetConfig returns a setting: desktop overrides first, then environment, then the config table.
 func GetConfig(e *ops.Env, key string) string {
+	if v := cfgOf(e).OIDCOverrides[key]; v != "" {
+		return v
+	}
 	if v := os.Getenv(envName(key)); v != "" {
 		return v
 	}
@@ -86,7 +95,9 @@ func GetConfig(e *ops.Env, key string) string {
 	return v
 }
 
-func envSet(key string) bool { return os.Getenv(envName(key)) != "" }
+func envSet(e *ops.Env, key string) bool {
+	return cfgOf(e).OIDCOverrides[key] != "" || os.Getenv(envName(key)) != ""
+}
 
 // SetConfig upserts a config row.
 func SetConfig(e *ops.Env, key, value string) error {

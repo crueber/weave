@@ -1,0 +1,34 @@
+version: '3'
+
+# Configuration for Weave Desktop (Wails v3).
+info:
+  companyName: "crueber"
+  productName: "Weave"
+  productIdentifier: "crueber.weave"
+  description: "Project management for people and AI agents"
+  copyright: "(c) 2026, crueber"
+  comments: "Weave desktop application"
+  version: "0.0.1"
+
+dev_mode:
+  root_path: .
+  log_level: warn
+  debounce: 1000
+  ignore:
+    dir:
+      - .git
+      - bin
+    file:
+      - .DS_Store
+      - .gitignore
+      - .gitkeep
+      - "*_test.go"
+    watched_extension:
+      - "*.go"
+    git_ignore: true
+  executes:
+    - cmd: wails3 build DEV=true
+      type: blocking
+    - cmd: wails3 task run
+      type: primary
+      exit_policy: shutdown

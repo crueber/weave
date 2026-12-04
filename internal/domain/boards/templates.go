@@ -220,9 +220,11 @@ type TemplateInfo struct {
 
 // TemplatePreviewLabel, TemplatePreviewCard and TemplatePreviewFields describe a template's content for the preview.
 type TemplatePreviewLabel struct {
-	Name  string `json:"name"`
-	Color string `json:"color"`
-	Group string `json:"group,omitempty"`
+	Name    string `json:"name"`
+	Color   string `json:"color"`
+	Pattern string `json:"pattern,omitempty"`
+	Icon    string `json:"icon,omitempty"`
+	Group   string `json:"group,omitempty"`
 }
 type TemplatePreviewCard struct {
 	Name          string   `json:"name"`
@@ -617,7 +619,7 @@ func templateGet(e *ops.Env, in TemplateGetIn) (TemplatePreview, error) {
 	labelName := map[string]string{}
 	for _, l := range t.ib.Labels {
 		labelName[l.Key] = l.Name
-		p.Labels = append(p.Labels, TemplatePreviewLabel{Name: l.Name, Color: l.Color, Group: groupName[l.Group]})
+		p.Labels = append(p.Labels, TemplatePreviewLabel{Name: l.Name, Color: l.Color, Pattern: l.Pattern, Icon: l.Icon, Group: groupName[l.Group]})
 	}
 	listName := map[string]string{}
 	for _, l := range t.ib.Lists {

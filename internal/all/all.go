@@ -2,6 +2,7 @@
 package all
 
 import (
+	_ "github.com/crueber/weave/internal/desktopupdate"
 	_ "github.com/crueber/weave/internal/domain/admin"
 	_ "github.com/crueber/weave/internal/domain/auth"
 	_ "github.com/crueber/weave/internal/domain/boards"

@@ -42,6 +42,7 @@
   </details>
   {{end}}
 </header>
+{{if and .User .DesktopMode .Home.AdminConsole}}<div id="desktop-update-banner" hx-get="/ui/desktop/update/banner" hx-trigger="load" hx-swap="outerHTML"></div>{{end}}
 <main id="main"{{if noHistory .Page}} hx-history="false"{{end}}>{{template "page" .}}</main>
 <div id="toasts" aria-live="polite"></div>
 <dialog id="modal"></dialog>

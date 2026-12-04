@@ -74,8 +74,14 @@ func TestBuiltinTemplatesAreValid(t *testing.T) {
 			}
 			labels := map[string]bool{}
 			for _, l := range m.Board.Labels {
-				if !preset[l.Color] {
-					t.Errorf("label %q colour %q is not a preset name", l.Name, l.Color)
+				if l.Color != "" && !validColor(l.Color) {
+					t.Errorf("label %q colour %q is not a valid colour", l.Name, l.Color)
+				}
+				if _, err := NormalizeLabelPattern(l.Pattern); err != nil {
+					t.Errorf("label %q pattern %q: %v", l.Name, l.Pattern, err)
+				}
+				if _, err := NormalizeLabelIcon(l.Icon); err != nil {
+					t.Errorf("label %q icon %q: %v", l.Name, l.Icon, err)
 				}
 				labels[l.ID] = true
 			}

@@ -1955,7 +1955,7 @@
  {
   "name": "card.calendar",
   "tag": "card",
-  "summary": "Cards of a board for a month grid (due date, or closed date once closed)",
+  "summary": "Cards of a board for a month grid (due date, or closed date once closed; active by default, or archived/all via show)",
   "method": "GET",
   "path": "/boards/{boardId}/calendar",
   "auth": "user",
@@ -1973,6 +1973,13 @@
     "type": "string",
     "required": false,
     "desc": "YYYY-MM, default current month"
+   },
+   {
+    "name": "show",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "which cards to include: active (default), archived, or all"
    }
   ]
  },
@@ -5845,7 +5852,7 @@
  {
   "name": "project.agenda",
   "tag": "project",
-  "summary": "Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first",
+  "summary": "Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first (active by default, or archived/all via show)",
   "method": "GET",
   "path": "/projects/{projectId}/agenda",
   "auth": "user",
@@ -5878,6 +5885,13 @@
     "type": "string",
     "required": false,
     "desc": "optional comma-separated board ids to filter"
+   },
+   {
+    "name": "show",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "which cards to include: active (default), archived, or all"
    }
   ]
  },
@@ -5993,7 +6007,7 @@
  {
   "name": "project.calendar",
   "tag": "project",
-  "summary": "Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date, archived cards included)",
+  "summary": "Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date; active by default, or archived/all via show)",
   "method": "GET",
   "path": "/projects/{projectId}/calendar",
   "auth": "user",
@@ -6019,6 +6033,13 @@
     "type": "string",
     "required": false,
     "desc": "optional comma-separated board ids to filter"
+   },
+   {
+    "name": "show",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "which cards to include: active (default), archived, or all"
    }
   ]
  },

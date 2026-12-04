@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crueber/weave/internal/authz"
+	"github.com/crueber/weave/internal/config"
 	"github.com/crueber/weave/internal/ops"
 )
 
@@ -330,4 +331,19 @@ func (p pageData) Home() authz.HomeCaps {
 		return authz.HomeCaps{}
 	}
 	return authz.Home(p.env)
+}
+
+// DesktopMode reports whether the server is running inside the desktop app wrapper.
+func (p pageData) DesktopMode() bool {
+	if p.env == nil || p.env.Svc == nil {
+		return false
+	}
+	switch cfg := p.env.Svc["config"].(type) {
+	case config.Config:
+		return cfg.DesktopMode
+	case *config.Config:
+		return cfg != nil && cfg.DesktopMode
+	default:
+		return false
+	}
 }

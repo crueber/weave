@@ -33,6 +33,7 @@
       {{template "auth_set_apikey_in" .}}
       {{template "auth_set_mcpapps_in" .}}
       {{template "auth_set_sessions_in" .}}
+      {{if .DesktopMode}}<section id="set-updates" class="boards-sec bs-panel" data-panel="updates" aria-labelledby="set-updates-h" hx-get="/ui/desktop/update/panel" hx-trigger="load" hx-swap="outerHTML"><div class="bs-sec-head"><h2 id="set-updates-h">Updates</h2></div><p class="bs-empty-row">Loading&hellip;</p></section>{{end}}
     </div>
   </div>
 </div>

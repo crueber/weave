@@ -710,13 +710,14 @@ List a board's archived or trashed cards with filters, stable cursor paging, boa
 
 ### `weave card calendar`
 
-Cards of a board for a month grid (due date, or closed date once closed)  
+Cards of a board for a month grid (due date, or closed date once closed; active by default, or archived/all via show)  
 `GET /boards/{boardId}/calendar` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--boardId` | path | string | yes |  |
 | `--month` | query | string |  | YYYY-MM, default current month |
+| `--show` | query | string |  | which cards to include: active (default), archived, or all |
 
 ### `weave card claim`
 
@@ -2123,7 +2124,7 @@ Report your presence (heartbeat; call at least every minute while active)
 
 ### `weave project agenda`
 
-Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first  
+Completed cards across viewable boards of a project between two dates (YYYY-MM-DD inclusive), newest first (active by default, or archived/all via show)  
 `GET /projects/{projectId}/agenda` (auth: user)
 
 | flag | in | type | required | description |
@@ -2132,6 +2133,7 @@ Completed cards across viewable boards of a project between two dates (YYYY-MM-D
 | `--from` | query | string |  | start date YYYY-MM-DD (inclusive, default 7 days ago) |
 | `--to` | query | string |  | end date YYYY-MM-DD (inclusive, default today) |
 | `--boardId` | query | string |  | optional comma-separated board ids to filter |
+| `--show` | query | string |  | which cards to include: active (default), archived, or all |
 
 ### `weave project background.delete`
 
@@ -2176,7 +2178,7 @@ Upload a background image (thumbnail generated)
 
 ### `weave project calendar`
 
-Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date, archived cards included)  
+Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date; active by default, or archived/all via show)  
 `GET /projects/{projectId}/calendar` (auth: user)
 
 | flag | in | type | required | description |
@@ -2184,6 +2186,7 @@ Unified calendar of all viewable boards in a project (open cards by due date, cl
 | `--projectId` | path | string | yes | project id |
 | `--month` | query | string |  | YYYY-MM, default current month |
 | `--boardId` | query | string |  | optional comma-separated board ids to filter |
+| `--show` | query | string |  | which cards to include: active (default), archived, or all |
 
 ### `weave project children`
 

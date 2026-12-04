@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>Weave: the project management board your whole team can work</title>
-<meta name="description" content="Weave is a self-hosted project management board for people and AI agents: one small server with SQLite, OIDC sign-in, a calm board in light and dark, a CLI and an MCP connector for agents. MIT licensed.">
+<meta name="description" content="Weave is a project management board for people and AI agents: run it standalone as a native desktop app on macOS, Windows or Linux with zero setup, or self-host one small server with SQLite and OIDC, plus a CLI and MCP connector for agents. MIT licensed.">
 <script src="theme-init.js"></script>
 <link rel="icon" href="img/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -25,7 +25,7 @@
     <nav class="nav" aria-label="Sections">
       <a href="#use-cases">Use cases</a>
       <a href="#agents">Agents</a>
-      <a href="#self-host">Self-host</a>
+      <a href="#self-host">Install</a>
       <a href="#screens">Screens</a>
     </nav>
     <div class="top-end">
@@ -47,11 +47,12 @@
   <section class="hero" id="top" aria-labelledby="hero-title">
     <div class="wrap">
       <img class="hero-icon" src="img/icon.svg" width="72" height="72" alt="">
-      <p class="eyebrow">Self-hosted project management for people and AI agents</p>
+      <p class="eyebrow">Standalone desktop app or self-hosted team server</p>
       <h1 id="hero-title">The project management board your whole team can work, including the agents.</h1>
-      <p class="lede">Self-hosted. One small server. A calm, fast board for people, and a first-class CLI and MCP connector for the agents working beside them.</p>
+      <p class="lede">Run it standalone as a native desktop app with zero setup, or self-host one small server for your team. A calm, fast board for people, and a first-class CLI and MCP connector for the agents working beside them.</p>
       <div class="cta">
         <a class="btn btn-primary" href="#self-host">Get started</a>
+        <a class="btn" href="https://github.com/crueber/weave/releases/latest">Download desktop app</a>
         <a class="btn" href="https://github.com/crueber/weave">View on GitHub</a>
       </div>
       <figure class="video">
@@ -67,12 +68,12 @@
   <!-- ============================================================ trust strip -->
   <section class="trust" aria-label="At a glance">
     <ul class="wrap trust-list">
-      <li><strong>Self-hosted</strong> on your own machine</li>
-      <li><strong>One small server</strong> one container or binary</li>
+      <li><strong>Desktop app</strong> macOS, Windows and Linux</li>
+      <li><strong>Team server</strong> self-hosted, one container</li>
       <li><strong>SQLite</strong> built in, nothing else to run</li>
-      <li><strong>OIDC sign-in</strong> through your identity provider</li>
-      <li><strong>MIT licence</strong></li>
-      <li><strong>CLI</strong> for Linux, macOS and Windows</li>
+      <li><strong>OIDC sign-in</strong> OS account locally or your IdP</li>
+      <li><strong>Daily auto-updates</strong> Ed25519-verified releases</li>
+      <li><strong>MIT licence</strong> CLI &amp; MCP for agents</li>
     </ul>
   </section>
 
@@ -297,10 +298,37 @@ weave skill install --target cursor --mcp</code></pre>
   <section class="section section-alt" id="self-host" aria-labelledby="sh-title">
     <div class="wrap">
       <header class="sec-head">
-        <p class="eyebrow">Self-host</p>
-        <h2 id="sh-title">Running in a few steps</h2>
-        <p class="sec-lede">One container (or one binary) and one data volume. Run a single replica: live updates and SQLite live in that one process.</p>
+        <p class="eyebrow">Get started</p>
+        <h2 id="sh-title">Desktop app or self-hosted server</h2>
+        <p class="sec-lede">Download the standalone desktop app for zero-setup personal use, or run one container with SQLite and your identity provider for a team.</p>
       </header>
+
+      <div class="install-card" aria-labelledby="desktop-title">
+        <div class="desktop-grid">
+          <div class="desktop-copy">
+            <h3 id="desktop-title">Standalone desktop app</h3>
+            <p>Download and open natively on <strong>macOS</strong> (<code>.dmg</code>), <strong>Windows</strong> (<code>-setup.exe</code>), or <strong>Linux</strong> (<code>.AppImage</code> / <code>.deb</code>) — no Docker, no external database, and no identity provider required.</p>
+            <ul class="ticks">
+              <li><strong>Transparent OS sign-in:</strong> SQLite is built in, and a local loopback OIDC provider signs you in automatically using your OS account display name (still Weave's real OIDC flow — zero local passwords).</li>
+              <li><strong>Agent-ready local port:</strong> keeps a persistent 5-digit loopback port across restarts so <code>weave mcp</code> and <code>weave listen</code> stay connected.</li>
+              <li><strong>Daily signed updates:</strong> checks GitHub Releases automatically and verifies downloads with Ed25519 signatures under <strong>Settings &gt; Updates</strong>.</li>
+            </ul>
+          </div>
+          <div class="desktop-actions">
+            <div class="desktop-cta">
+              <a class="btn btn-primary" href="https://github.com/crueber/weave/releases/latest">Download latest release</a>
+            </div>
+<pre class="code" tabindex="0" aria-label="Run standalone mode from source"><code><span class="c"># or launch standalone mode in your browser</span>
+weave desktop
+
+<span class="c"># override the persistent loopback port if needed</span>
+WEAVE_DESKTOP_PORT=47123 weave desktop</code></pre>
+            <p class="note">Every desktop installer and checksum ships on <a href="https://github.com/crueber/weave/releases/latest">GitHub Releases</a>.</p>
+          </div>
+        </div>
+      </div>
+
+      <h3 class="host-sub">Or self-host for a team</h3>
       <div class="host-grid">
         <ol class="steps">
           <li><h3>Register Weave with your identity provider</h3><p>Sign-in is OpenID Connect only, with no local passwords. Create a client with the redirect URI <code>https://weave.example.com/auth/oidc/callback</code>. Groups such as <code>weave-admins</code> and <code>weave-users</code> decide each person's role. <a href="https://github.com/crueber/weave#identity-provider-setup-oidc-is-the-only-way-to-sign-in">Identity provider setup</a></p></li>

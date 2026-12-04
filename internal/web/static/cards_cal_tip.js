@@ -220,9 +220,23 @@
   document.addEventListener('pointerdown', function () { hide(true); }, true);
   document.addEventListener('dragstart', function () { hide(true); }, true);
   document.addEventListener('click', function () { hide(true); }, true);
-  document.addEventListener('scroll', function () { if (active) hide(true); }, true);
+  document.addEventListener('scroll', function () {
+    if (active || showTimer || (tip && !tip.hidden)) hide(true);
+  }, true);
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && (active || showTimer)) hide(true);
   });
-  document.body.addEventListener('htmx:beforeSwap', function () { clearTimers(); hide(true); });
+  document.body.addEventListener('htmx:beforeSwap', function (e) {
+    var t = e.detail && e.detail.target;
+    if (!t || t.id === 'cards-cal' || t.id === 'modal' || (t.querySelector && t.querySelector('#cards-cal'))) {
+      clearTimers();
+      hide(true);
+    }
+  });
+  document.body.addEventListener('htmx:afterSettle', function () {
+    if (active && !document.contains(active)) {
+      clearTimers();
+      hide(true);
+    }
+  });
 })();

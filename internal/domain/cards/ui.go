@@ -601,35 +601,45 @@ func uiCalendar(c *web.Ctx) error {
 	if err != nil {
 		return err
 	}
+	q := c.R.URL.Query()
+	show := parseCalShowUI(q.Get("show"))
+	calBase := "/boards/" + board + "/calendar"
 	loc := viewerLocation(c.Env, false)
 	today := localToday(calNow(), loc)
 	col := ""
 	if cr.Board.Color != nil {
 		col = *cr.Board.Color
 	}
-	if c.R.URL.Query().Get("view") == "day" {
-		dayDate, err := time.Parse("2006-01-02", strings.TrimSpace(c.R.URL.Query().Get("date")))
+	if q.Get("view") == "day" {
+		dayDate, err := time.Parse("2006-01-02", strings.TrimSpace(q.Get("date")))
 		if err != nil {
 			dayDate, _ = time.Parse("2006-01-02", today)
 		}
 		dayStr := dayDate.Format("2006-01-02")
 		nextDayStr := dayDate.AddDate(0, 0, 1).Format("2006-01-02")
 		prevDayStr := dayDate.AddDate(0, 0, -1).Format("2006-01-02")
+		monthStr := dayDate.Format("2006-01")
 		bmeta := map[string]projBoardMeta{board: {ID: board, Name: cr.Board.Name, Color: col}}
-		items, total, truncated, err := loadProjectDayCards(c.Env, []string{board}, bmeta, dayStr, loc, today, false)
+		items, total, truncated, err := loadProjectDayCards(c.Env, []string{board}, bmeta, dayStr, loc, today, false, show)
 		if err != nil {
 			return err
 		}
 		return c.Render("cards_calendar.html", map[string]any{
-			"Board": cr.Board, "ProjectName": cr.ProjectName, "BoardID": board, "View": "day",
-			"Date": dayStr, "DayTitle": dayDate.Format("Monday, January 2, 2006"), "Month": dayDate.Format("2006-01"),
+			"Board": cr.Board, "ProjectName": cr.ProjectName, "BoardID": board, "View": "day", "Show": show,
+			"ShowFilters": calShowFilters(calBase, "day", "", dayStr, "", "", show),
+			"MonthHref":   projCalURLAt(calBase, "calendar", monthStr, "", "", "", show),
+			"DayHref":     projCalURLAt(calBase, "day", "", dayStr, "", "", show),
+			"PrevDayHref": projCalURLAt(calBase, "day", "", prevDayStr, "", "", show),
+			"NextDayHref": projCalURLAt(calBase, "day", "", nextDayStr, "", "", show),
+			"TodayHref":   projCalURLAt(calBase, "day", "", today, "", "", show),
+			"Date":        dayStr, "DayTitle": dayDate.Format("Monday, January 2, 2006"), "Month": monthStr,
 			"PrevDay": prevDayStr, "NextDay": nextDayStr, "TodayDate": today,
 			"DayItems": items, "Total": total, "Shown": len(items), "Truncated": truncated, "Inbox": inboxCount(c, cr.Board),
 		})
 	}
 	out, err := loadProjectCalendar(c.Env, "", cr.ProjectName,
 		[]projBoardMeta{{ID: board, Name: cr.Board.Name, Color: col, CanEdit: authz.BoardLevel(c.Env, board) >= authz.Edit}},
-		[]string{board}, strings.TrimSpace(c.R.URL.Query().Get("month")), loc)
+		[]string{board}, strings.TrimSpace(q.Get("month")), show, loc)
 	if err != nil {
 		return err
 	}
@@ -663,8 +673,15 @@ func uiCalendar(c *web.Ctx) error {
 		unsched = append(unsched, toCalChip(cd))
 	}
 	return c.Render("cards_calendar.html", map[string]any{
-		"Board": cr.Board, "ProjectName": cr.ProjectName, "BoardID": board, "View": "month", "TodayDate": today,
-		"Title": first.Format("January 2006"), "Prev": first.AddDate(0, -1, 0).Format("2006-01"), "Next": first.AddDate(0, 1, 0).Format("2006-01"),
+		"Board": cr.Board, "ProjectName": cr.ProjectName, "BoardID": board, "View": "month", "Show": show, "TodayDate": today,
+		"ShowFilters": calShowFilters(calBase, "calendar", out.Month, "", "", "", show),
+		"PrevHref":    projCalURLAt(calBase, "calendar", first.AddDate(0, -1, 0).Format("2006-01"), "", "", "", show),
+		"NextHref":    projCalURLAt(calBase, "calendar", first.AddDate(0, 1, 0).Format("2006-01"), "", "", "", show),
+		"TodayHref":   projCalURLAt(calBase, "calendar", "", "", "", "", show),
+		"MonthHref":   projCalURLAt(calBase, "calendar", out.Month, "", "", "", show),
+		"DayHref":     projCalURLAt(calBase, "day", "", today, "", "", show),
+		"Weeks":       len(days) / 7,
+		"Title":       first.Format("January 2006"), "Prev": first.AddDate(0, -1, 0).Format("2006-01"), "Next": first.AddDate(0, 1, 0).Format("2006-01"),
 		"Weekdays": []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}, "Days": days, "Unscheduled": unsched,
 		"Inbox": inboxCount(c, cr.Board),
 	})

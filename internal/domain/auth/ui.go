@@ -338,6 +338,7 @@ type settingsData struct {
 	Orders           []string
 	Timezones        []string
 	LiveToastOptions []toastOpt
+	DesktopMode      bool
 }
 
 type toastOpt struct {
@@ -415,8 +416,14 @@ func renderSettings(c *web.Ctx, d *settingsData) error {
 		}
 	}
 	d.BaseURL = cfgOf(c.Env).BaseURL
-	d.Sections = settingsSections
-	if !validSettingsSection(d.Active) {
+	desktopMode := cfgOf(c.Env).DesktopMode
+	d.DesktopMode = desktopMode
+	sections := append([]settingsSection(nil), settingsSections...)
+	if desktopMode {
+		sections = append(sections, settingsSection{"updates", "Updates"})
+	}
+	d.Sections = sections
+	if !validSettingsSection(d.Active, desktopMode) {
 		d.Active = settingsSections[0].ID
 	}
 	d.Themes, d.Densities, d.ColourModes, d.Editors, d.HomeViews, d.Orders = themes, densities, colourMode, editors, homeViews, orders
@@ -454,7 +461,10 @@ func renderSettings(c *web.Ctx, d *settingsData) error {
 	return c.Render("auth_settings.html", d)
 }
 
-func validSettingsSection(id string) bool {
+func validSettingsSection(id string, desktop bool) bool {
+	if desktop && id == "updates" {
+		return true
+	}
 	for _, s := range settingsSections {
 		if s.ID == id {
 			return true

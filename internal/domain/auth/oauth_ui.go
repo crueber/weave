@@ -200,15 +200,20 @@ func redirectError(w http.ResponseWriter, r *http.Request, p *authzParams, code,
 		q.Set("state", p.State)
 	}
 	u.RawQuery = q.Encode()
+	w.Header().Set("Content-Security-Policy", oauthConsentBaseCSP)
 	http.Redirect(w, r, u.String(), http.StatusSeeOther)
 }
 
+// oauthConsentBaseCSP keeps full script/frame/connect lockdown on the consent page without form-action so
+// Chromium/Safari can follow multi-hop client callbacks (e.g. www.cursor.com -> cursor.com -> app scheme)
+// after POST /oauth/authorize. Server-side registered redirect_uri validation, HMAC CSRF, and script-src 'self'
+// ensure the form submission target and redirect destination are still constrained to the registered client.
+const oauthConsentBaseCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+
 func consentPage(c *web.Ctx, d *consentData, redirectURI string, status int) error {
-	// The page's CSP must let the form's redirect leave for the app's own address (form-action covers the redirect
-	// that follows a POST): exactly the registered origin, nothing else.
-	csp := "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
-	if u, err := url.Parse(redirectURI); err == nil && u.Host != "" && d.Error == "" {
-		csp += " " + u.Scheme + "://" + u.Host
+	csp := oauthConsentBaseCSP
+	if d.Error != "" {
+		csp += "; form-action 'self'"
 	}
 	c.W.Header().Set("Content-Security-Policy", csp)
 	c.W.Header().Set("Cache-Control", "no-store")
@@ -291,6 +296,7 @@ func oauthAuthorize(c *web.Ctx) error {
 	}
 	q.Set("iss", oauthBase(e))
 	ru.RawQuery = q.Encode()
+	w.Header().Set("Content-Security-Policy", oauthConsentBaseCSP)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.Redirect(w, r, ru.String(), http.StatusSeeOther)

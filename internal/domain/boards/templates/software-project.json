@@ -85,26 +85,69 @@
     "archiveAfter": 30
    }
   ],
+  "labelGroups": [
+   {
+    "id": "g1",
+    "name": "Types",
+    "singleSelect": true
+   },
+   {
+    "id": "g2",
+    "name": "Priority",
+    "singleSelect": true
+   }
+  ],
   "labels": [
    {
     "id": "b1",
     "name": "Feature",
-    "color": "blue"
+    "color": "blue",
+    "groupId": "g1"
    },
    {
     "id": "b2",
     "name": "Bug",
-    "color": "crimson"
+    "color": "crimson",
+    "groupId": "g1"
    },
    {
     "id": "b3",
     "name": "Chore",
-    "color": "slate"
+    "color": "shady-rust",
+    "groupId": "g1"
    },
    {
     "id": "b4",
     "name": "Spike",
-    "color": "violet"
+    "color": "desert-sand",
+    "groupId": "g1"
+   },
+   {
+    "id": "b5",
+    "name": "Epic",
+    "color": "sugar-plum",
+    "groupId": "g1"
+   },
+   {
+    "id": "b6",
+    "name": "High",
+    "color": "",
+    "icon": "arrow-up",
+    "groupId": "g2"
+   },
+   {
+    "id": "b7",
+    "name": "Medium",
+    "color": "",
+    "icon": "minus",
+    "groupId": "g2"
+   },
+   {
+    "id": "b8",
+    "name": "Low",
+    "color": "",
+    "icon": "arrow-down",
+    "groupId": "g2"
    }
   ],
   "cards": []

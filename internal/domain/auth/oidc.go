@@ -103,21 +103,40 @@ var (
 	providers = map[string]*oidc.Provider{}
 )
 
-func provider(ctx context.Context, issuer string) (*oidc.Provider, error) {
+func oidcCtx(e *ops.Env) context.Context {
+	return oidcCtxFrom(e.Ctx, e)
+}
+
+func oidcCtxFrom(ctx context.Context, e *ops.Env) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if hc := cfgOf(e).OIDCHTTPClient; hc != nil {
+		ctx = oidc.ClientContext(ctx, hc)
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, hc)
+	}
+	return ctx
+}
+
+func provider(ctx context.Context, e *ops.Env, issuer string) (*oidc.Provider, error) {
+	key := issuer
+	if hc := cfgOf(e).OIDCHTTPClient; hc != nil {
+		key = fmt.Sprintf("%s\x00%p", issuer, hc)
+	}
 	provMu.Lock()
-	p, ok := providers[issuer]
+	p, ok := providers[key]
 	provMu.Unlock()
 	if ok {
 		return p, nil
 	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	cctx, cancel := context.WithTimeout(oidcCtxFrom(ctx, e), 10*time.Second)
 	defer cancel()
 	p, err := oidc.NewProvider(cctx, issuer)
 	if err != nil {
 		return nil, err
 	}
 	provMu.Lock()
-	providers[issuer] = p
+	providers[key] = p
 	provMu.Unlock()
 	return p, nil
 }
@@ -435,7 +454,7 @@ func settingsOut(e *ops.Env) OIDCSettings {
 		RequireGroup: cfgBool(e, "oidc.requireGroup", false), TeamPrefix: cfgDefault(e, "oidc.teamPrefix", "weave-team-"),
 		AutoProvision: cfgBool(e, "oidc.autoProvision", true), RedirectURL: redirectURL(e), FromEnv: []string{}}
 	for _, k := range []string{"issuer", "clientId", "clientSecret", "scopes", "emailClaim", "nameClaim", "usernameClaim", "groupsClaim", "adminGroup", "userGroup", "workerGroup", "guestGroup", "requireGroup", "teamPrefix", "autoProvision"} {
-		if envSet("oidc." + k) {
+		if envSet(e, "oidc."+k) {
 			s.FromEnv = append(s.FromEnv, k)
 		}
 	}
@@ -456,7 +475,7 @@ func init() {
 			if !oidcEnabled(e) {
 				return OIDCAuthorizeOut{}, ops.NotFound("sso")
 			}
-			p, err := provider(e.Ctx, GetConfig(e, "oidc.issuer"))
+			p, err := provider(e.Ctx, e, GetConfig(e, "oidc.issuer"))
 			if err != nil {
 				return OIDCAuthorizeOut{}, ops.Conflict("identity provider unreachable: " + err.Error())
 			}
@@ -473,21 +492,22 @@ func init() {
 			if !consumeState(e, in.State) {
 				return LoginOut{}, ops.Invalid("invalid or expired state")
 			}
-			p, err := provider(e.Ctx, GetConfig(e, "oidc.issuer"))
+			p, err := provider(e.Ctx, e, GetConfig(e, "oidc.issuer"))
 			if err != nil {
 				return LoginOut{}, ops.Conflict("identity provider unreachable")
 			}
+			cctx := oidcCtx(e)
 			oc := oauthConfig(e, p)
 			var xopts []oauth2.AuthCodeOption
 			if in.Verifier != "" {
 				xopts = append(xopts, oauth2.VerifierOption(in.Verifier))
 			}
-			tok, err := oc.Exchange(e.Ctx, in.Code, xopts...)
+			tok, err := oc.Exchange(cctx, in.Code, xopts...)
 			if err != nil {
 				return LoginOut{}, ops.Invalid("code exchange failed")
 			}
 			raw, _ := tok.Extra("id_token").(string)
-			idt, err := p.Verifier(&oidc.Config{ClientID: oc.ClientID}).Verify(e.Ctx, raw)
+			idt, err := p.Verifier(&oidc.Config{ClientID: oc.ClientID}).Verify(cctx, raw)
 			if err != nil {
 				return LoginOut{}, ops.Invalid("invalid id_token")
 			}
@@ -501,7 +521,7 @@ func init() {
 			// supplement with userinfo when the id_token lacks the email or the groups claim
 			if _, hasGroups := claims[cfgDefault(e, "oidc.groupsClaim", "groups")]; !hasGroups || claimString(claims, cfgDefault(e, "oidc.emailClaim", "email")) == "" {
 				// userinfo is only trusted when it describes the same subject as the ID token
-				if ui, err := p.UserInfo(e.Ctx, oauth2.StaticTokenSource(tok)); err == nil && ui.Subject == idt.Subject {
+				if ui, err := p.UserInfo(cctx, oauth2.StaticTokenSource(tok)); err == nil && ui.Subject == idt.Subject {
 					extra := map[string]any{}
 					if ui.Claims(&extra) == nil {
 						for k, v := range extra {

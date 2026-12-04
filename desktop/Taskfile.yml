@@ -1,0 +1,58 @@
+version: '3'
+
+vars:
+  APP_NAME: "weave"
+  BIN_DIR: "bin"
+  GOOS: '{{.GOOS | default OS}}'
+  VERSION: '{{.VERSION | default "dev"}}'
+  # VERSION without the leading v or any -suffix, for bundle/exe/package metadata (Info.plist, info.json, NSIS, nfpm);
+  # 0.0.0 for dev builds.
+  NUMERIC_VERSION: '{{$v := .VERSION | trimPrefix "v" | splitList "-" | first}}{{if regexMatch "^[0-9]+[.][0-9]+[.][0-9]+$" $v}}{{$v}}{{else}}0.0.0{{end}}'
+  # Auto-update channel. Only the GitHub desktop release workflow sets these; local builds leave them empty so
+  # dev/local builds never check for updates.
+  WEAVE_CHANNEL: '{{.WEAVE_CHANNEL | default ""}}'
+  WEAVE_RELEASE_API: '{{.WEAVE_RELEASE_API | default ""}}'
+  WEAVE_RELEASE_PUBKEY: '{{.WEAVE_RELEASE_PUBKEY | default ""}}'
+  UPDATE_LDFLAGS: '{{if and .WEAVE_CHANNEL .WEAVE_RELEASE_API}} -X github.com/crueber/weave/internal/version.DesktopChannel={{.WEAVE_CHANNEL}} -X github.com/crueber/weave/internal/version.DesktopReleaseAPI={{.WEAVE_RELEASE_API}}{{if .WEAVE_RELEASE_PUBKEY}} -X github.com/crueber/weave/internal/version.DesktopReleasePubKey={{.WEAVE_RELEASE_PUBKEY}}{{end}}{{end}}'
+  VERSION_LDFLAGS: '-X github.com/crueber/weave/internal/version.Version={{.VERSION}}{{.UPDATE_LDFLAGS}}'
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+  darwin: ./build/darwin/Taskfile.yml
+  linux: ./build/linux/Taskfile.yml
+
+tasks:
+  dev:
+    summary: Run Weave desktop in development mode
+    cmds:
+      - go run .
+
+  test:
+    summary: Run desktop Go tests (CGO-free purego)
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - go test -tags purego -count=1 ./...
+
+  lint:
+    summary: Run go vet (CGO-free purego)
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - go vet -tags purego ./...
+
+  build:
+    summary: Production build for this OS
+    cmds:
+      - task: "{{.GOOS}}:build"
+
+  package:
+    summary: Bundle/installer for this OS (macOS local builds are ad-hoc signed)
+    cmds:
+      - task: "{{.GOOS}}:package"
+
+  run:
+    summary: Runs the application
+    cmds:
+      - task: "{{.GOOS}}:run"

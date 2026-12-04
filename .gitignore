@@ -8,3 +8,16 @@ data/
 /dist/
 
 __pycache__/
+
+# Desktop (Wails v3) build outputs & generated artifacts
+desktop/bin/
+desktop/*.syso
+desktop/.task/
+desktop/build/darwin/Icons.iconset/
+desktop/build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
+desktop/build/linux/appimage/build/
+desktop/build/linux/appimage/*.AppDir/
+desktop/build/linux/appimage/linuxdeploy-*
+desktop/build/linux/appimage/weave
+desktop/build/linux/appimage/weave.png
+desktop/build/linux/weave.desktop

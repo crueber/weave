@@ -173,6 +173,7 @@ func editTouch(e *ops.Env, in EditTouchIn) (EditTouchOut, error) {
 type CalendarIn struct {
 	BoardID string `path:"boardId"`
 	Month   string `query:"month" desc:"YYYY-MM, default current month"`
+	Show    string `query:"show" desc:"which cards to include: active (default), archived, or all"`
 }
 
 type CalendarCard struct {
@@ -210,7 +211,7 @@ type MapOut struct {
 }
 
 func init() {
-	ops.Register(ops.Op{Name: "card.calendar", Summary: "Cards of a board for a month grid (due date, or closed date once closed)", Method: "GET", Path: "/boards/{boardId}/calendar",
+	ops.Register(ops.Op{Name: "card.calendar", Summary: "Cards of a board for a month grid (due date, or closed date once closed; active by default, or archived/all via show)", Method: "GET", Path: "/boards/{boardId}/calendar",
 		UI: "GET /boards/{id}/calendar"}, calendar)
 	ops.Register(ops.Op{Name: "card.map", Summary: "Cards of a board that have a map location", Method: "GET", Path: "/boards/{boardId}/map",
 		UI: "GET /boards/{id}/map"}, func(e *ops.Env, in InboxIn) (MapOut, error) {
@@ -235,6 +236,10 @@ func init() {
 
 func calendar(e *ops.Env, in CalendarIn) (CalendarOut, error) {
 	if err := authz.RequireBoard(e, in.BoardID, authz.View); err != nil {
+		return CalendarOut{}, err
+	}
+	show, err := normalizeCalShow(in.Show)
+	if err != nil {
 		return CalendarOut{}, err
 	}
 	m := time.Now().UTC()
@@ -321,18 +326,17 @@ func calendar(e *ops.Env, in CalendarIn) (CalendarOut, error) {
 		}
 		return res, nil
 	}
-	// Closed cards plot on their closed date; open cards plot on their due date. Archived cards stay on the
-	// calendar (faded visually) while trashed cards are excluded.
+	// Closed cards plot on their closed date; open cards plot on their due date. Archived cards are included
+	// when show is "archived" or "all", while trashed cards are always excluded.
 	const calExpr = `CASE WHEN c.is_closed=1 AND c.closed_at IS NOT NULL THEN c.closed_at ELSE c.due_date END`
-	var err error
 	out.Cards, err = load(`SELECT c.id,c.name,c.due_date,c.closed_at,`+calExpr+` AS cal_date,c.is_due_completed,c.is_closed,(l.type='archive'),p.list_id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
-		WHERE p.board_id=? AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed','archive') ORDER BY cal_date, c.id`,
+		WHERE p.board_id=? AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND `+calListTypePred(show)+` ORDER BY cal_date, c.id`,
 		in.BoardID, from.Format("2006-01-02"), to.AddDate(0, 0, 1).Format("2006-01-02"))
 	if err != nil {
 		return CalendarOut{}, err
 	}
-	out.Unscheduled, err = load(`SELECT c.id,c.name,c.due_date,c.closed_at,NULL,c.is_due_completed,c.is_closed,0,p.list_id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
-		WHERE p.board_id=? AND c.is_closed=0 AND c.due_date IS NULL AND c.is_draft=0 AND c.is_template=0 AND l.type='active' ORDER BY c.updated_at DESC, c.id DESC LIMIT 50`, in.BoardID)
+	out.Unscheduled, err = load(`SELECT c.id,c.name,c.due_date,c.closed_at,NULL,c.is_due_completed,c.is_closed,(l.type='archive'),p.list_id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
+		WHERE p.board_id=? AND `+calUnschedPred(show)+` AND c.is_draft=0 AND c.is_template=0 ORDER BY (l.type='archive') ASC, c.updated_at DESC, c.id DESC LIMIT 50`, in.BoardID)
 	if err != nil {
 		return CalendarOut{}, err
 	}

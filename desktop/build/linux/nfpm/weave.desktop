@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Name=Weave
+Comment=Project management for people and AI agents
+Exec=/usr/local/bin/weave-desktop %u
+Terminal=false
+Type=Application
+Icon=weave
+Categories=Office;ProjectManagement;
+StartupWMClass=weave
