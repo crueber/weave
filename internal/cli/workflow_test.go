@@ -323,3 +323,64 @@ func TestCardNameResolutionIncludesArchived(t *testing.T) {
 		t.Fatalf("name resolution did not ask card.list for archived cards: %v", f.calls)
 	}
 }
+
+func TestLabelVisualsAndGroupCLI(t *testing.T) {
+	f := newFake(t)
+	f.json("GET /api/v1/projects", map[string]any{"items": []any{map[string]any{"id": "p1", "name": "Alpha"}}})
+	f.json("GET /api/v1/projects/{projectId}/boards", map[string]any{"items": []any{map[string]any{"id": "b1", "name": "Product"}}})
+	f.json("GET /api/v1/boards/{boardId}/label-groups", map[string]any{"items": []any{
+		map[string]any{"id": "lg1", "name": "Priority", "singleSelect": true},
+	}})
+	f.json("POST /api/v1/boards/{boardId}/labels", map[string]any{"item": map[string]any{
+		"id": "lb1", "boardId": "b1", "groupId": "lg1", "name": "High", "color": "", "pattern": "diagonal", "icon": "flame",
+	}})
+	f.json("PATCH /api/v1/labels/{id}", map[string]any{"item": map[string]any{
+		"id": "01a20faba2a50000000c33cc776e1f", "color": "", "pattern": "", "icon": "",
+	}})
+	f.json("PATCH /api/v1/label-groups/{id}", map[string]any{"item": map[string]any{
+		"id": "lg1", "name": "Priority", "singleSelect": true,
+	}})
+	f.json("GET /api/v1/boards/{boardId}/labels", map[string]any{"items": []any{
+		map[string]any{"id": "lb1", "boardId": "b1", "groupId": "lg1", "name": "High", "color": "", "pattern": "diagonal", "icon": "flame", "position": 65536, "createdAt": "2026-01-01T00:00:00Z"},
+	}})
+
+	code, _, errs := f.run("label", "create", "--board", "Product", "--name", "High", "--color", "", "--pattern", "diagonal", "--icon", "flame", "--group", "Priority")
+	if code != 0 {
+		t.Fatalf("label create failed: %d %s", code, errs)
+	}
+	createBody := f.body("POST /api/v1/boards/b1/labels")
+	for _, want := range []string{`"name":"High"`, `"color":""`, `"pattern":"diagonal"`, `"icon":"flame"`, `"groupId":"lg1"`} {
+		if !strings.Contains(createBody, want) {
+			t.Fatalf("label create body missing %s: %s", want, createBody)
+		}
+	}
+
+	code, _, errs = f.run("label", "update", "01a20faba2a50000000c33cc776e1f", "--color", "", "--pattern", "", "--icon", "", "--groupId", "")
+	if code != 0 {
+		t.Fatalf("label update clear fields failed: %d %s", code, errs)
+	}
+	updBody := f.body("PATCH /api/v1/labels/01a20faba2a50000000c33cc776e1f")
+	for _, want := range []string{`"color":""`, `"pattern":""`, `"icon":""`, `"groupId":""`} {
+		if !strings.Contains(updBody, want) {
+			t.Fatalf("label update body missing %s: %s", want, updBody)
+		}
+	}
+
+	code, _, errs = f.run("labelgroup", "update", "Priority", "--board", "Product", "--singleSelect", "true")
+	if code != 0 {
+		t.Fatalf("labelgroup update by name failed: %d %s", code, errs)
+	}
+	if f.called("PATCH /api/v1/label-groups/lg1") != 1 {
+		t.Fatalf("labelgroup update did not resolve Priority to lg1: %v", f.calls)
+	}
+
+	code, out, errs := f.run("label", "list", "--board", "Product", "--output", "table")
+	if code != 0 {
+		t.Fatalf("label list table failed: %d %s", code, errs)
+	}
+	for _, want := range []string{"COLOR", "PATTERN", "ICON", "GROUPID", "diagonal", "flame", "lg1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("label list table missing %q:\n%s", want, out)
+		}
+	}
+}

@@ -74,10 +74,10 @@ Diagnostics: `weave whoami`, `weave doctor` (profile, connectivity, auth, schema
 
 ## Names instead of ids
 
-Wherever an id is expected, `--board`, `--list`, `--project`, `--label`, `--user` (and positional `id`s of those tags) accept a **name,
+Wherever an id is expected, `--board`, `--list`, `--project`, `--label`, `--group` (label group on label ops), `--user` (and positional `id`s of those tags) accept a **name,
 an id, or an unambiguous prefix**: `--board "Launch plan" --list Backlog --label bug --assign me`.
 Resolution order: exact id, exact name (case-insensitive), unique name prefix, unique id prefix. `me` is the caller.
-Lists, labels and card names need a board (`--board` or `WEAVE_BOARD`); `Project/Board` disambiguates board names.
+Lists, labels, label groups and card names need a board (`--board` or `WEAVE_BOARD`); `Project/Board` disambiguates board names.
 Ambiguity fails with exit 2 and `{"error":{"code":"ambiguous",...,"candidates":[...]}}`; an unknown name lists what exists.
 
 ## Output
@@ -182,6 +182,9 @@ weave board template.apply B --templateId builtin:sprint --dry-run            # 
 weave board template.apply B --templateId builtin:sprint --confirm [--applySettings] [--includeSampleCards] [--removeOldColumns=false]   # apply it (no automatic undo: weave board export B first)
 weave board move B --project "Other project"                                   # move a board to another project (board owner/manager + CanCreateBoard on target)
 weave board move.targets B [--q TEXT]                                          # search destination projects this board can be moved to
+weave label create --board B --name "High" --color "" --pattern diagonal --icon flame --group Priority   # optional colour ("" = None), 12 patterns, 24 icons
+weave labelgroup create --board B --name "Priority" --singleSelect true
+weave labelgroup update Priority --board B --singleSelect false
 ```
 **Inbox.** `weave inbox` lists open work only: archived and trashed cards are not listed (a manual archive keeps a card's
 claim lease, so `inbox --claimed` can hide a live claim), even while they are still assigned; use

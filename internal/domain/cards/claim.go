@@ -532,13 +532,13 @@ func snapshotsOn(e *ops.Env, boardID string, ids []string) []events.CardSnap {
 			byID[s.ID] = &s
 		}
 		rows.Close()
-		if lr, err := e.DB.QueryContext(e.Ctx, `SELECT x.card_id,l.id,COALESCE(l.name,''),l.color FROM card_labels x JOIN labels l ON l.id=x.label_id`+on+`
+		if lr, err := e.DB.QueryContext(e.Ctx, `SELECT x.card_id,l.id,COALESCE(l.name,''),l.color,l.pattern,l.icon,COALESCE(l.group_id,'') FROM card_labels x JOIN labels l ON l.id=x.label_id`+on+`
 			WHERE x.card_id IN (`+ph+`) AND `+db.LabelOnBoard("l", "p.board_id")+` ORDER BY l.position`, pargs...); err == nil {
 			for lr.Next() {
 				var cid string
 				var r events.Ref
 				var col sql.NullString
-				if lr.Scan(&cid, &r.ID, &r.Name, &col) == nil {
+				if lr.Scan(&cid, &r.ID, &r.Name, &col, &r.Pattern, &r.Icon, &r.GroupID) == nil {
 					r.Color = col.String
 					if s := byID[cid]; s != nil {
 						s.Labels = append(s.Labels, r)

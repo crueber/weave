@@ -168,8 +168,8 @@ func (a *App) cmdOp(o *Op, args []string) int {
 			if !looksLikeID(raw) {
 				needProject = true
 			}
-		case "list", "label", "card":
-			if !looksLikeID(raw) {
+		case "list", "label", "labelgroup", "card":
+			if raw != "" && !looksLikeID(raw) {
 				needBoard = true
 			}
 		}

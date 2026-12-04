@@ -1703,9 +1703,9 @@ Create a label on a board (project-wide when the project uses project labels)
 | `--boardId` | path | string | yes |  |
 | `--name` | body | string |  | label name (may be empty for colour/pattern/icon-only labels) |
 | `--color` | body | string |  | palette colour name (e.g. berry-red), #rrggbb, or empty for no colour |
-| `--pattern` | body | string |  | optional flat pattern slug (e.g. diagonal, dots, grid) |
-| `--icon` | body | string |  | optional monochrome icon slug (e.g. bug, sparkle, flame, arrow-up) |
-| `--groupId` | body | string |  | label group id |
+| `--pattern` | body | string |  | optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo) |
+| `--icon` | body | string |  | optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book) |
+| `--groupId` | body | string |  | label group id (or empty for ungrouped) |
 | `--position` | body | number |  |  |
 
 ### `weave label delete`
@@ -1719,7 +1719,7 @@ Delete a label (removed from all cards)
 
 ### `weave label list`
 
-List labels visible on a board (incl. project-wide labels when enabled)  
+List labels visible on a board (incl. project-wide labels when enabled; includes color, pattern, icon, groupId)  
 `GET /boards/{boardId}/labels` (auth: user)
 
 | flag | in | type | required | description |
@@ -1746,11 +1746,11 @@ Create a project-wide label (project manager)
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--projectId` | path | string | yes |  |
-| `--name` | body | string |  |  |
+| `--name` | body | string |  | label name (may be empty for colour/pattern/icon-only labels) |
 | `--color` | body | string |  | palette colour name, #rrggbb, or empty for no colour |
-| `--pattern` | body | string |  | optional flat pattern slug |
-| `--icon` | body | string |  | optional monochrome icon slug |
-| `--groupId` | body | string |  |  |
+| `--pattern` | body | string |  | optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo) |
+| `--icon` | body | string |  | optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book) |
+| `--groupId` | body | string |  | project label group id (or empty for ungrouped) |
 | `--position` | body | number |  |  |
 
 ### `weave label project.list`
@@ -1772,9 +1772,9 @@ Update a label's name, colour, pattern, icon or group
 | `--id` | path | string | yes |  |
 | `--name` | body | string |  |  |
 | `--color` | body | string |  | palette colour name, #rrggbb, or empty string to clear colour |
-| `--pattern` | body | string |  | flat pattern slug, or empty string to clear pattern |
-| `--icon` | body | string |  | monochrome icon slug, or empty string to clear icon |
-| `--groupId` | body | string |  | empty string removes the label from its group |
+| `--pattern` | body | string |  | flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo), or empty string to clear pattern |
+| `--icon` | body | string |  | monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), or empty string to clear icon |
+| `--groupId` | body | string |  | label group id, or empty string to remove the label from its group |
 
 ## labelgroup
 
@@ -1816,7 +1816,7 @@ Create a project-wide label group (project manager)
 |---|---|---|---|---|
 | `--projectId` | path | string | yes |  |
 | `--name` | body | string | yes |  |
-| `--singleSelect` | body | bool |  |  |
+| `--singleSelect` | body | bool |  | only one label of the group per card |
 
 ### `weave labelgroup update`
 
@@ -1827,8 +1827,8 @@ Rename / reorder a label group or toggle single-select
 |---|---|---|---|---|
 | `--id` | path | string | yes |  |
 | `--name` | body | string |  |  |
-| `--singleSelect` | body | bool |  |  |
-| `--position` | body | number |  |  |
+| `--singleSelect` | body | bool |  | only one label of the group per card |
+| `--position` | body | number |  | explicit sort position for reordering label groups |
 
 ## list
 

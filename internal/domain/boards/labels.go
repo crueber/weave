@@ -139,9 +139,9 @@ type LabelCreateIn struct {
 	BoardID  string   `path:"boardId"`
 	Name     string   `json:"name" desc:"label name (may be empty for colour/pattern/icon-only labels)"`
 	Color    string   `json:"color" desc:"palette colour name (e.g. berry-red), #rrggbb, or empty for no colour"`
-	Pattern  string   `json:"pattern" desc:"optional flat pattern slug (e.g. diagonal, dots, grid)"`
-	Icon     string   `json:"icon" desc:"optional monochrome icon slug (e.g. bug, sparkle, flame, arrow-up)"`
-	GroupID  string   `json:"groupId" desc:"label group id"`
+	Pattern  string   `json:"pattern" desc:"optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo)"`
+	Icon     string   `json:"icon" desc:"optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"`
+	GroupID  string   `json:"groupId" desc:"label group id (or empty for ungrouped)"`
 	Position *float64 `json:"position"`
 }
 type ProjectLabelListIn struct {
@@ -149,20 +149,20 @@ type ProjectLabelListIn struct {
 }
 type ProjectLabelCreateIn struct {
 	ProjectID string   `path:"projectId"`
-	Name      string   `json:"name"`
+	Name      string   `json:"name" desc:"label name (may be empty for colour/pattern/icon-only labels)"`
 	Color     string   `json:"color" desc:"palette colour name, #rrggbb, or empty for no colour"`
-	Pattern   string   `json:"pattern" desc:"optional flat pattern slug"`
-	Icon      string   `json:"icon" desc:"optional monochrome icon slug"`
-	GroupID   string   `json:"groupId"`
+	Pattern   string   `json:"pattern" desc:"optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo)"`
+	Icon      string   `json:"icon" desc:"optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"`
+	GroupID   string   `json:"groupId" desc:"project label group id (or empty for ungrouped)"`
 	Position  *float64 `json:"position"`
 }
 type LabelUpdateIn struct {
 	ID      string  `path:"id"`
 	Name    *string `json:"name"`
 	Color   *string `json:"color" desc:"palette colour name, #rrggbb, or empty string to clear colour"`
-	Pattern *string `json:"pattern" desc:"flat pattern slug, or empty string to clear pattern"`
-	Icon    *string `json:"icon" desc:"monochrome icon slug, or empty string to clear icon"`
-	GroupID *string `json:"groupId" desc:"empty string removes the label from its group"`
+	Pattern *string `json:"pattern" desc:"flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo), or empty string to clear pattern"`
+	Icon    *string `json:"icon" desc:"monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), or empty string to clear icon"`
+	GroupID *string `json:"groupId" desc:"label group id, or empty string to remove the label from its group"`
 }
 type LabelMoveIn struct {
 	ID       string   `path:"id"`
@@ -181,13 +181,13 @@ type GroupCreateIn struct {
 type ProjectGroupCreateIn struct {
 	ProjectID    string `path:"projectId"`
 	Name         string `json:"name" required:"true"`
-	SingleSelect bool   `json:"singleSelect"`
+	SingleSelect bool   `json:"singleSelect" desc:"only one label of the group per card"`
 }
 type GroupUpdateIn struct {
 	ID           string   `path:"id"`
 	Name         *string  `json:"name"`
-	SingleSelect *bool    `json:"singleSelect"`
-	Position     *float64 `json:"position"`
+	SingleSelect *bool    `json:"singleSelect" desc:"only one label of the group per card"`
+	Position     *float64 `json:"position" desc:"explicit sort position for reordering label groups"`
 }
 
 // groupFits reports whether a label group belongs to the same board (or the same project) as
@@ -282,7 +282,7 @@ func emitLabel(e *ops.Env, typ, name string, l Label) {
 }
 
 func registerLabelOps() {
-	ops.Register(ops.Op{Name: "label.list", Summary: "List labels visible on a board (incl. project-wide labels when enabled)", Method: "GET", Path: "/boards/{boardId}/labels",
+	ops.Register(ops.Op{Name: "label.list", Summary: "List labels visible on a board (incl. project-wide labels when enabled; includes color, pattern, icon, groupId)", Method: "GET", Path: "/boards/{boardId}/labels",
 		UI: ui("GET", "/boards/{boardId}/labels")}, func(e *ops.Env, in LabelListIn) ([]Label, error) {
 		if err := authz.RequireBoard(e, in.BoardID, authz.View); err != nil {
 			return nil, err

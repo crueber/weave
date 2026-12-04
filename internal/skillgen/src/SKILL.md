@@ -82,7 +82,7 @@ double-quoted shell string: backticks and `$(...)` inside it run as commands.
 {"item":{"id":"B1","name":"Launch plan","hasInbox":false,"...":"other board fields",
   "lists":[{"id":"L1","name":"Ready","description":"brief for this column","wipLimit":null,
     "cards":[{"id":"C1","name":"Fix login","description":"(cut at 2000 chars)","listId":"L1",
-      "labels":[{"id":"..","name":"bug","color":".."}],"members":[{"id":"U1","name":"Ada"}],
+      "labels":[{"id":"..","name":"bug","color":"..","pattern":"diagonal","icon":"bug","groupId":".."}],"members":[{"id":"U1","name":"Ada"}],
       "dueDate":null,"isClosed":false,"claimedBy":null,"claimedUntil":null,
       "tasksTotal":3,"tasksCompleted":1}]}]}}
 ```

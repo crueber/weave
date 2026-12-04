@@ -66,12 +66,8 @@ func TestLabelPatternsIconsAndColorless(t *testing.T) {
 	if len(chips) != 1 || chips[0].Name != "High" {
 		t.Fatalf("ChipLabels should keep non-driving label High: %+v", chips)
 	}
-	icons := boards.TileIcons(tls)
-	if len(icons) != 2 || icons[0].Icon != "flame" || icons[1].Icon != "bug" {
-		t.Fatalf("TileIcons got %+v", icons)
-	}
 
-	// Render tile on board in fill mode & pill mode; icons must render in .boards-tile-meta even with no other meta.
+	// Render tile on board in fill mode & pill mode; icons render inline inside chips and pills (not in .boards-tile-meta).
 	list := addList(t, e, b.ID, "Todo")
 	addCard(t, e, b.ID, list.ID, "c1", "Layered card", 1, "")
 	if _, err := e.DB.Exec(`INSERT INTO card_labels(card_id,label_id) VALUES('c1',?),('c1',?)`, lHigh.ID, lBug.ID); err != nil {
@@ -83,8 +79,11 @@ func TestLabelPatternsIconsAndColorless(t *testing.T) {
 	if !strings.Contains(fillBody, `data-card-fill="1"`) || !strings.Contains(fillBody, `data-card-pattern="diagonal"`) {
 		t.Fatalf("fill tile missing fill/pattern attrs: %s", fillBody)
 	}
-	if !strings.Contains(fillBody, `class="boards-meta boards-lico"`) || !strings.Contains(fillBody, `#li-flame`) || !strings.Contains(fillBody, `#li-bug`) {
-		t.Fatalf("fill tile missing bottom-left label icons: %s", fillBody)
+	if !strings.Contains(fillBody, `class="boards-lchip"`) || !strings.Contains(fillBody, `boards-lab-ico`) || !strings.Contains(fillBody, `#li-flame`) {
+		t.Fatalf("fill tile missing chip label icon: %s", fillBody)
+	}
+	if strings.Contains(fillBody, `boards-lico`) {
+		t.Fatalf("fill tile should not render bottom-left boards-lico: %s", fillBody)
 	}
 
 	call[boards.Board](t, e, "board.update", boards.BoardUpdateIn{ID: b.ID, CardColorMode: sp("pill")})
@@ -92,8 +91,22 @@ func TestLabelPatternsIconsAndColorless(t *testing.T) {
 	if !strings.Contains(pillBody, `data-label-neutral="1"`) || !strings.Contains(pillBody, `data-label-pattern="diagonal"`) {
 		t.Fatalf("pill tile missing neutral/pattern attrs: %s", pillBody)
 	}
-	if !strings.Contains(pillBody, `class="boards-meta boards-lico"`) {
-		t.Fatalf("pill tile missing bottom-left label icons: %s", pillBody)
+	if !strings.Contains(pillBody, `boards-lab-ico`) || !strings.Contains(pillBody, `#li-flame`) || !strings.Contains(pillBody, `#li-bug`) {
+		t.Fatalf("pill tile missing inline pill icons: %s", pillBody)
+	}
+	if strings.Contains(pillBody, `boards-lico`) {
+		t.Fatalf("pill tile should not render bottom-left boards-lico: %s", pillBody)
+	}
+
+	// board.tree snapshots expose label Color, Pattern, Icon, and GroupID.
+	tr := call[boards.TreeOut](t, e, "board.tree", boards.TreeIn{ID: b.ID})
+	if len(tr.Lists) == 0 || len(tr.Lists[0].Cards) == 0 {
+		t.Fatalf("board.tree missing card: %+v", tr)
+	}
+	snapLabs := tr.Lists[0].Cards[0].Labels
+	if len(snapLabs) != 2 || snapLabs[0].Name != "High" || snapLabs[0].Color != "" || snapLabs[0].Pattern != "diagonal" || snapLabs[0].Icon != "flame" || snapLabs[0].GroupID != gPrio.ID ||
+		snapLabs[1].Name != "Bug" || snapLabs[1].Color != "berry-red" || snapLabs[1].Icon != "bug" || snapLabs[1].GroupID != gTypes.ID {
+		t.Fatalf("board.tree card label snapshot mismatch: %+v", snapLabs)
 	}
 
 	// Export -> Import round-trips colourless label, pattern, and icon.

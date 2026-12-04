@@ -44,7 +44,7 @@ Named tools for daily agent work (all others are reachable through `weave_ops` +
 | `weave_tasklist_create` | `tasklist.create` | Add a task list to a card |
 | `weave_task_create` | `task.create` | Add a task (optionally linked to another card) to a task list |
 | `weave_task_update` | `task.update` | Edit, complete, assign, link, move or reorder a task |
-| `weave_label_list` | `label.list` | List labels visible on a board (incl. project-wide labels when enabled) |
+| `weave_label_list` | `label.list` | List labels visible on a board (incl. project-wide labels when enabled; includes color, pattern, icon, groupId) |
 | `weave_card_label_add` | `card.label.add` | Add a label to a card (single-select groups replace the group's other label) |
 | `weave_card_label_remove` | `card.label.remove` | Remove a label from a card |
 | `weave_card_member_add` | `card.member.add` | Add a board member to a card |

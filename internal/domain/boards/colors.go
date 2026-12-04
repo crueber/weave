@@ -194,17 +194,6 @@ func PillPattern(l TileLabel, labels []TileLabel) string {
 	return ""
 }
 
-// TileIcons returns the card's labels that carry a valid icon, in display order.
-func TileIcons(labels []TileLabel) []TileLabel {
-	var out []TileLabel
-	for _, l := range labels {
-		if ValidLabelIcon(l.Icon) {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
 // ChipLabels returns the labels of a filled card that still get a chip. The label whose
 // colour drove the card fill is skipped; unnamed labels carry no text and are skipped.
 func ChipLabels(mode string, labels []TileLabel) []TileLabel {
@@ -365,8 +354,6 @@ func init() {
 		},
 		// boardsPillPattern: pattern slug to overlay on a pill in pill mode (or "" when none).
 		"boardsPillPattern": func(l TileLabel, t Tile) string { return PillPattern(l, t.Labels) },
-		// boardsTileIcons: labels on the tile that carry a monochrome icon.
-		"boardsTileIcons": func(t Tile) []TileLabel { return TileIcons(t.Labels) },
 		// boardsChipLabels: in fill mode, the labels that still get a (neutral text) chip: every named label except
 		// the one whose colour is the card fill. Unnamed labels carry no text and are skipped.
 		"boardsChipLabels": func(t Tile, p *PageData) []TileLabel { return ChipLabels(p.Board.CardColorMode, t.Labels) },

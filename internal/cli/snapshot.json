@@ -4784,21 +4784,21 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "optional flat pattern slug (e.g. diagonal, dots, grid)"
+    "desc": "optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo)"
    },
    {
     "name": "icon",
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "optional monochrome icon slug (e.g. bug, sparkle, flame, arrow-up)"
+    "desc": "optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"
    },
    {
     "name": "groupId",
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "label group id"
+    "desc": "label group id (or empty for ungrouped)"
    },
    {
     "name": "position",
@@ -4828,7 +4828,7 @@
  {
   "name": "label.list",
   "tag": "label",
-  "summary": "List labels visible on a board (incl. project-wide labels when enabled)",
+  "summary": "List labels visible on a board (incl. project-wide labels when enabled; includes color, pattern, icon, groupId)",
   "method": "GET",
   "path": "/boards/{boardId}/labels",
   "auth": "user",
@@ -4896,7 +4896,8 @@
     "name": "name",
     "in": "body",
     "type": "string",
-    "required": false
+    "required": false,
+    "desc": "label name (may be empty for colour/pattern/icon-only labels)"
    },
    {
     "name": "color",
@@ -4910,20 +4911,21 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "optional flat pattern slug"
+    "desc": "optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo)"
    },
    {
     "name": "icon",
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "optional monochrome icon slug"
+    "desc": "optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"
    },
    {
     "name": "groupId",
     "in": "body",
     "type": "string",
-    "required": false
+    "required": false,
+    "desc": "project label group id (or empty for ungrouped)"
    },
    {
     "name": "position",
@@ -4983,21 +4985,21 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "flat pattern slug, or empty string to clear pattern"
+    "desc": "flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo), or empty string to clear pattern"
    },
    {
     "name": "icon",
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "monochrome icon slug, or empty string to clear icon"
+    "desc": "monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), or empty string to clear icon"
    },
    {
     "name": "groupId",
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "empty string removes the label from its group"
+    "desc": "label group id, or empty string to remove the label from its group"
    }
   ]
  },
@@ -5090,7 +5092,8 @@
     "name": "singleSelect",
     "in": "body",
     "type": "bool",
-    "required": false
+    "required": false,
+    "desc": "only one label of the group per card"
    }
   ]
  },
@@ -5119,13 +5122,15 @@
     "name": "singleSelect",
     "in": "body",
     "type": "bool",
-    "required": false
+    "required": false,
+    "desc": "only one label of the group per card"
    },
    {
     "name": "position",
     "in": "body",
     "type": "number",
-    "required": false
+    "required": false,
+    "desc": "explicit sort position for reordering label groups"
    }
   ]
  },

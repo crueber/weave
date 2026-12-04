@@ -790,7 +790,7 @@
  },
  {
   "name": "weave_label_list",
-  "description": "List labels visible on a board (incl. project-wide labels when enabled). (op label.list: GET /boards/{boardId}/labels) Labels are to be applied to cards from this existing set, not created as part of a task or card unless explicitly asked.",
+  "description": "List labels visible on a board (incl. project-wide labels when enabled; includes color, pattern, icon, groupId). (op label.list: GET /boards/{boardId}/labels) Each label may carry an optional color (empty for colourless modifiers), pattern, icon, and groupId (fetch group metadata with labelgroup.list via weave_ops/weave_call). Labels are to be applied to cards from this existing set, not created as part of a task or card unless explicitly asked.",
   "annotations": {
    "destructiveHint": false,
    "idempotentHint": true,

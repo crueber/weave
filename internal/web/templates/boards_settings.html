@@ -316,13 +316,13 @@
 </section>{{end}}
 
 {{/* Preview of the card colouring mode: a real tile built from the board's first coloured/patterned labels (or sample colours). */}}
-{{define "bs_cc_preview"}}{{$a := "#8a5cf0"}}{{$b := "#d6455d"}}{{$an := "Design"}}{{$bn := "Urgent"}}{{$pat := ""}}{{$icoA := ""}}{{$hasA := false}}{{$hasB := false}}
-  {{range .LabelRows}}{{$h := boardsHexOf .Color}}{{if and (not $hasA) $h}}{{$a = $h}}{{$an = deref .Name}}{{$hasA = true}}{{else if and (not $hasB) (or .Name $h)}}{{$b = $h}}{{$bn = deref .Name}}{{$hasB = true}}{{end}}{{if and (not $pat) (boardsValidLabelPattern .Pattern)}}{{$pat = .Pattern}}{{end}}{{if and (not $icoA) (boardsValidLabelIcon .Icon)}}{{$icoA = .Icon}}{{end}}{{end}}
+{{define "bs_cc_preview"}}{{$a := "#8a5cf0"}}{{$b := "#d6455d"}}{{$an := "Design"}}{{$bn := "Urgent"}}{{$pat := ""}}{{$icoA := ""}}{{$icoB := ""}}{{$hasA := false}}{{$hasB := false}}
+  {{range .LabelRows}}{{$h := boardsHexOf .Color}}{{if and (not $hasA) $h}}{{$a = $h}}{{$an = deref .Name}}{{if boardsValidLabelIcon .Icon}}{{$icoA = .Icon}}{{end}}{{$hasA = true}}{{else if and (not $hasB) (or .Name $h)}}{{$b = $h}}{{$bn = deref .Name}}{{if boardsValidLabelIcon .Icon}}{{$icoB = .Icon}}{{else}}{{$icoB = ""}}{{end}}{{$hasB = true}}{{end}}{{if and (not $pat) (boardsValidLabelPattern .Pattern)}}{{$pat = .Pattern}}{{end}}{{end}}
   <article class="boards-tile bs-cc-tile"{{if eq .Board.CardColorMode "fill"}} data-card-fill="1" style="--card-color:{{$a}}"{{if $pat}} data-card-pattern="{{$pat}}"{{end}}{{end}}>
-    {{if eq .Board.CardColorMode "fill"}}<div class="boards-tile-labels boards-lchips"><span class="boards-lchip">{{if $bn}}{{$bn}}{{else}}High{{end}}</span></div>
-    {{else}}<div class="boards-tile-labels"><span class="boards-label bs-cc-label" style="background:{{$a}}"{{boardsLabelPatAttr $pat}}><span class="boards-label-text">{{$an}}</span></span><span class="boards-label bs-cc-label"{{if $b}} style="background:{{$b}}"{{else}} data-label-neutral="1"{{end}}><span class="boards-label-text">{{if $bn}}{{$bn}}{{else}}High{{end}}</span></span></div>{{end}}
+    {{if eq .Board.CardColorMode "fill"}}<div class="boards-tile-labels boards-lchips"><span class="boards-lchip">{{if $icoB}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{$icoB}}"/></svg>{{end}}{{if $bn}}{{$bn}}{{else}}High{{end}}</span></div>
+    {{else}}<div class="boards-tile-labels"><span class="boards-label bs-cc-label" style="background:{{$a}}"{{boardsLabelPatAttr $pat}}><span class="boards-label-text">{{if $icoA}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{$icoA}}"/></svg>{{end}}{{$an}}</span></span><span class="boards-label bs-cc-label"{{if $b}} style="background:{{$b}}"{{else}} data-label-neutral="1"{{end}}><span class="boards-label-text">{{if $icoB}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{$icoB}}"/></svg>{{end}}{{if $bn}}{{$bn}}{{else}}High{{end}}</span></span></div>{{end}}
     <div class="boards-tile-name"><span class="boards-tile-link">Write the launch announcement</span></div>
-    <div class="boards-tile-meta">{{if $icoA}}<span class="boards-meta boards-lico"><svg class="ico" aria-hidden="true"><use href="#li-{{$icoA}}"/></svg></span>{{end}}<span class="boards-due boards-due-overdue">Overdue &middot; Nov 9</span></div>
+    <div class="boards-tile-meta"><span class="boards-due boards-due-overdue">Overdue &middot; Nov 9</span></div>
   </article>{{end}}
 
 {{/* "Agents": connect AI agents to this board (the "Connect an agent" dialog, shown to everyone who can view the board). */}}

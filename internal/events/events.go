@@ -24,6 +24,9 @@ type Ref struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Color   string `json:"color,omitempty"`
+	Pattern string `json:"pattern,omitempty"`
+	Icon    string `json:"icon,omitempty"`
+	GroupID string `json:"groupId,omitempty"`
 	IsAgent bool   `json:"isAgent,omitempty"`
 }
 

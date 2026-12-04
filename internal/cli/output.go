@@ -542,7 +542,7 @@ func autoColumns(rows []any) []string {
 		keys = append(keys, k)
 	}
 	rank := func(k string) int {
-		for i, p := range []string{"id", "name", "title", "type", "listId", "claimedBy", "role", "email"} {
+		for i, p := range []string{"id", "name", "title", "type", "listId", "claimedBy", "role", "email", "color", "pattern", "icon", "groupId"} {
 			if k == p {
 				return i
 			}

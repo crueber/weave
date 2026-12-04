@@ -316,7 +316,7 @@ func Description(o *Op, remote Remote) string {
 	case "label.create":
 		b.WriteString(" Adding/creating new labels must be explicitly asked for, not done as part of a task or card; apply pre-existing labels from weave_label_list instead.")
 	case "label.list":
-		b.WriteString(" Labels are to be applied to cards from this existing set, not created as part of a task or card unless explicitly asked.")
+		b.WriteString(" Each label may carry an optional color (empty for colourless modifiers), pattern, icon, and groupId (fetch group metadata with labelgroup.list via weave_ops/weave_call). Labels are to be applied to cards from this existing set, not created as part of a task or card unless explicitly asked.")
 	case "card.label.add":
 		b.WriteString(" Apply pre-existing labels from weave_label_list; do not create new labels as part of a task or card unless explicitly asked.")
 	}

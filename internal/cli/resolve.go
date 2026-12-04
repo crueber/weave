@@ -185,11 +185,11 @@ func (a *App) fetchCandidates(ctx context.Context, kind string, sc Scope, raw st
 			}
 			add(it, str(pm, "name"))
 		}
-	case "list", "label", "card":
+	case "list", "label", "labelgroup", "card":
 		if sc.BoardID == "" {
 			return nil, usageErr(fmt.Sprintf("to resolve a %s by name, say which board: --board NAME (or use its id)", kind))
 		}
-		op := map[string]string{"list": "list.list", "label": "label.list", "card": "card.list"}[kind]
+		op := map[string]string{"list": "list.list", "label": "label.list", "labelgroup": "labelgroup.list", "card": "card.list"}[kind]
 		params := Params{"boardId": sc.BoardID}
 		if kind == "card" {
 			params["q"] = raw
@@ -365,8 +365,13 @@ func kindOfField(fieldName, opTag string) string {
 	switch n {
 	case "id":
 		switch opTag {
-		case "project", "board", "list", "label", "user", "card":
+		case "project", "board", "list", "label", "labelgroup", "user", "card":
 			return opTag
+		}
+		return ""
+	case "groupid":
+		if opTag == "label" {
+			return "labelgroup"
 		}
 		return ""
 	case "projectid":

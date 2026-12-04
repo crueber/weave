@@ -133,10 +133,6 @@
 .boards-tile[data-card-pattern="arches"]::before{-webkit-mask-image:url("/static/patterns/arches.svg");mask-image:url("/static/patterns/arches.svg");-webkit-mask-size:30px 18px;mask-size:30px 18px}
 .boards-tile[data-card-pattern="terrazzo"]::before{-webkit-mask-image:url("/static/patterns/terrazzo.svg");mask-image:url("/static/patterns/terrazzo.svg");-webkit-mask-size:72px 72px;mask-size:72px 72px}
 
-/* label icons in the bottom-left meta row of a card tile */
-.boards-lico{display:inline-flex;align-items:center;color:var(--fg-2)}
-.boards-lico .ico{width:.92rem;height:.92rem}
-.boards-tile:not([data-card-fill]) .boards-lico[style*="--lico"]{color:color-mix(in oklab,var(--lico) 68%,var(--fg))}
 /* other labels on a filled card: neutral outline text chips (.boards-lchip, never the compact .boards-label bars).
    Natural width, wrapping onto more lines; ellipsis only when one name is longer than the tile. */
 .boards-lchips{gap:.25rem}

@@ -32,8 +32,8 @@ Aliases on every op: `--desc` = `--description`, `--due` = `--dueDate`, verb `ed
 
 ## Names instead of ids
 
-`--board`, `--list`, `--project`, `--label`, `--user` (and the matching `xxxId` flags and positional ids)
-accept a name, an id, or an unambiguous prefix. `me` is the current user. Lists and labels need a board:
+`--board`, `--list`, `--project`, `--label`, `--group` (label group on label ops), `--user` (and the matching `xxxId` flags and positional ids)
+accept a name, an id, or an unambiguous prefix. `me` is the current user. Lists, labels and label groups need a board:
 `--board "Launch plan" --list Backlog` (or `WEAVE_BOARD`). `Project/Board` disambiguates board names.
 Ambiguity is an error (exit 2, `code: ambiguous`, candidates listed).
 
