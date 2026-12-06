@@ -12,12 +12,7 @@
   <div class="cm-top">
     <nav class="cm-crumb" aria-label="Breadcrumb">
       {{range .Ancestors $o.ProjectID}}<a href="/projects/{{.ID}}">{{.Name}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}{{if $o.ProjectName}}<a href="/projects/{{$o.ProjectID}}">{{$o.ProjectName}}</a><span class="cm-sep" aria-hidden="true">/</span>{{end}}{{template "cards_crumb_board" .}}<span class="cm-sep" aria-hidden="true">/</span>
-      {{if and $o.CanEditHere (not $c.IsTemplate) (not $c.IsDraft) $o.Lists}}
-      <details class="cm-list cards-pop" data-pop="list"><summary title="Move to another list" aria-label="List: {{$o.ListName}}. Change list"><span>{{$o.ListName}}</span><i class="cm-chev" aria-hidden="true"></i></summary>
-        <div class="cm-popbody cards-popbody cm-lists" role="group" aria-label="Move to list">{{$cur := ""}}
-          {{range $o.Lists}}{{if ne $cur .BoardID}}{{$cur = .BoardID}}<div class="cm-pop-h">{{.BoardName}}</div>{{end}}
-          <button type="button" class="cm-opt{{if eq .ID $c.ListID}} is-on{{end}}" hx-post="/ui/cards/{{$c.ID}}/move" hx-vals='{"listId":"{{.ID}}","_part":"modal"}'{{if eq .ID $c.ListID}} aria-current="true"{{end}}><span class="cm-tick" aria-hidden="true">{{if eq .ID $c.ListID}}&#10003;{{end}}</span>{{.Name}}</button>{{end}}
-        </div></details>
+      {{if $d.CanMove}}<button type="button" class="cm-list-btn" data-open-pop="list" aria-label="Move to another column" title="Move to another column (M)">{{if boardsHasColor $o.ListColor}}<span class="cm-col-dot"{{boardsListAttr $o.ListColor}}></span>{{end}}<span>{{$o.ListName}}</span><i class="cm-chev" aria-hidden="true"></i></button>
       {{else if $c.IsDraft}}<span class="cm-list-ro">Inbox</span>{{/* a draft's list_id is only a placeholder home */}}
       {{else}}<span class="cm-list-ro">{{$o.ListName}}</span>{{end}}
     </nav>
@@ -31,6 +26,7 @@
   <header class="cm-head">
     {{template "cards_title" .}}
     <div class="cm-chips" role="group" aria-label="Status">
+      {{if $c.StartDate}}<span class="cm-chip cm-start-chip">{{if $edit}}<button type="button" class="cm-chipbtn" data-open-pop="start" title="Change start date">Starts {{cards_when_date $c.StartDate}}</button>{{else}}Starts {{cards_when_date $c.StartDate}}{{end}}</span>{{end}}
       {{if $c.DueDate}}<span class="cm-chip cm-due-chip cards-due {{if cards_done $c.IsDueCompleted}}cards-due-done{{else if and (not $c.IsClosed) (cards_overdue $c.DueDate)}}cards-due-late{{end}}">
         {{if $edit}}<button type="button" class="cm-tickbtn" role="checkbox" aria-checked="{{if cards_done $c.IsDueCompleted}}true{{else}}false{{end}}" aria-label="Due date completed" title="{{if cards_done $c.IsDueCompleted}}Mark incomplete{{else}}Mark complete{{end}}" hx-post="/ui/cards/{{$c.ID}}/due/complete" hx-vals='{"completed":"{{if cards_done $c.IsDueCompleted}}false{{else}}true{{end}}"}'>{{if cards_done $c.IsDueCompleted}}&#10003;{{end}}</button>
         <button type="button" class="cm-chipbtn" data-open-pop="due" title="Change due date (d)">Due {{cards_when $c.DueDate}}</button>
@@ -92,7 +88,7 @@
     <dl>
       <dt><kbd>m</kbd></dt><dd>Members</dd><dt><kbd>l</kbd> <kbd>L</kbd></dt><dd>Labels</dd><dt><kbd>d</kbd></dt><dd>Due date</dd>
       <dt><kbd>a</kbd></dt><dd>Attach a file</dd><dt><kbd>t</kbd></dt><dd>Add a checklist item</dd><dt><kbd>c</kbd></dt><dd>Write a comment</dd>
-      <dt><kbd>e</kbd></dt><dd>Edit description</dd>{{if $edit}}<dt><kbd>p</kbd></dt><dd>Location</dd>
+      <dt><kbd>e</kbd></dt><dd>Edit description</dd>{{if $d.CanMove}}<dt><kbd>M</kbd></dt><dd>Move to column</dd><dt><kbd>&lt;</kbd> <kbd>&gt;</kbd></dt><dd>Previous / next column</dd>{{end}}{{if $edit}}<dt><kbd>p</kbd></dt><dd>Location</dd>
       <dt><kbd>s</kbd> <kbd>S</kbd></dt><dd>Start / stop time tracking</dd><dt><kbd>x</kbd></dt><dd>Close or re-open</dd>
       <dt><kbd>b</kbd></dt><dd>Add to board&hellip;</dd><dt><kbd>A</kbd></dt><dd>Archive</dd><dt><kbd>Del</kbd></dt><dd>Move to trash (asks first)</dd>{{end}}
       <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next / previous card</dd>
@@ -177,6 +173,22 @@
 {{define "cards_props"}}{{$d := .Data}}{{$c := $d.Card}}{{$o := $d.Opts}}{{$edit := $o.CanEdit}}{{$r := cards_rec $c.Recurrence}}
 {{if $c.IsDraft}}{{if $edit}}<div class="cm-prop cm-prop-wide"><details class="cm-pv cards-pop" data-pop="publish" open><summary class="cm-val cm-publish"><span>Publish draft&hellip;</span></summary><div class="cm-popbody cards-popbody"><form hx-post="/ui/cards/{{$c.ID}}/publish"><select name="listId" aria-label="List">{{range $o.Lists}}<option value="{{.ID}}">{{.BoardName}} / {{.Name}}</option>{{end}}</select><button class="primary">Publish</button></form></div></details></div>{{end}}{{end}}
 
+{{if and (not $c.IsDraft) (not $c.IsTemplate)}}<div class="cm-prop" data-prop="list"><span class="cm-pl" id="cm-pl-list">Column</span>
+  <div class="cm-pv cm-colrow">
+  {{if $d.CanMove}}<details class="cards-pop cm-grow" data-pop="list"><summary class="cm-val" aria-labelledby="cm-pl-list" title="Move to another column (M)">
+    {{if boardsHasColor $o.ListColor}}<span class="cm-col-dot"{{boardsListAttr $o.ListColor}}></span>{{end}}<span class="cm-vtext">{{$o.ListName}}</span><i class="cm-chev" aria-hidden="true"></i></summary>
+    <div class="cm-popbody cards-popbody cm-lists" role="group" aria-label="Move to column">
+      {{if gt (len $o.Lists) 6}}<input type="search" class="cm-filter" placeholder="Find a column" aria-label="Find a column" data-filter>{{end}}
+      {{range $d.BoardLists}}<button type="button" class="cm-opt{{if eq .ID $c.ListID}} is-on{{end}}" data-filter-text="{{.Name}} {{.BoardName}}" hx-post="/ui/cards/{{$c.ID}}/move" hx-vals='{"listId":"{{.ID}}","_part":"modal"}'{{if eq .ID $c.ListID}} aria-current="true"{{end}}><span class="cm-tick" aria-hidden="true">{{if eq .ID $c.ListID}}&#10003;{{end}}</span>{{if boardsHasColor .Color}}<span class="cm-col-dot"{{boardsListAttr .Color}}></span>{{end}}<span class="cm-opt-name">{{.Name}}</span>{{if eq .Type "closed"}}<span class="cm-opt-closed">closes</span>{{end}}</button>{{end}}
+      {{if $d.OtherBoardLists}}<details class="cm-other-boards"><summary class="cm-pop-h">Move to another board</summary>{{$cur := ""}}
+        {{range $d.OtherBoardLists}}{{if ne $cur .BoardID}}{{if $cur}}</div>{{end}}{{$cur = .BoardID}}<div class="cm-pop-group"><div class="cm-pop-h">{{.BoardName}}</div>{{end}}
+        <button type="button" class="cm-opt" data-filter-text="{{.Name}} {{.BoardName}}" hx-post="/ui/cards/{{$c.ID}}/move" hx-vals='{"listId":"{{.ID}}","_part":"modal"}'><span class="cm-tick" aria-hidden="true"></span>{{if boardsHasColor .Color}}<span class="cm-col-dot"{{boardsListAttr .Color}}></span>{{end}}<span class="cm-opt-name">{{.Name}}</span>{{if eq .Type "closed"}}<span class="cm-opt-closed">closes</span>{{end}}</button>{{end}}{{if $cur}}</div>{{end}}
+      </details>{{end}}
+    </div></details>
+  {{if gt (len $d.BoardLists) 1}}<span class="cm-step-grp" role="group" aria-label="Step column"><button type="button" class="cm-step" data-move-prev{{if $d.PrevList}} hx-post="/ui/cards/{{$c.ID}}/move" hx-vals='{"listId":"{{$d.PrevList.ID}}","_part":"modal"}' title="Move to {{$d.PrevList.Name}} (&lt;)" aria-label="Move to {{$d.PrevList.Name}}"{{else}} disabled title="Already in the first column" aria-label="Previous column"{{end}}>&#8249;</button><button type="button" class="cm-step" data-move-next{{if $d.NextList}} hx-post="/ui/cards/{{$c.ID}}/move" hx-vals='{"listId":"{{$d.NextList.ID}}","_part":"modal"}' title="Move to {{$d.NextList.Name}} (&gt;)" aria-label="Move to {{$d.NextList.Name}}"{{else}} disabled title="Already in the last column" aria-label="Next column"{{end}}>&#8250;</button></span>{{end}}
+  {{else}}<span class="cm-val-ro">{{if boardsHasColor $o.ListColor}}<span class="cm-col-dot"{{boardsListAttr $o.ListColor}}></span>{{end}}<span class="cm-vtext">{{$o.ListName}}</span></span>{{end}}
+  </div></div>{{end}}
+
 {{template "cards_boards_prop" .}}
 
 {{if or $edit $o.CardMembers}}<div class="cm-prop" data-prop="members"><span class="cm-pl" id="cm-pl-members">Members</span>
@@ -216,6 +228,18 @@
       {{else}}<p class="cards-muted">No labels on this board.</p>{{end}}</div></details>
   {{else}}<span class="cm-pv cm-ro cm-labs">{{range $d.UngroupedSelected}}<span class="cards-label cm-lab {{cards_label_class .Color}}"{{cards_label_style .Color}}{{cards_label_pat .Pattern}}>{{if cards_valid_icon .Icon}}<svg class="ico cm-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;&nbsp;{{end}}</span>{{end}}</span>{{end}}</div>{{end}}
 
+{{if or $edit $c.StartDate}}<div class="cm-prop" data-prop="start"><span class="cm-pl" id="cm-pl-start">Start date</span>
+  <div class="cm-pv">
+  {{if $edit}}
+    <details class="cards-pop cm-grow" data-pop="start"><summary class="cm-val" aria-labelledby="cm-pl-start" title="Start date">
+      {{if $c.StartDate}}<span class="cm-vtext">{{cards_when_date $c.StartDate}}</span>{{else}}<span class="cm-empty"><b aria-hidden="true">+</b><span class="cm-add-d">Add</span><span class="cm-add-m">Start date</span></span>{{end}}</summary>
+      <div class="cm-popbody cards-popbody" role="group" aria-label="Start date">
+        <form hx-post="/ui/cards/{{$c.ID}}/start"><input type="date" name="startDate" value="{{cards_date_ptr $c.StartDate}}" required aria-label="Start date">
+          <div class="cm-presets"><button type="button" data-start-preset="0">Today</button><button type="button" data-start-preset="1">Tomorrow</button><button type="button" data-start-preset="7">+1 week</button></div>
+          <button class="primary">Save</button></form>
+        {{if $c.StartDate}}<form hx-post="/ui/cards/{{$c.ID}}/start"><input type="hidden" name="startDate" value=""><button class="cm-quiet">Remove start date</button></form>{{end}}</div></details>
+  {{else}}<span class="cm-ro"><span class="cm-vtext">{{cards_when_date $c.StartDate}}</span></span>{{end}}
+  </div></div>{{end}}
 {{if or $edit $c.DueDate}}<div class="cm-prop" data-prop="due"><span class="cm-pl" id="cm-pl-due">Due date</span>
   <div class="cm-pv cm-duerow">
   {{if $edit}}{{if $c.DueDate}}<button type="button" class="cm-tickbtn cm-tickbtn-lg" role="checkbox" aria-checked="{{if cards_done $c.IsDueCompleted}}true{{else}}false{{end}}" aria-label="Completed" title="{{if cards_done $c.IsDueCompleted}}Mark incomplete{{else}}Mark complete{{end}}" hx-post="/ui/cards/{{$c.ID}}/due/complete" hx-vals='{"completed":"{{if cards_done $c.IsDueCompleted}}false{{else}}true{{end}}"}'>{{if cards_done $c.IsDueCompleted}}&#10003;{{end}}</button>{{end}}

@@ -34,10 +34,11 @@ Every capability is one registered *op*, so the browser UI, REST API (`/api/v1`)
 - **Security work**: audit first, present findings, let the maintainer choose anything that costs usability. Simple fixes with
   no functional impact can just be done. Keep Weave readily usable; limits are generous and env-tunable. Use the advisor
   tool for security and beauty reviews.
+- **Use subagents liberally**: default to delegating codebase exploration, multi-file research, audits, independent implementation slices, and verification/review to subagents (in parallel whenever tracks are independent), skipping them only for trivial single-file lookups or tightly sequential one-line edits.
 - **Do not reuse anything from the maintainer's `roundtable` repo** (its CI and tooling "doesn't work well").
 - Code of Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) (same as Spindle's): no political advocacy in project spaces, from anyone. Keep demo data, seed text, sample templates and docs free of it.
-- Commit/push/tag only when asked. Releases are tagged by the maintainer's request. Commit messages end with the
-  `Co-Authored-By: Claude ...` trailer given in the session.
+- Commit/push/tag only when asked. Releases are tagged by the maintainer's request. **Never add a `Co-Authored-By`
+  trailer or any AI co-author line to a commit message.**
 
 ## 2. Repository map
 
@@ -260,7 +261,7 @@ exist in Chromium, and CSP/popover behaviour must be judged in Chromium.
 
 ## 9. Working in parallel (what worked)
 
-Large changes were done by splitting into **vertical slices owned by non-overlapping files**, each agent in its own `git worktree`, then merged
+Default to delegating independent research, audits, implementation slices, and verification tracks to parallel subagents. Large changes were done by splitting into **vertical slices owned by non-overlapping files**, each agent in its own `git worktree`, then merged
 and fully tested together. Tips: publish the interface contract (names, shapes) first; give each agent explicit file ownership; merge the slice
 others depend on first; after every merge run `go mod tidy`, `go vet`, `go test ./... -count=1`, `make skill-check`; expect conflicts in
 `go.mod/go.sum`, shared templates, `README.md` config table, `docs/DESIGN.md`, and `snapshot.json`/skill references (regenerate, do not hand-merge).

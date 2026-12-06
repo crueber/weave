@@ -46,11 +46,13 @@ type PreviewCol struct {
 
 // PreviewCard is a sample card in the stub: label dots carry the resolved label colours.
 type PreviewCard struct {
-	Name   string
-	Tasks  int
-	Due    int // days from creation; 0 = none
-	HasDue bool
-	Dots   []string // label colours (as stored; the template resolves them)
+	Name     string
+	Tasks    int
+	Start    int // days from creation; 0 = none
+	HasStart bool
+	Due      int // days from creation; 0 = none
+	HasDue   bool
+	Dots     []string // label colours (as stored; the template resolves them)
 }
 
 func previewData(pid string, t TemplatePreview) PreviewData {
@@ -66,6 +68,9 @@ func previewData(pid string, t TemplatePreview) PreviewData {
 				continue
 			}
 			card := PreviewCard{Name: k.Name, Tasks: k.Tasks}
+			if k.StartOffsetDays != nil {
+				card.Start, card.HasStart = *k.StartOffsetDays, true
+			}
 			if k.DueOffsetDays != nil {
 				card.Due, card.HasDue = *k.DueOffsetDays, true
 			}

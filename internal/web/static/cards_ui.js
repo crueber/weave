@@ -274,7 +274,7 @@
   // =====================================================================================
   // The card sheet
   // =====================================================================================
-  var st = { pushed: false, id: '', fromPop: false, reopen: null, stash: null, stashCard: '', focusTask: '', escAt: 0, drafts: {} };
+  var st = { pushed: false, id: '', fromPop: false, reopen: null, stash: null, stashCard: '', stashBoard: '', moved: false, focusTask: '', escAt: 0, drafts: {} };
 
   function siblings() {
     var t = tileOf(st.id); if (!t) return null;
@@ -296,6 +296,7 @@
     open: function (id, o) {
       syncCalPageURL();
       o = o || {};
+      st.moved = false;
       var board = o.board || (window.Boards && Boards.boardId && Boards.boardId()) || '';
       var q = board ? '?board=' + encodeURIComponent(board) : '';
       if (!window.htmx) { location.href = '/cards/' + id + q; return; }
@@ -321,17 +322,29 @@
     if (!m.contains(document.activeElement) || document.activeElement === m) m.focus({ preventScroll: true });
     updateNav();
   });
-  // closing (Esc, X, backdrop): restore URL, refresh that tile, put focus back on it
+  // closing (Esc, X, backdrop): restore URL, refresh that tile (or whole board if moved), put focus back on it
   function onClose() {
     var m = modal();
-    var id = st.id; st.id = '';
+    var id = st.id, moved = st.moved;
+    st.id = ''; st.moved = false;
     if (st.pushed) { st.pushed = false; history.back(); }
     m.innerHTML = '';
     // calendar: redraw the month (the card may have been closed, re-opened, renamed or rescheduled in the sheet)
     if (id && document.getElementById('cards-cal')) scheduleCalRefresh(0, false);
     var B = window.Boards;
     if (!B || !id) return;
+    var focusTile = function () {
+      var cur = tileOf(id);
+      var l = cur && cur.querySelector('.boards-tile-link');
+      if (l) l.focus({ preventScroll: true });
+    };
     var t = tileOf(id);
+    if (moved && B.refresh) {
+      var p = B.refresh(true);
+      if (p && typeof p.then === 'function') p.then(focusTile);
+      else focusTile();
+      return;
+    }
     if (!t || t.classList.contains('boards-draft')) { B.refresh && B.refresh(true); return; }   // an Inbox draft may have been published
     B.refreshTile(id, true);
   }
@@ -365,7 +378,10 @@
   function openPop(name) {
     var d = popByName(name); if (!d) return false;
     closePops(d); d.open = true;
-    if (d.scrollIntoView && window.matchMedia && matchMedia('(max-width:760px)').matches) d.scrollIntoView({ block: 'nearest', inline: 'center' });
+    if (d.scrollIntoView) {
+      if (window.matchMedia && matchMedia('(max-width:760px)').matches) d.scrollIntoView({ block: 'nearest', inline: 'center' });
+      else d.scrollIntoView({ block: 'nearest' });
+    }
     focusIn(d);
     return true;
   }
@@ -395,6 +411,8 @@
     if (tab) { selectTab(tab.dataset.tab, true); return; }
     var dp = t.closest('[data-due-preset]');
     if (dp) { dueFromPreset(dp); return; }
+    var sp = t.closest('[data-start-preset]');
+    if (sp) { startFromPreset(sp); return; }
     // menu items close the menu (the sheet re-renders when the action needs it to)
     var mi = t.closest('.cm-menu-panel .cm-mi');
     if (mi) { var mn = mi.closest('details'); setTimeout(function () { if (mn) mn.removeAttribute('open'); }, 0); return; }
@@ -438,6 +456,7 @@
     // keep the (already loaded) sections visible during the re-render so nothing flashes to a skeleton
     st.stash = { scroll: modal() && modal().open ? modal().scrollTop : window.scrollY, html: {} };
     st.stashCard = t.dataset.card;
+    st.stashBoard = t.dataset.board || '';
     t.querySelectorAll('[hx-get]').forEach(function (el) {
       if (el.querySelector('.cards-skel') || !el.children.length) return;
       st.stash.html[el.getAttribute('hx-get')] = el.innerHTML;
@@ -446,6 +465,15 @@
   document.body.addEventListener('htmx:afterSwap', function (e) {
     var t = e.detail.target; if (!t || t.id !== 'card-modal') return;
     var cm = root(); if (!cm || !st.stash || cm.dataset.card !== st.stashCard) { st.stash = null; return; }
+    if ((cm.dataset.board || '') !== st.stashBoard) {
+      Object.keys(st.stash.html).forEach(function (k) {
+        if (/\/(fields|activity|links)$/.test(k)) delete st.stash.html[k];
+      });
+      var url = sheetURL(), board = ctxBoard();
+      if (url && location.pathname + location.search !== url) {
+        history.replaceState(st.pushed ? { card: cm.dataset.card, board: board } : history.state, '', url);
+      }
+    }
     cm.querySelectorAll('[hx-get]').forEach(function (el) {
       var h = st.stash.html[el.getAttribute('hx-get')];
       if (h && (el.querySelector('.cards-skel') || !el.children.length)) {
@@ -477,20 +505,55 @@
     updateNav();
   });
 
-  // ---- popover helpers: list filter, due presets ----
+  // ---- popover helpers: list filter, keyboard nav, due presets ----
   function filterOpts(input) {
+    var body = input.closest('.cards-popbody'); if (!body) return;
     var q = input.value.trim().toLowerCase();
-    input.closest('.cards-popbody').querySelectorAll('[data-filter-text]').forEach(function (r) {
+    body.querySelectorAll('[data-filter-text]').forEach(function (r) {
       r.hidden = !!q && r.dataset.filterText.toLowerCase().indexOf(q) < 0;
+    });
+    var ob = body.querySelector('.cm-other-boards');
+    if (ob) ob.open = !!q;
+    body.querySelectorAll('.cm-pop-group').forEach(function (g) {
+      g.hidden = !!q && !g.querySelector('[data-filter-text]:not([hidden])');
     });
   }
   document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-filter]')) filterOpts(e.target); });
+  document.addEventListener('keydown', function (e) {
+    var pop = e.target && e.target.closest && e.target.closest('details.cards-pop[data-pop="list"][open]');
+    if (!pop) return;
+    var opts = [].slice.call(pop.querySelectorAll('.cm-opt')).filter(function (o) {
+      return !o.closest('[hidden], details:not([open])');
+    });
+    if (e.key === 'Enter' && e.target.matches && e.target.matches('.cm-filter')) {
+      if (opts.length) { e.preventDefault(); opts[0].click(); }
+      return;
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+    if (e.target.matches && e.target.matches('.cm-filter') && (e.key === 'Home' || e.key === 'End')) return;
+    if (!opts.length) return;
+    e.preventDefault();
+    var idx = opts.indexOf(document.activeElement), next = 0;
+    if (e.key === 'ArrowDown') next = idx < 0 ? 0 : (idx + 1) % opts.length;
+    else if (e.key === 'ArrowUp') next = idx <= 0 ? opts.length - 1 : idx - 1;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = opts.length - 1;
+    opts[next].focus({ preventScroll: true });
+    if (opts[next].scrollIntoView) opts[next].scrollIntoView({ block: 'nearest' });
+  });
   function dueFromPreset(btn) {
     var form = btn.closest('form'), inp = form.querySelector('input[type=datetime-local]');
     var d = new Date(); d.setDate(d.getDate() + parseInt(btn.dataset.duePreset, 10));
     var cur = inp.value && inp.value.indexOf('T') > 0 ? inp.value.split('T')[1] : '17:00';
     var p = function (n) { return String(n).padStart(2, '0'); };
     inp.value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + cur;
+    form.requestSubmit();
+  }
+  function startFromPreset(btn) {
+    var form = btn.closest('form'), inp = form.querySelector('input[type=date]');
+    var d = new Date(); d.setDate(d.getDate() + parseInt(btn.dataset.startPreset, 10));
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    inp.value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
     form.requestSubmit();
   }
 
@@ -789,6 +852,18 @@
     });
   }
   hookEditLive(); document.addEventListener('DOMContentLoaded', hookEditLive);
+  // moving a card from the sheet: mark moved for onClose, refresh board behind, and reload activity if loaded
+  document.body.addEventListener('htmx:afterRequest', function (e) {
+    if (!e.detail || !e.detail.successful) return;
+    var el = e.detail.elt;
+    var p = (el && el.getAttribute && el.getAttribute('hx-post')) || (e.detail.requestConfig && e.detail.requestConfig.path) || '';
+    if (!/^\/ui\/cards\/[^/]+\/move$/.test(p)) return;
+    st.moved = true;
+    var B = window.Boards;
+    if (B && B.refresh) B.refresh(true);
+    var act = document.getElementById('cm-panel-activity');
+    if (act && act.dataset.loaded) loadActivity(true);
+  });
   // archiving / trashing from the sheet: close it and offer Undo instead of asking first
   document.body.addEventListener('htmx:afterRequest', function (e) {
     var el = e.detail.elt, p = el && el.getAttribute && el.getAttribute('hx-post');
@@ -842,10 +917,19 @@
   document.addEventListener('keydown', function (e) {
     if (!sheetActive() || W.typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     if (W.confirmOpen()) return;   // a confirm over the sheet owns the keys
+    if (openPops().length) return;
     var tag = e.target && e.target.tagName; if (tag === 'SUMMARY' && (e.key === ' ' || e.key === 'Enter')) return;
     var k = e.key, cm = root();
     if (k === 'j' || k === 'ArrowRight') { if (k === 'ArrowRight' && e.target.closest && e.target.closest('[role=tablist]')) return; e.preventDefault(); go(1); }
     else if (k === 'k' || k === 'ArrowLeft') { if (k === 'ArrowLeft' && e.target.closest && e.target.closest('[role=tablist]')) return; e.preventDefault(); go(-1); }
+    else if (k === 'M') { e.preventDefault(); togglePop('list'); }
+    else if (k === '<' || k === '>') {
+      var btn = cm && cm.querySelector(k === '<' ? '[data-move-prev]' : '[data-move-next]');
+      if (!btn) return;
+      e.preventDefault();
+      if (btn.disabled) toast(k === '<' ? 'Already in the first column' : 'Already in the last column');
+      else btn.click();
+    }
     else if (k === 'm') { e.preventDefault(); togglePop('members'); }
     else if (k === 'l' || k === 'L') { e.preventDefault(); if (!togglePop('labels')) { var fg = cm.querySelector('details.cards-pop[data-pop^="lg-"]'); if (fg) togglePop(fg.dataset.pop); } }
     else if (k === 'p') { e.preventDefault(); togglePop('location'); }

@@ -2,6 +2,7 @@ package cardextras_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"image"
@@ -299,13 +300,14 @@ func TestCustomFields(t *testing.T) {
 	wantErr(t, e, "customfield.create", cardextras.FieldCreateIn{BaseGroupID: "bg1", Name: "X"}, "forbidden") // editor is not a project manager
 
 	g := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "Board info"})
-	rep := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{CardID: "c1", Name: "Items", Repeatable: true})
-	derived := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{CardID: "c1", BaseGroupID: "bg1"})
-	if derived.Name != "Base" || len(derived.Fields) != 1 || g.Scope != "board" || rep.Scope != "card" {
+	rep := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "Items", Repeatable: true})
+	derived := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", BaseGroupID: "bg1"})
+	if derived.Name != "Base" || len(derived.Fields) != 1 || g.Scope != "board" || rep.Scope != "board" {
 		t.Fatalf("groups: %+v %+v %+v", g, rep, derived)
 	}
 	wantErr(t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", CardID: "c1", Name: "x"}, "validation")
-	wantErr(t, e, "customfieldgroup.create", cardextras.GroupCreateIn{CardID: "c1"}, "validation")
+	wantErr(t, e, "customfieldgroup.create", cardextras.GroupCreateIn{CardID: "c1", Name: "x"}, "validation")
+	wantErr(t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1"}, "validation")
 
 	field := func(gid, name, typ string, opts ...string) cardextras.FieldItem {
 		return call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: gid, Name: name, Type: typ, Options: opts})
@@ -356,9 +358,6 @@ func TestCustomFields(t *testing.T) {
 	// board-wide group applies to c2 too; values are per card.
 	if _, err := set("c2", g.ID, fText.ID, "", "second"); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := set("c2", rep.ID, field(rep.ID, "q", "text").ID, "", "x"); err == nil {
-		t.Fatal("card-level group must not apply to another card")
 	}
 	groups := call[[]cardextras.GroupItem](t, e, "customfieldgroup.list", cardextras.GroupListIn{CardID: "c1"})
 	if len(groups) != 3 || groups[0].ID != g.ID || groups[0].Rows[0].Values[fText.ID] != "hello" {
@@ -566,5 +565,109 @@ func TestBadges(t *testing.T) {
 	}
 	if b["c2"].TasksTotal != 0 {
 		t.Fatal("c2 should be empty")
+	}
+}
+
+func TestStandaloneBoardFieldsAndMoves(t *testing.T) {
+	e := fixture(t)
+	now := db.Now()
+	// Create base group on p1 with a field so we also verify base fields never leak into standalone list!
+	_, err := e.DB.Exec(`INSERT INTO base_custom_field_groups(id,project_id,name,created_at) VALUES('bg-leak','p1','BaseLeak',?)`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call[cardextras.FieldItem](t, admin2(e), "customfield.create", cardextras.FieldCreateIn{BaseGroupID: "bg-leak", Name: "SecretBaseField"})
+
+	// Create standalone board fields directly with boardId.
+	sf1 := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{BoardID: "b1", Name: "Priority", Type: "select", Options: []string{"Low", "High"}, ShowOnFrontOfCard: true})
+	sf2 := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{BoardID: "b1", Name: "Hours", Type: "number"})
+	if sf1.BoardID == nil || *sf1.BoardID != "b1" || sf1.GroupID != nil {
+		t.Fatalf("standalone field metadata mismatch: %+v", sf1)
+	}
+	wantErr(t, e, "customfield.create", cardextras.FieldCreateIn{BoardID: "b1", GroupID: "x", Name: "Bad"}, "validation")
+
+	// customfield.list returns board groups + standalone fields (no base fields leaked!).
+	listed := call[cardextras.BoardFieldsOut](t, e, "customfield.list", cardextras.BoardFieldsIn{BoardID: "b1"})
+	if len(listed.Groups) != 0 || len(listed.Fields) != 2 || listed.Fields[0].ID != sf1.ID || listed.Fields[1].ID != sf2.ID {
+		t.Fatalf("customfield.list = %+v", listed)
+	}
+
+	// Standalone values + partial unique index upsert + clear.
+	v1 := call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", FieldID: sf1.ID, Content: "Low"})
+	if v1.Content != "Low" || v1.GroupID != "" {
+		t.Fatalf("standalone set = %+v", v1)
+	}
+	v2 := call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", FieldID: sf1.ID, Content: "High"})
+	if v2.Content != "High" {
+		t.Fatalf("standalone upsert = %+v", v2)
+	}
+	var cnt int
+	_ = e.DB.QueryRow(`SELECT COUNT(*) FROM custom_field_values WHERE card_id='c1' AND field_id=? AND group_id IS NULL`, sf1.ID).Scan(&cnt)
+	if cnt != 1 {
+		t.Fatalf("expected 1 row after partial-index upsert, got %d", cnt)
+	}
+	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", FieldID: sf2.ID, Content: "8"})
+
+	// customfieldgroup.list returns leading standalone bucket with ID "" and Name "".
+	cgList := call[[]cardextras.GroupItem](t, e, "customfieldgroup.list", cardextras.GroupListIn{CardID: "c1"})
+	if len(cgList) != 1 || cgList[0].ID != "" || cgList[0].Name != "" || len(cgList[0].Fields) != 2 || cgList[0].Rows[0].Values[sf1.ID] != "High" {
+		t.Fatalf("customfieldgroup.list standalone = %+v", cgList)
+	}
+
+	// Reorder standalone fields via customfield.update (place scope board_id=? AND group_id IS NULL).
+	call[cardextras.FieldItem](t, e, "customfield.update", cardextras.FieldUpdateIn{ID: sf2.ID, BeforeID: sf1.ID})
+	listed = call[cardextras.BoardFieldsOut](t, e, "customfield.list", cardextras.BoardFieldsIn{BoardID: "b1"})
+	if listed.Fields[0].ID != sf2.ID || listed.Fields[1].ID != sf1.ID {
+		t.Fatalf("standalone reorder failed: %+v", listed.Fields)
+	}
+
+	// Move standalone field into a non-repeatable group: group_id updates on field AND existing values!
+	grp := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "Details"})
+	call[cardextras.FieldItem](t, e, "customfield.update", cardextras.FieldUpdateIn{ID: sf1.ID, GroupID: ptr(grp.ID)})
+	var valGid sql.NullString
+	_ = e.DB.QueryRow(`SELECT group_id FROM custom_field_values WHERE card_id='c1' AND field_id=?`, sf1.ID).Scan(&valGid)
+	if !valGid.Valid || valGid.String != grp.ID {
+		t.Fatalf("value group_id not updated on field move: %+v", valGid)
+	}
+
+	// Move field into repeatable group: 409 Conflict when field already has values; succeeds when empty!
+	repGrp := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "Rep", Repeatable: true})
+	wantErr(t, e, "customfield.update", cardextras.FieldUpdateIn{ID: sf2.ID, GroupID: ptr(repGrp.ID)}, "conflict")
+	emptyF := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{BoardID: "b1", Name: "EmptyMove"})
+	call[cardextras.FieldItem](t, e, "customfield.update", cardextras.FieldUpdateIn{ID: emptyF.ID, GroupID: ptr(repGrp.ID)})
+	// Add a row + value to repGrp, then moving out must fail with 409 Conflict.
+	r1 := call[cardextras.RowItem](t, e, "customfieldrow.create", cardextras.RowCreateIn{CardID: "c1", GroupID: repGrp.ID})
+	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", GroupID: repGrp.ID, FieldID: emptyF.ID, RowID: r1.ID, Content: "x"})
+	wantErr(t, e, "customfield.update", cardextras.FieldUpdateIn{ID: emptyF.ID, GroupID: ptr("")}, "conflict")
+
+	// Deleting non-repeatable group preserves sf1 as standalone board field AND preserves its value!
+	call[cardextras.DeletedOut](t, e, "customfieldgroup.delete", cardextras.IDIn{ID: grp.ID})
+	listed = call[cardextras.BoardFieldsOut](t, e, "customfield.list", cardextras.BoardFieldsIn{BoardID: "b1"})
+	foundSF1 := false
+	for _, f := range listed.Fields {
+		if f.ID == sf1.ID && f.GroupID == nil {
+			foundSF1 = true
+		}
+	}
+	if !foundSF1 {
+		t.Fatalf("sf1 was not preserved as standalone after group delete: %+v", listed.Fields)
+	}
+	_ = e.DB.QueryRow(`SELECT group_id FROM custom_field_values WHERE card_id='c1' AND field_id=?`, sf1.ID).Scan(&valGid)
+	if valGid.Valid {
+		t.Fatalf("sf1 value group_id should be NULL after group delete, got %q", valGid.String)
+	}
+
+	// Deleting repeatable group cleans up repeatable row values and preserves emptyF cleanly without broken row values.
+	call[cardextras.DeletedOut](t, e, "customfieldgroup.delete", cardextras.IDIn{ID: repGrp.ID})
+	_ = e.DB.QueryRow(`SELECT COUNT(*) FROM custom_field_values WHERE field_id=?`, emptyF.ID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("repeatable values must be deleted on group delete, got %d", cnt)
+	}
+
+	// Clear standalone value.
+	call[cardextras.ValueItem](t, e, "customfieldvalue.clear", cardextras.ValueClearIn{CardID: "c1", FieldID: sf2.ID})
+	_ = e.DB.QueryRow(`SELECT COUNT(*) FROM custom_field_values WHERE card_id='c1' AND field_id=?`, sf2.ID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("standalone clear failed: %d", cnt)
 	}
 }

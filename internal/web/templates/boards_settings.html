@@ -19,6 +19,7 @@
       {{template "boards_set_general_in" .}}
       {{template "boards_set_members_in" .}}
       {{template "boards_set_labels_in" .}}
+      {{template "boards_set_fields_in" .}}
       {{template "boards_set_views_in" .}}
       {{template "boards_set_filters_in" .}}
       {{if .Caps.CanShare}}{{template "boards_set_sharing_in" .}}{{end}}
@@ -211,6 +212,12 @@
       <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="singleSelect" value="true"><input type="hidden" name="singleSelect" value="false"><i aria-hidden="true"></i></span> Single select</label>
       <input type="hidden" name="_board" value="{{.Board.ID}}"><button>Add group</button></form>
   </div>{{end}}
+</section>{{end}}
+
+{{define "boards_set_fields_in"}}<section id="set-fields" class="boards-sec bs-panel{{if eq .Active "fields"}} is-active{{end}}" data-panel="fields" aria-labelledby="set-fields-h">
+  <div class="bs-sec-head"><h2 id="set-fields-h">Custom fields</h2></div>
+  <p class="bs-desc">Define fields that appear on every card of this board. Leave fields standalone or organise them into groups; make a group repeatable for multi-row tables.{{if .Caps.CanEditFields}} Drag the handle (or use arrows) to reorder.{{else}} Editors and owners change custom fields.{{end}}</p>
+  <div id="set-fields-in" hx-get="/ui/boards/{{.Board.ID}}/custom-fields" hx-trigger="load" hx-swap="innerHTML"><p class="bs-hint">Loading...</p></div>
 </section>{{end}}
 
 {{define "boards_set_filters"}}{{template "boards_set_filters_in" .Data}}{{end}}

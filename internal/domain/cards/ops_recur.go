@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/crueber/weave/internal/db"
@@ -248,6 +249,19 @@ func spawnNextAt(e *ops.Env, cardID string, now time.Time) (string, error) {
 			}
 		}
 		due := next.Format(time.RFC3339)
+		var nextStart *string
+		if src.StartDate != nil && strings.TrimSpace(*src.StartDate) != "" {
+			if st, err := parseTime(*src.StartDate); err == nil {
+				shifted := st.Add(next.Sub(prev))
+				var s string
+				if len(strings.TrimSpace(*src.StartDate)) == 10 {
+					s = shifted.UTC().Format("2006-01-02")
+				} else {
+					s = shifted.UTC().Format(time.RFC3339)
+				}
+				nextStart = &s
+			}
+		}
 		pos, err := positionFor(ce.Ctx, tx, list, "", "", "", nil)
 		if err != nil {
 			return err
@@ -271,7 +285,7 @@ func spawnNextAt(e *ops.Env, cardID string, now time.Time) (string, error) {
 				also = append(also, boards.Landing{ListID: l})
 			}
 		}
-		newID, landed, err = cloneCard(ce, tx, src, cloneOpts{Name: src.Name, ListID: list, Position: pos, DueDate: &due, Recurrence: rec, Also: also})
+		newID, landed, err = cloneCard(ce, tx, src, cloneOpts{Name: src.Name, ListID: list, Position: pos, StartDate: nextStart, DueDate: &due, Recurrence: rec, Also: also})
 		return err
 	})
 	if err != nil || !claimed {

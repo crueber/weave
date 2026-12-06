@@ -105,7 +105,7 @@
 
 {{define "boards_quick"}}{{template "boards_quick_in" .Data}}{{end}}
 {{define "boards_quick_oob"}}{{template "boards_quick_in" .Data}}{{template "boards_tile" dict "T" .Data.T "P" .Data.P "OOB" true}}{{end}}
-{{define "boards_quick_in"}}{{$t := .T}}<div class="boards-quick" role="dialog" aria-label="Quick edit card" data-quick="{{$t.ID}}" hx-vals='{"board":"{{.P.Board.ID}}"}'>
+{{define "boards_quick_in"}}{{$t := .T}}<div class="boards-quick" role="dialog" aria-label="Quick edit card" data-quick-card="{{$t.ID}}" hx-vals='{"board":"{{.P.Board.ID}}"}'>
   <form hx-post="/ui/cards/{{$t.ID}}/quick" hx-swap="none" class="boards-quick-title">
     <label class="boards-sr" for="quick-name-{{$t.ID}}">Card title</label>
     <textarea id="quick-name-{{$t.ID}}" name="name" rows="3" maxlength="1024" required data-quick-name>{{$t.Name}}</textarea>

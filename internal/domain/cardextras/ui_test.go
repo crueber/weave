@@ -169,22 +169,50 @@ func TestUIFragments(t *testing.T) {
 	c.ok("POST", "/ui/attachments/"+img.ID+"/cover", url.Values{"unset": {"true"}}, "Make cover")
 	c.ok("POST", "/ui/attachments/"+img.ID+"/delete", nil)
 
-	// custom fields incl. repeatable table
-	c.ok("GET", "/ui/cards/c1/fields", nil, "No custom fields")
-	c.ok("POST", "/ui/custom-field-groups", url.Values{"cardId": {"c1"}, "name": {"Parts"}, "repeatable": {"on"}}, "Parts", "table")
-	g := call[[]cardextras.GroupItem](t, c.base, "customfieldgroup.list", cardextras.GroupListIn{CardID: "c1"})[0]
-	c.ok("POST", "/ui/custom-fields", url.Values{"_card": {"c1"}, "groupId": {g.ID}, "name": {"Kind"}, "type": {"select"}, "options": {"gear, cog\nwheel"}}, "Kind", "gear, cog, wheel")
-	c.ok("POST", "/ui/custom-fields", url.Values{"_card": {"c1"}, "groupId": {g.ID}, "name": {"Qty"}, "type": {"number"}}, "Qty")
+	// custom fields: card modal empty state (link to Board settings, no + Group), Board settings UI, and repeatable + standalone values
+	emptyModal := c.ok("GET", "/ui/cards/c1/fields", nil, "No custom fields yet", "Configure in Board settings", "/boards/b1/settings?section=fields")
+	if strings.Contains(emptyModal, "+ Group") || strings.Contains(emptyModal, "addgroup") || strings.Contains(emptyModal, "board-wide") {
+		t.Fatalf("card modal still contains schema editing UI: %s", emptyModal)
+	}
+	// Read-only viewer sees nothing when empty
+	c.user = viewer
+	if w := c.do("GET", "/ui/cards/c1/fields", nil); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "" {
+		t.Fatalf("viewer empty fields should render empty, got %d %q", w.Code, w.Body.String())
+	}
+	c.user = editor
+
+	// Board settings UI: standalone field + repeatable group + drop + move
+	c.ok("GET", "/ui/boards/b1/custom-fields", nil, "New standalone field", "New field group")
+	c.ok("POST", "/ui/custom-fields", url.Values{"_ctx": {"settings"}, "_board": {"b1"}, "boardId": {"b1"}, "name": {"Priority"}, "type": {"text"}}, "Priority")
+	c.ok("POST", "/ui/custom-field-groups", url.Values{"_ctx": {"settings"}, "_board": {"b1"}, "boardId": {"b1"}, "name": {"Parts"}, "repeatable": {"on"}}, "Parts")
+	bf := call[cardextras.BoardFieldsOut](t, c.base, "customfield.list", cardextras.BoardFieldsIn{BoardID: "b1"})
+	g := bf.Groups[0]
+	sf := bf.Fields[0]
+	c.ok("POST", "/ui/custom-fields", url.Values{"_ctx": {"settings"}, "_board": {"b1"}, "groupId": {g.ID}, "name": {"Kind"}, "type": {"select"}, "options": {"gear, cog\nwheel"}}, "Kind", "gear, cog, wheel")
+	c.ok("POST", "/ui/custom-fields", url.Values{"_ctx": {"settings"}, "_board": {"b1"}, "groupId": {g.ID}, "name": {"Qty"}, "type": {"number"}}, "Qty")
+	c.ok("POST", "/ui/boards/b1/custom-field-groups/"+g.ID+"/move", url.Values{}, "Parts")
+	c.ok("POST", "/ui/boards/b1/custom-fields/drop", url.Values{"id": {sf.ID}, "container": {""}}, "Priority")
+
+	// Card modal renders standalone field without group header + repeatable group table
+	cardHTML := c.ok("GET", "/ui/cards/c1/fields", nil, "Priority", "Parts", "table")
+	if strings.Contains(cardHTML, "+ Group") || strings.Contains(cardHTML, "x-fg-menu") || strings.Contains(cardHTML, "board-wide") {
+		t.Fatalf("card modal must not contain group edit menus or board-wide chip: %s", cardHTML)
+	}
+	c.ok("POST", "/ui/cards/c1/custom-field-values", url.Values{"groupId": {""}, "fieldId": {sf.ID}, "content": {"P1"}}, `value="P1"`)
 	c.ok("POST", "/ui/cards/c1/custom-field-groups/"+g.ID+"/rows", nil, "Remove")
 	c.ok("POST", "/ui/cards/c1/custom-field-groups/"+g.ID+"/rows", nil)
-	g = call[[]cardextras.GroupItem](t, c.base, "customfieldgroup.list", cardextras.GroupListIn{CardID: "c1"})[0]
-	c.ok("POST", "/ui/cards/c1/custom-field-values", url.Values{"groupId": {g.ID}, "fieldId": {g.Fields[1].ID}, "rowId": {g.Rows[0].ID}, "content": {"12"}}, `value="12"`)
-	if w := c.do("POST", "/ui/cards/c1/custom-field-values", url.Values{"groupId": {g.ID}, "fieldId": {g.Fields[1].ID}, "rowId": {g.Rows[0].ID}, "content": {"abc"}}); w.Code != 422 {
+	cgs := call[[]cardextras.GroupItem](t, c.base, "customfieldgroup.list", cardextras.GroupListIn{CardID: "c1"})
+	var repG cardextras.GroupItem
+	for _, x := range cgs {
+		if x.ID == g.ID {
+			repG = x
+		}
+	}
+	c.ok("POST", "/ui/cards/c1/custom-field-values", url.Values{"groupId": {repG.ID}, "fieldId": {repG.Fields[1].ID}, "rowId": {repG.Rows[0].ID}, "content": {"12"}}, `value="12"`)
+	if w := c.do("POST", "/ui/cards/c1/custom-field-values", url.Values{"groupId": {repG.ID}, "fieldId": {repG.Fields[1].ID}, "rowId": {repG.Rows[0].ID}, "content": {"abc"}}); w.Code != 422 {
 		t.Fatalf("invalid number: %d", w.Code)
 	}
-	c.ok("POST", "/ui/custom-field-rows/reorder?_card=c1", url.Values{"id": {g.Rows[1].ID}, "container": {g.ID}, "beforeId": {g.Rows[0].ID}}, "Remove")
-	c.ok("POST", "/ui/custom-field-groups/reorder?_card=c1", url.Values{"id": {g.ID}}, "Parts")
-	c.ok("POST", "/ui/custom-field-groups", url.Values{"_card": {"c1"}, "boardId": {"b1"}, "name": {"Everyone"}}, "board-wide")
+	c.ok("POST", "/ui/custom-field-rows/reorder?_card=c1", url.Values{"id": {repG.Rows[1].ID}, "container": {repG.ID}, "beforeId": {repG.Rows[0].ID}}, "Remove")
 
 	// time
 	c.ok("GET", "/ui/cards/c1/time", nil, "Time tracking", "Start")
@@ -198,6 +226,40 @@ func TestUIFragments(t *testing.T) {
 	c.user = outsider
 	if w := c.do("GET", "/ui/boards/b1/activity", nil); w.Code != 404 {
 		t.Fatalf("outsider board activity: %d", w.Code)
+	}
+}
+
+// TestTasksInlineRename covers the checklist name's in-place editor: editors get a data-task-edit hook, read-only
+// viewers get a plain span, and the name-only POST the editor sends keeps the task's assignee (task.update pointers).
+func TestTasksInlineRename(t *testing.T) {
+	c := newUI(t)
+	c.ok("POST", "/ui/cards/c1/task-lists", url.Values{"name": {"Checklist"}}, "Checklist")
+	tl := call[[]cardextras.TaskListItem](t, c.base, "tasklist.list", cardextras.TaskListsIn{CardID: "c1"})[0]
+	c.ok("POST", "/ui/task-lists/"+tl.ID+"/tasks", url.Values{"name": {"Rename me"}, "assigneeUserId": {"uview"}}, "Rename me")
+	tasks := call[[]cardextras.TaskListItem](t, c.base, "tasklist.list", cardextras.TaskListsIn{CardID: "c1"})[0].Tasks
+	if len(tasks) != 1 {
+		t.Fatalf("tasks: %+v", tasks)
+	}
+	id := tasks[0].ID
+
+	c.ok("GET", "/ui/cards/c1/tasks", nil, `data-task-edit="`+id+`"`, `aria-label="Edit task: Rename me"`)
+	// what the inline editor posts: name only, so the assignee survives
+	body := c.ok("POST", "/ui/tasks/"+id, url.Values{"name": {"Renamed"}}, "Renamed", "Vic")
+	if strings.Contains(body, `aria-label="Edit task: Rename me"`) {
+		t.Fatalf("stale task name after rename:\n%s", body)
+	}
+	got := call[[]cardextras.TaskListItem](t, c.base, "tasklist.list", cardextras.TaskListsIn{CardID: "c1"})[0].Tasks[0]
+	if got.Name != "Renamed" || got.AssigneeUserID == nil || *got.AssigneeUserID != "uview" {
+		t.Fatalf("name-only update changed more than the name: %+v", got)
+	}
+
+	c.user = viewer
+	body = c.ok("GET", "/ui/cards/c1/tasks", nil, "Renamed")
+	if strings.Contains(body, "data-task-edit") {
+		t.Fatalf("read-only viewer got an edit hook:\n%s", body)
+	}
+	if !strings.Contains(body, `<span class="x-grow x-ttext">Renamed</span>`) {
+		t.Fatalf("read-only task name is not a plain span:\n%s", body)
 	}
 }
 

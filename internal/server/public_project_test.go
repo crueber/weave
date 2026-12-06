@@ -594,10 +594,9 @@ func TestPublicProjectCardCustomFieldsScopedToBoard(t *testing.T) {
 	fldB := id(e.must(ownerKey, "POST", "/custom-fields", map[string]any{"groupId": grpB, "name": "FieldB", "type": "text"}))
 	e.must(ownerKey, "PUT", "/cards/"+cardID+"/custom-field-values", map[string]any{"groupId": grpB, "fieldId": fldB, "content": "BOARD_B_ONLY_VALUE"})
 
-	// Card-owned custom field
-	grpC := id(e.must(ownerKey, "POST", "/custom-field-groups", map[string]any{"cardId": cardID, "name": "CardOwnGroup"}))
-	fldC := id(e.must(ownerKey, "POST", "/custom-fields", map[string]any{"groupId": grpC, "name": "CardField", "type": "text"}))
-	e.must(ownerKey, "PUT", "/cards/"+cardID+"/custom-field-values", map[string]any{"groupId": grpC, "fieldId": fldC, "content": "CARD_OWN_VALUE"})
+	// Board A standalone custom field
+	fldS := id(e.must(ownerKey, "POST", "/custom-fields", map[string]any{"boardId": boardA, "name": "StandaloneA", "type": "text"}))
+	e.must(ownerKey, "PUT", "/cards/"+cardID+"/custom-field-values", map[string]any{"fieldId": fldS, "content": "STANDALONE_A_VALUE"})
 
 	e.must(ownerKey, "POST", "/projects/"+pid+"/public", map[string]any{
 		"isPublic":    true,
@@ -614,27 +613,30 @@ func TestPublicProjectCardCustomFieldsScopedToBoard(t *testing.T) {
 		t.Fatalf("multi-board public project page missing sibling board tab link")
 	}
 
-	// Board A card sheet shows Board A + card-owned fields, NEVER Board B's field.
+	// Board A card sheet shows Board A grouped + standalone fields, NEVER Board B's field.
 	code, _, bodyA := getAnon(t, e.ts.URL+"/p/cf-proj/boards/"+boardA+"/cards/"+cardID, false)
 	if code != 200 {
 		t.Fatalf("Board A card sheet got %d", code)
 	}
-	if !strings.Contains(bodyA, "BOARD_A_ONLY_VALUE") || !strings.Contains(bodyA, "CARD_OWN_VALUE") {
+	if !strings.Contains(bodyA, "BOARD_A_ONLY_VALUE") || !strings.Contains(bodyA, "STANDALONE_A_VALUE") {
 		t.Fatalf("Board A card sheet missing expected custom fields: %s", bodyA)
+	}
+	if strings.Contains(bodyA, "<dt> &middot; StandaloneA</dt>") {
+		t.Fatalf("Board A card sheet rendered empty group separator for standalone field: %s", bodyA)
 	}
 	if strings.Contains(bodyA, "BOARD_B_ONLY_VALUE") || strings.Contains(bodyA, "BoardBGroup") {
 		t.Fatalf("Board A card sheet leaked Board B's custom field")
 	}
 
-	// Board B card sheet shows Board B + card-owned fields, NEVER Board A's field.
+	// Board B card sheet shows Board B fields, NEVER Board A's grouped or standalone fields.
 	code, _, bodyB := getAnon(t, e.ts.URL+"/p/cf-proj/boards/"+boardB+"/cards/"+cardID, false)
 	if code != 200 {
 		t.Fatalf("Board B card sheet got %d", code)
 	}
-	if !strings.Contains(bodyB, "BOARD_B_ONLY_VALUE") || !strings.Contains(bodyB, "CARD_OWN_VALUE") {
+	if !strings.Contains(bodyB, "BOARD_B_ONLY_VALUE") {
 		t.Fatalf("Board B card sheet missing expected custom fields: %s", bodyB)
 	}
-	if strings.Contains(bodyB, "BOARD_A_ONLY_VALUE") || strings.Contains(bodyB, "BoardAGroup") {
+	if strings.Contains(bodyB, "BOARD_A_ONLY_VALUE") || strings.Contains(bodyB, "STANDALONE_A_VALUE") || strings.Contains(bodyB, "BoardAGroup") {
 		t.Fatalf("Board B card sheet leaked Board A's custom field")
 	}
 

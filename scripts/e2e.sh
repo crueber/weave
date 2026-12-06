@@ -147,7 +147,7 @@ if [ -n "$ATT" ] && resolve_op "attachment.download" >/dev/null; then
   "$BIN" attachment download "$ATT" attach.txt -o "$TMP/dl.txt" >/dev/null 2>&1 && grep -q "$RUN" "$TMP/dl.txt" && ok "attachment.download roundtrip" || bad "attachment.download" "content mismatch"
 fi
 
-step "customfield.group.create" "customfieldgroup.create|customfield.group.create" "cardId|card_id=$CARD" "name=Details"
+step "customfield.group.create" "customfieldgroup.create|customfield.group.create" "boardId|board_id=$BOARD" "name=Details"
 CFG="$ID"
 step "customfield.create" "customfield.create|customfield.field.create|customfield.add" "groupId|group_id|customFieldGroupId=${CFG:-}" "name=Estimate" "type|fieldType=number" "position=65536"
 CF="$ID"

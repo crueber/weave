@@ -137,7 +137,7 @@
           <div class="ls-secbody" id="ls-cards-body">
             <form class="ls-ctlrow" hx-post="/ui/lists/{{$l.ID}}/sort" hx-swap="none" data-ls-form="sort">
               <span class="ls-rowl" id="ls-sort-l">Sort cards</span>
-              <span class="ls-ctl"><select name="field" aria-labelledby="ls-sort-l"><option value="name">by name</option><option value="dueDate">by due date</option><option value="createdAt">by created</option></select><select name="order" aria-label="Order"><option value="asc">A&ndash;Z</option><option value="desc">Z&ndash;A</option></select><button>Sort</button></span>
+              <span class="ls-ctl"><select name="field" aria-labelledby="ls-sort-l"><option value="name">by name</option><option value="startDate">by start date</option><option value="dueDate">by due date</option><option value="createdAt">by created</option></select><select name="order" aria-label="Order"><option value="asc">A&ndash;Z</option><option value="desc">Z&ndash;A</option></select><button>Sort</button></span>
             </form>
             <form class="ls-ctlrow" hx-post="/ui/lists/{{$l.ID}}/move-cards" hx-swap="none" hx-confirm="Move all cards of this list?" data-ls-form="move">
               <span class="ls-rowl" id="ls-move-l">Move all cards to</span>

@@ -57,7 +57,14 @@ a.x-chip:hover{background:var(--surface-3)}
 .x-task:hover{background:var(--surface-2)}
 .x-task input[type=checkbox]{flex:none;width:1.1rem;height:1.1rem}
 .x-task.done .x-ttext{text-decoration:line-through;color:var(--muted)}
-.x-ttext{overflow-wrap:anywhere}
+/* the task name reads as text but edits in place on click (extras_card.js); the static span and the button share
+   one box so swapping them (and the input) never shifts the row. */
+.x-ttext{overflow-wrap:anywhere;padding:.1rem .35rem;border:1px solid transparent;border-radius:var(--radius-sm)}
+.x-tedit{flex:1;min-width:0;display:block;background:none;color:inherit;font:inherit;text-align:left;white-space:normal;cursor:text}
+.x-tedit:hover{background:var(--surface-3)}
+.x-tedit:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.x-ttext-input{flex:1;min-width:0;width:100%;background:var(--surface);border-color:var(--accent);color:var(--fg);font:inherit;line-height:inherit}
+.x-ttext-input:hover{border-color:var(--accent)}
 .x-task .x-menu{opacity:0;transition:opacity var(--dur-fast)}
 .x-task:hover .x-menu,.x-task:focus-within .x-menu,.x-task .x-menu[open]{opacity:1}
 .x-additem{display:flex;align-items:center;gap:.3rem;margin:var(--space-2) 0 0}
@@ -108,7 +115,7 @@ a.x-chip:hover{background:var(--surface-3)}
 .x-fg-head .x-menu{margin-left:auto}
 .x-fg-menu .x-popbody{width:17rem}
 .x-flist li{margin:.2rem 0}
-.x-dl{display:grid;grid-template-columns:6.5rem minmax(0,1fr);gap:.15rem .5rem;align-items:center;margin:0}
+.x-dl{display:grid;grid-template-columns:7.75rem minmax(0,1fr);gap:.15rem .5rem;align-items:center;margin:0}
 .x-dl dt{font-size:var(--text-sm);color:var(--muted);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .x-dl dd{margin:0;min-width:0}
 .x-dl input:not([type=checkbox]),.x-dl select,.x-table input:not([type=checkbox]),.x-table select{width:100%;padding:.25rem .4rem;border-color:transparent;background:transparent;border-radius:var(--radius-sm)}

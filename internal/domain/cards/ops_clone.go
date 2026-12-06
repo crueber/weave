@@ -71,6 +71,7 @@ type cloneOpts struct {
 	Name       string
 	ListID     string
 	Position   float64
+	StartDate  *string
 	DueDate    *string
 	Recurrence *string
 	IsTemplate bool
@@ -114,9 +115,9 @@ func cloneCardBody(e *ops.Env, tx *sql.Tx, src Card, o cloneOpts, done *bool) (s
 	} else if src.CreatorUserID != nil {
 		creator = *src.CreatorUserID
 	}
-	_, err = tx.ExecContext(e.Ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,due_date,is_draft,is_template,
-		lat,lng,location_name,recurrence,list_changed_at,created_at,template_project_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id, boardID, o.ListID, creator, o.Position, o.Name, src.Description, o.DueDate, o.IsDraft, o.IsTemplate,
+	_, err = tx.ExecContext(e.Ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,start_date,due_date,is_draft,is_template,
+		lat,lng,location_name,recurrence,list_changed_at,created_at,template_project_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		id, boardID, o.ListID, creator, o.Position, o.Name, src.Description, o.StartDate, o.DueDate, o.IsDraft, o.IsTemplate,
 		src.Lat, src.Lng, src.LocationName, o.Recurrence, now, now, o.TemplateOf)
 	if err != nil {
 		return "", landed, err
@@ -222,7 +223,7 @@ func cardDuplicate(e *ops.Env, in DuplicateIn) (Card, error) {
 		if err != nil {
 			return err
 		}
-		newID, landed, err = cloneCard(ce, tx, src, cloneOpts{Name: name, ListID: src.ListID, Position: pos, DueDate: src.DueDate, Recurrence: src.Recurrence, IsDraft: src.IsDraft})
+		newID, landed, err = cloneCard(ce, tx, src, cloneOpts{Name: name, ListID: src.ListID, Position: pos, StartDate: src.StartDate, DueDate: src.DueDate, Recurrence: src.Recurrence, IsDraft: src.IsDraft})
 		return err
 	})
 	if err != nil {
@@ -591,6 +592,7 @@ type SharedCard struct {
 	Description    string        `json:"description"`
 	BoardName      string        `json:"boardName"`
 	ListName       string        `json:"listName"`
+	StartDate      *string       `json:"startDate"`
 	DueDate        *string       `json:"dueDate"`
 	IsDueCompleted bool          `json:"isDueCompleted"`
 	IsClosed       bool          `json:"isClosed" desc:"the card is closed (done)"`
@@ -655,9 +657,9 @@ func shareView(e *ops.Env, in ShareViewIn) (SharedCard, error) {
 	var id, homeBoardID string
 	var desc *string
 	var done *bool
-	err := e.DB.QueryRowContext(e.Ctx, `SELECT c.id,c.board_id,c.name,c.description,b.name,COALESCE(l.name,l.type),c.due_date,c.is_due_completed,c.is_closed,c.lat,c.lng,COALESCE(c.location_name,'')
+	err := e.DB.QueryRowContext(e.Ctx, `SELECT c.id,c.board_id,c.name,c.description,b.name,COALESCE(l.name,l.type),c.start_date,c.due_date,c.is_due_completed,c.is_closed,c.lat,c.lng,COALESCE(c.location_name,'')
 		FROM cards c JOIN boards b ON b.id=c.board_id JOIN lists l ON l.id=c.list_id WHERE c.share_token=? AND c.is_draft=0 AND c.is_template=0`, in.Token).
-		Scan(&id, &homeBoardID, &out.Name, &desc, &out.BoardName, &out.ListName, &out.DueDate, &done, &out.IsClosed, &out.Lat, &out.Lng, &out.LocationName)
+		Scan(&id, &homeBoardID, &out.Name, &desc, &out.BoardName, &out.ListName, &out.StartDate, &out.DueDate, &done, &out.IsClosed, &out.Lat, &out.Lng, &out.LocationName)
 	if err == sql.ErrNoRows {
 		return out, ops.NotFound("shared card")
 	}

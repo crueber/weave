@@ -118,6 +118,11 @@ func TestQuickTileEdit(t *testing.T) {
 	if _, body := get(t, m, "/ui/cards/q1/quick", true); !strings.Contains(body, "boards-quick") || !strings.Contains(body, "Bug") {
 		t.Errorf("quick popover: %s", body)
 	}
+	// the popover must not carry data-quick: the board's click handler treats that as the pencil trigger and would
+	// preventDefault every Save/Open-card click inside it.
+	if _, body := get(t, m, "/ui/cards/q1/quick", true); !strings.Contains(body, `data-quick-card="q1"`) || strings.Contains(body, `data-quick="`) {
+		t.Errorf("quick popover must not reuse the trigger attribute: %s", body)
+	}
 	// rename returns the refreshed tile out-of-band and asks to close the popover
 	w := post(m, "/ui/cards/q1/quick", url.Values{"name": {"New name"}}, true)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "New name") || !strings.Contains(w.Body.String(), `hx-swap-oob`) || !strings.Contains(w.Header().Get("HX-Trigger"), "boards:closepop") {

@@ -190,7 +190,7 @@ func newWorld(t *testing.T) *world {
 	I["task"] = id(e.mk(A, "POST", "/task-lists/"+I["tasklist"]+"/tasks", map[string]any{"name": "TaskCANARY"}))
 	I["labelgroup"] = id(e.mk(A, "POST", "/boards/"+I["board"]+"/label-groups", map[string]any{"name": "LG CANARY"}))
 	I["label"] = id(e.mk(A, "POST", "/boards/"+I["board"]+"/labels", map[string]any{"name": "LabelCANARY", "color": "berry-red"}))
-	I["cfgroup"] = id(e.mk(A, "POST", "/custom-field-groups", map[string]any{"cardId": I["card"], "name": "CFG CANARY", "repeatable": true}))
+	I["cfgroup"] = id(e.mk(A, "POST", "/custom-field-groups", map[string]any{"boardId": I["board"], "name": "CFG CANARY", "repeatable": true}))
 	I["cfield"] = id(e.mk(A, "POST", "/custom-fields", map[string]any{"groupId": I["cfgroup"], "name": "CF CANARY", "type": "text"}))
 	I["cfrow"] = id(e.mk(A, "POST", "/cards/"+I["card"]+"/custom-field-groups/"+I["cfgroup"]+"/rows", nil))
 	I["attachment"] = id(e.upload(A, "/cards/"+I["card"]+"/attachments", "secret.txt", []byte("ATTACHMENT-CANARY-BODY")))
@@ -356,7 +356,7 @@ var bodyDefaults = map[string]any{
 	"text": "pwn", "color": "berry-red", "url": "generic://example.com/x?token=pwn", "format": "json", "state": "online", "field": "name",
 	"hours": 1, "to": "x@x.io", "signature": "x", "type": "text", "role": "editor", "isPublic": true, "enabled": true,
 	"description": "pwn", "isClosed": true, "closed": true, "trash": false, "completed": true, "query": "x", "month": "2026-01",
-	"recurrence": "", "dueDate": "2030-01-01", "isDeactivated": true, "lat": 1.5, "lng": 2.5, "unset": false, "isTemplate": true,
+	"recurrence": "", "startDate": "2029-12-01", "dueDate": "2030-01-01", "isDeactivated": true, "lat": 1.5, "lng": 2.5, "unset": false, "isTemplate": true,
 	"data": "{}", "canComment": true, "scope": "general", "confirm": true,
 }
 
@@ -430,6 +430,12 @@ func (w *world) call(o *ops.Op, caller string) result {
 		body = map[string]any{"cardIds": []string{w.ids["trashcard"]}, "confirmCount": 1}
 	case "customfieldgroup.create":
 		body["boardId"] = w.ids["board"]
+		delete(body, "cardId")
+		delete(body, "baseGroupId")
+	case "customfield.create":
+		body["groupId"] = w.ids["cfgroup"]
+		delete(body, "boardId")
+		delete(body, "baseGroupId")
 	case "board.import":
 		body["format"], body["data"] = "json", `{"lists":[{"name":"x","cards":[{"name":"y"}]}]}`
 	case "card.fromTemplate":

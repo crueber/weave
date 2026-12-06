@@ -232,11 +232,11 @@ func TestCardSheetOnContextBoard(t *testing.T) {
 func TestCardSheetFragmentsFollowTheContext(t *testing.T) {
 	e := placedWorld(t)
 	both := mux(asUser(e, "both"))
-	// board-wide custom-field groups: the context board's
-	if _, f := get(t, both, "/ui/cards/c1/fields?board=B", true); !strings.Contains(f, "Beta fields") || strings.Contains(f, "Alpha fields") || !strings.Contains(f, "Card fields") {
+	// board-wide custom fields & groups: the context board's
+	if _, f := get(t, both, "/ui/cards/c1/fields?board=B", true); !strings.Contains(f, "Beta fields") || strings.Contains(f, "Alpha fields") || strings.Contains(f, "Alpha standalone") {
 		t.Errorf("fields on Beta: %s", f)
 	}
-	if _, f := get(t, both, "/ui/cards/c1/fields", true); !strings.Contains(f, "Alpha fields") || strings.Contains(f, "Beta fields") {
+	if _, f := get(t, both, "/ui/cards/c1/fields", true); !strings.Contains(f, "Alpha fields") || !strings.Contains(f, "Alpha standalone") || strings.Contains(f, "Beta fields") {
 		t.Errorf("fields on the home: %s", f)
 	}
 	// the claim row and the description re-render on the context too (they read card.get with the hint)

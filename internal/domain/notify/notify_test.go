@@ -964,8 +964,8 @@ func TestExport(t *testing.T) {
 	x(t, w.admin, `INSERT INTO cards(id,board_id,list_id,position,name,list_changed_at,created_at) VALUES('c1dup','b1','l1dup',1,'Second todo card',?,?)`, db.Now(), db.Now())
 	x(t, w.admin, `INSERT INTO base_custom_field_groups(id,project_id,name,created_at) VALUES('bg1','p1','BaseGroup',?)`, db.Now())
 	x(t, w.admin, `INSERT INTO custom_field_groups(id,board_id,base_group_id,name,position,created_at) VALUES('g1','b1','bg1',NULL,1,?),('g2','b2',NULL,'SecretGroup',2,?)`, db.Now(), db.Now())
-	x(t, w.admin, `INSERT INTO custom_fields(id,group_id,base_group_id,name,position) VALUES('f1','g1','bg1','Stage',1),('f2','g2',NULL,'SecretField',1)`)
-	x(t, w.admin, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,content) VALUES('v1','c1','g1','f1','Ready'),('v2','c1','g2','f2','TopSecret')`)
+	x(t, w.admin, `INSERT INTO custom_fields(id,board_id,group_id,base_group_id,name,position) VALUES('f1','b1','g1','bg1','Stage',1),('f2','b2','g2',NULL,'SecretField',1),('f3','b1',NULL,NULL,'Standalone',2)`)
+	x(t, w.admin, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,content) VALUES('v1','c1','g1','f1','Ready'),('v2','c1','g2','f2','TopSecret'),('v3','c1',NULL,'f3','SoloVal')`)
 	st2, err := ops.Typed[*ops.Stream](w.carol, "export.board", notify.ExportBoardIn{ID: "b1"})
 	if err != nil {
 		t.Fatal(err)
@@ -976,6 +976,9 @@ func TestExport(t *testing.T) {
 	}
 	if !strings.Contains(h2, "BaseGroup / Stage:") || !strings.Contains(h2, "Ready") {
 		t.Fatalf("base custom field group missing from export: %s", h2)
+	}
+	if !strings.Contains(h2, "<dt>Standalone:</dt><dd>SoloVal</dd>") {
+		t.Fatalf("standalone custom field missing or malformed in export: %s", h2)
 	}
 	if strings.Contains(h2, "SecretGroup") || strings.Contains(h2, "TopSecret") {
 		t.Fatalf("other board custom field leaked into export: %s", h2)

@@ -65,10 +65,8 @@
   document.addEventListener('click', function (e) {
     if (B.suppressClick && Date.now() - B.suppressClick < 250) { e.preventDefault(); e.stopPropagation(); return; }
     var t = e.target;
-    var chip = t.closest('[data-label-toggle]');
-    if (chip) { e.preventDefault(); e.stopPropagation(); var l = B.lists(); if (l) { var on = l.classList.toggle('labels-open'); W.ls.set('weave.boards.labels', on ? '1' : ''); } return; }
     var q = t.closest('[data-quick]');
-    if (q) { e.preventDefault(); e.stopPropagation(); B.openQuick(q.closest('.boards-tile')); return; }
+    if (q && q.closest('.boards-tile')) { e.preventDefault(); e.stopPropagation(); B.openQuick(q.closest('.boards-tile')); return; }
     var title = t.closest('[data-rename]');
     if (title && !e.defaultPrevented) { B.renameList(title.closest('.boards-col')); return; }
     var col = t.closest('[data-collapse]');
@@ -83,8 +81,6 @@
     var tile = t.closest('.boards-tile');
     if (tile && !t.closest('a,button,input,textarea,select,summary,label') && e.button === 0 && window.htmx) { B.closePop(); B.openCard(tile.dataset.id); }
   });
-  if (W.ls.get('weave.boards.labels') && B.lists()) B.lists().classList.add('labels-open');
-
   // ---- quick edit popover ----
   var popTile = null, popSeq = 0;
   B.bumpPopSeq = function () { return ++popSeq; };

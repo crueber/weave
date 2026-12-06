@@ -11,7 +11,7 @@ import (
 func fieldCounts(t *testing.T, e *ops.Env, board string) (groups, fields, values int) {
 	t.Helper()
 	groups = count(t, e, `SELECT COUNT(*) FROM custom_field_groups WHERE board_id=?`, board)
-	fields = count(t, e, `SELECT COUNT(*) FROM custom_fields f JOIN custom_field_groups g ON g.id=f.group_id WHERE g.board_id=?`, board)
+	fields = count(t, e, `SELECT COUNT(*) FROM custom_fields WHERE board_id=? OR group_id IN (SELECT id FROM custom_field_groups WHERE board_id=?)`, board, board)
 	values = count(t, e, `SELECT COUNT(*) FROM custom_field_values v JOIN cards c ON c.id=v.card_id WHERE c.board_id=?`, board)
 	return
 }
@@ -44,15 +44,17 @@ INSERT INTO custom_field_groups(id,board_id,name,repeatable,position,created_at)
 INSERT INTO custom_fields(id,group_id,name,type,position) VALUES('f-rep','g-rep','Item','text',1);
 INSERT INTO custom_field_groups(id,card_id,name,repeatable,position,created_at) VALUES('g-card','k1','Mine',0,1,'x');
 INSERT INTO custom_fields(id,group_id,name,type,position) VALUES('f-card','g-card','Note','text',1);
+INSERT INTO custom_fields(id,board_id,group_id,name,type,position) VALUES('f-solo',?,NULL,'Standalone','text',1);
 INSERT INTO custom_field_rows(id,card_id,group_id,position,created_at) VALUES('r1','k1','g-rep',1,'x');
 INSERT INTO custom_field_rows(id,card_id,group_id,position,created_at) VALUES('r2','k1','g-rep',2,'x');
 INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES('v1','k1','g-base','bf1','','base value');
 INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES('v2','k1','g-rep','f-rep','r1','one');
 INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES('v3','k1','g-rep','f-rep','r2','two');
 INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES('v4','k1','g-card','f-card','','card note');
+INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES('v5','k1',NULL,'f-solo','','solo val');
 `
 
-// Board-wide, base-derived, repeatable and card-level groups round-trip through export/import and published templates.
+// Board-wide, standalone, base-derived, repeatable and card-level groups round-trip through export/import and published templates.
 func TestCustomFieldsRoundTrip(t *testing.T) {
 	e := fixture(t)
 	src := call[boards.Board](t, e, "board.create", boards.BoardCreateIn{ProjectID: "p1", Name: "Src"})
@@ -60,7 +62,7 @@ func TestCustomFieldsRoundTrip(t *testing.T) {
 	addCard(t, e, src.ID, l.ID, "k1", "Card", 65536, "")
 	for _, stmt := range strings.Split(strings.TrimSpace(seedFields), "\n") {
 		args := []any{}
-		if strings.Contains(stmt, "VALUES('g-base',?") || strings.Contains(stmt, "VALUES('g-rep',?") {
+		if strings.Contains(stmt, "VALUES('g-base',?") || strings.Contains(stmt, "VALUES('g-rep',?") || strings.Contains(stmt, "VALUES('f-solo',?") {
 			args = []any{src.ID}
 		}
 		if _, err := e.DB.Exec(stmt, args...); err != nil {
@@ -86,8 +88,8 @@ func TestCustomFieldsRoundTrip(t *testing.T) {
 			items = append(items, s)
 		}
 		rows.Close()
-		if one("Inherited") != "base value" || strings.Join(items, ",") != "one,two" || one("Note") != "card note" {
-			t.Fatalf("%s: base=%q rows=%v card=%q", label, one("Inherited"), items, one("Note"))
+		if one("Inherited") != "base value" || strings.Join(items, ",") != "one,two" || one("Note") != "card note" || one("Standalone") != "solo val" {
+			t.Fatalf("%s: base=%q rows=%v card=%q solo=%q", label, one("Inherited"), items, one("Note"), one("Standalone"))
 		}
 		if n := count(t, e, `SELECT COUNT(*) FROM custom_field_groups WHERE board_id=? AND base_group_id IS NOT NULL`, board); n != 0 {
 			t.Fatalf("%s: a base group must be flattened into the board", label)
@@ -100,8 +102,23 @@ func TestCustomFieldsRoundTrip(t *testing.T) {
 	check("published template", call[boards.Board](t, e, "board.instantiate", boards.InstantiateIn{ProjectID: "p2", TemplateID: src.ID, Name: "Copy"}).ID)
 	no := false
 	bare := call[boards.Board](t, e, "board.instantiate", boards.InstantiateIn{ProjectID: "p2", TemplateID: src.ID, Name: "Bare", SampleCards: &no})
-	if g, f, v := fieldCounts(t, e, bare.ID); g != 2 || f != 2 || v != 0 {
+	if g, f, v := fieldCounts(t, e, bare.ID); g != 2 || f != 3 || v != 0 {
 		t.Fatalf("copy without cards: groups=%d fields=%d values=%d (card-level groups and values must go)", g, f, v)
+	}
+
+	// Applying a template with standalone fields merges non-duplicate standalone fields onto an existing board.
+	target := call[boards.Board](t, e, "board.create", boards.BoardCreateIn{ProjectID: "p2", Name: "ApplyTarget"})
+	tl := addList(t, e, target.ID, "Open")
+	addCard(t, e, target.ID, tl.ID, "tk1", "Existing", 65536, "")
+	if _, err := e.DB.Exec(`INSERT INTO custom_fields(id,board_id,group_id,name,type,position) VALUES('f-dup',?,NULL,'Standalone','text',65536)`, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(`INSERT INTO custom_fields(id,board_id,group_id,name,type,position) VALUES('f-extra',?,NULL,'ExtraSolo','text',2)`, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	ap := call[boards.TemplateApplyOut](t, e, "board.template.apply", boards.TemplateApplyIn{ID: target.ID, TemplateID: src.ID, Confirm: true})
+	if len(ap.FieldGroupsAdded) == 0 || count(t, e, `SELECT COUNT(*) FROM custom_fields WHERE board_id=? AND group_id IS NULL`, target.ID) != 2 {
+		t.Fatalf("template apply standalone merge mismatch: %+v", ap)
 	}
 }
 

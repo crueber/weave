@@ -428,6 +428,12 @@ var capRows = []capRow{
 		op: func(w *capWorld, t capTarget) (string, string, any) {
 			return "POST", "/boards/" + t.board + "/labels", map[string]any{"name": "x", "color": "berry-red"}
 		}},
+	{name: "board settings: Custom fields fragment", target: mainT, page: func(t capTarget) string { return "/ui/boards/" + t.board + "/custom-fields" },
+		hook: "board-fields-edit", hidden: boardSeen,
+		cap: func(c capSet) bool { return c.board.CanEditFields },
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/custom-fields", map[string]any{"boardId": t.board, "name": "Probe", "type": "text"}
+		}},
 	{name: "board settings: Public link", target: mainT, page: boardSettings, hook: "board-share", hidden: boardSeen,
 		cap: func(c capSet) bool { return c.board.CanShare },
 		op: func(w *capWorld, t capTarget) (string, string, any) {

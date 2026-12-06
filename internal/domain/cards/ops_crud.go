@@ -41,6 +41,7 @@ type CreateIn struct {
 	ListID      string   `path:"listId" desc:"list to create the card in (active or closed list)"`
 	Name        string   `json:"name" required:"true" desc:"card title"`
 	Description string   `json:"description"`
+	StartDate   string   `json:"startDate" desc:"Start date (YYYY-MM-DD, YYYY-MM-DDTHH:MM, or RFC3339)"`
 	DueDate     string   `json:"dueDate" desc:"RFC3339, YYYY-MM-DD or YYYY-MM-DDTHH:MM"`
 	Position    *float64 `json:"position" desc:"explicit position; default end of list"`
 	LabelIDs    []string `json:"labelIds" desc:"label ids on this board to attach on creation (single-select groups keep the last one)"`
@@ -50,6 +51,7 @@ type UpdateIn struct {
 	ID             string  `path:"id"`
 	Name           *string `json:"name"`
 	Description    *string `json:"description" desc:"markdown-lite; empty string clears"`
+	StartDate      *string `json:"startDate" desc:"Start date; empty string clears"`
 	DueDate        *string `json:"dueDate" desc:"empty string clears"`
 	IsDueCompleted *bool   `json:"isDueCompleted"`
 }
@@ -83,6 +85,11 @@ type CloseIn struct {
 type CoverIn struct {
 	ID           string `path:"id"`
 	AttachmentID string `json:"attachmentId" desc:"image attachment of this card; empty removes the cover"`
+}
+
+type StartIn struct {
+	ID        string `path:"id"`
+	StartDate string `json:"startDate" desc:"empty clears the start date"`
 }
 
 type DueIn struct {
@@ -124,7 +131,7 @@ func init() {
 		UI: "GET /ui/cards/{id}"}, cardGet)
 	ops.Register(ops.Op{Name: "card.create", Summary: "Create a card at the end (or given position) of a list", Method: "POST", Path: "/lists/{listId}/cards",
 		UI: "POST /ui/lists/{listId}/cards"}, cardCreate)
-	ops.Register(ops.Op{Name: "card.update", Summary: "Update card title, description, due date or completion", Method: "PATCH", Path: "/cards/{id}",
+	ops.Register(ops.Op{Name: "card.update", Summary: "Update card title, description, start date, due date or completion", Method: "PATCH", Path: "/cards/{id}",
 		UI: "POST /ui/cards/{id}/update"}, cardUpdate)
 	ops.Register(ops.Op{Name: "card.delete", Summary: "Delete a card permanently, from every board (it must be in the trash on every board it is on, or be a draft/template)", Method: "DELETE", Path: "/cards/{id}",
 		UI: "POST /ui/cards/{id}/delete"}, cardDelete)
@@ -142,6 +149,8 @@ func init() {
 		UI: "POST /ui/cards/{id}/close"}, cardClose)
 	ops.Register(ops.Op{Name: "card.cover.set", Summary: "Set or clear the card cover (an image attachment)", Method: "PUT", Path: "/cards/{id}/cover",
 		UI: "POST /ui/cards/{id}/cover"}, cardCover)
+	ops.Register(ops.Op{Name: "card.start.set", Summary: "Set or clear the start date", Method: "PUT", Path: "/cards/{id}/start",
+		UI: "POST /ui/cards/{id}/start"}, cardStartSet)
 	ops.Register(ops.Op{Name: "card.due.set", Summary: "Set or clear the due date", Method: "PUT", Path: "/cards/{id}/due",
 		UI: "POST /ui/cards/{id}/due"}, cardDueSet)
 	ops.Register(ops.Op{Name: "card.due.complete", Summary: "Mark the due date completed/uncompleted (may spawn a recurring card)", Method: "POST", Path: "/cards/{id}/due/complete",
@@ -315,13 +324,28 @@ func cardCreate(e *ops.Env, in CreateIn) (Card, error) {
 	if ltype != "active" && ltype != "closed" {
 		return Card{}, ops.Invalid("cards can only be created in active or closed lists")
 	}
-	var due any
+	var start, due any
+	var startStr, dueStr string
+	if in.StartDate != "" {
+		s, err := normStartTime(in.StartDate)
+		if err != nil {
+			return Card{}, err
+		}
+		startStr = s
+		start = s
+	}
 	if in.DueDate != "" {
 		d, err := normTime(in.DueDate)
 		if err != nil {
 			return Card{}, err
 		}
+		dueStr = d
 		due = d
+	}
+	if startStr != "" && dueStr != "" {
+		if err := validateStartBeforeDue(&startStr, &dueStr); err != nil {
+			return Card{}, err
+		}
 	}
 	var desc any
 	if in.Description != "" {
@@ -346,8 +370,8 @@ func cardCreate(e *ops.Env, in CreateIn) (Card, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(e.Ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,due_date,list_changed_at,created_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?)`, id, boardID, in.ListID, e.User.UserID, pos, name, desc, due, now, now)
+		_, err = tx.ExecContext(e.Ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,start_date,due_date,list_changed_at,created_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, boardID, in.ListID, e.User.UserID, pos, name, desc, start, due, now, now)
 		if err != nil {
 			return err
 		}
@@ -388,69 +412,103 @@ func cardUpdate(e *ops.Env, in UpdateIn) (Card, error) {
 	if err != nil {
 		return Card{}, err
 	}
-	sets, args := []string{}, []any{}
-	var prevDue *string
-	_ = e.DB.QueryRowContext(e.Ctx, `SELECT due_date FROM cards WHERE id=?`, in.ID).Scan(&prevDue)
 	changed := []string{} // event Data "changed": which fields this update touched (notify reacts to dueDate)
-	if in.Name != nil {
-		changed = append(changed, "name")
-		n := strings.TrimSpace(*in.Name)
-		if n == "" {
-			return Card{}, ops.Invalid("name cannot be empty")
-		}
-		if err := ops.CheckLen("name", n, ops.MaxCardNameLen); err != nil {
-			return Card{}, err
-		}
-		sets, args = append(sets, "name=?"), append(args, n)
-	}
-	if in.Description != nil {
-		if len(*in.Description) > ops.MaxDescBytes {
-			return Card{}, ops.Invalid("description is too long (max 200 KB)")
-		}
-		var d any
-		if strings.TrimSpace(*in.Description) != "" {
-			d = *in.Description
-		}
-		sets, args = append(sets, "description=?"), append(args, d)
-		changed = append(changed, "description")
-	}
-	clearingDue := in.DueDate != nil && *in.DueDate == ""
-	if clearingDue && in.IsDueCompleted != nil && *in.IsDueCompleted {
-		return Card{}, ops.Invalid("cannot mark a cleared due date as completed")
-	}
-	if in.DueDate != nil {
-		if clearingDue {
-			sets = append(sets, "due_date=NULL", "is_due_completed=NULL")
-			if prevDue != nil {
-				changed = append(changed, "dueDate")
+	var touched bool
+	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+		sets, args := []string{}, []any{}
+		var prevStart, prevDue *string
+		_ = tx.QueryRowContext(e.Ctx, `SELECT start_date,due_date FROM cards WHERE id=?`, in.ID).Scan(&prevStart, &prevDue)
+		effStart, effDue := prevStart, prevDue
+		if in.Name != nil {
+			changed = append(changed, "name")
+			n := strings.TrimSpace(*in.Name)
+			if n == "" {
+				return ops.Invalid("name cannot be empty")
 			}
-		} else {
-			d, err := normTime(*in.DueDate)
-			if err != nil {
-				return Card{}, err
+			if err := ops.CheckLen("name", n, ops.MaxCardNameLen); err != nil {
+				return err
 			}
-			sets, args = append(sets, "due_date=?"), append(args, d)
-			if prevDue == nil || *prevDue != d {
-				changed = append(changed, "dueDate")
+			sets, args = append(sets, "name=?"), append(args, n)
+		}
+		if in.Description != nil {
+			if len(*in.Description) > ops.MaxDescBytes {
+				return ops.Invalid("description is too long (max 200 KB)")
+			}
+			var d any
+			if strings.TrimSpace(*in.Description) != "" {
+				d = *in.Description
+			}
+			sets, args = append(sets, "description=?"), append(args, d)
+			changed = append(changed, "description")
+		}
+		if in.StartDate != nil {
+			if *in.StartDate == "" {
+				sets = append(sets, "start_date=NULL")
+				effStart = nil
+				if prevStart != nil {
+					changed = append(changed, "startDate")
+				}
+			} else {
+				sd, err := normStartTime(*in.StartDate)
+				if err != nil {
+					return err
+				}
+				sets, args = append(sets, "start_date=?"), append(args, sd)
+				effStart = &sd
+				if prevStart == nil || *prevStart != sd {
+					changed = append(changed, "startDate")
+				}
 			}
 		}
-	}
-	if in.IsDueCompleted != nil && !clearingDue {
-		sets, args = append(sets, "is_due_completed=?"), append(args, *in.IsDueCompleted)
-		changed = append(changed, "isDueCompleted")
-	}
-	if len(sets) == 0 {
-		return loadCardOn(e, e.DB, in.ID, boardID)
-	}
-	sets, args = append(sets, "updated_at=?"), append(args, db.Now(), in.ID)
-	if _, err := e.DB.ExecContext(e.Ctx, `UPDATE cards SET `+strings.Join(sets, ",")+` WHERE id=?`, args...); err != nil {
+		clearingDue := in.DueDate != nil && *in.DueDate == ""
+		if clearingDue && in.IsDueCompleted != nil && *in.IsDueCompleted {
+			return ops.Invalid("cannot mark a cleared due date as completed")
+		}
+		if in.DueDate != nil {
+			if clearingDue {
+				sets = append(sets, "due_date=NULL", "is_due_completed=NULL")
+				effDue = nil
+				if prevDue != nil {
+					changed = append(changed, "dueDate")
+				}
+			} else {
+				d, err := normTime(*in.DueDate)
+				if err != nil {
+					return err
+				}
+				sets, args = append(sets, "due_date=?"), append(args, d)
+				effDue = &d
+				if prevDue == nil || *prevDue != d {
+					changed = append(changed, "dueDate")
+				}
+			}
+		}
+		if in.StartDate != nil || in.DueDate != nil {
+			if err := validateStartBeforeDue(effStart, effDue); err != nil {
+				return err
+			}
+		}
+		if in.IsDueCompleted != nil && !clearingDue {
+			sets, args = append(sets, "is_due_completed=?"), append(args, *in.IsDueCompleted)
+			changed = append(changed, "isDueCompleted")
+		}
+		if len(sets) == 0 {
+			return nil
+		}
+		touched = true
+		sets, args = append(sets, "updated_at=?"), append(args, db.Now(), in.ID)
+		_, err := tx.ExecContext(e.Ctx, `UPDATE cards SET `+strings.Join(sets, ",")+` WHERE id=?`, args...)
+		return err
+	})
+	if err != nil {
 		return Card{}, err
 	}
 	c, err := loadCardOn(e, e.DB, in.ID, boardID)
-	if err == nil {
-		emit(e, "cardUpdate", "card.updated", boardID, in.ID, map[string]any{"card": c, "changed": changed})
+	if !touched || err != nil {
+		return c, err
 	}
-	return c, err
+	emit(e, "cardUpdate", "card.updated", boardID, in.ID, map[string]any{"card": c, "changed": changed})
+	return c, nil
 }
 
 func cardDelete(e *ops.Env, in IDIn) (Deleted, error) {
@@ -1010,6 +1068,11 @@ func cardCover(e *ops.Env, in CoverIn) (Card, error) {
 		emit(e, "cardUpdate", "card.updated", boardID, in.ID, map[string]any{"card": c})
 	}
 	return c, err
+}
+
+func cardStartSet(e *ops.Env, in StartIn) (Card, error) {
+	d := in.StartDate
+	return cardUpdate(e, UpdateIn{ID: in.ID, StartDate: &d})
 }
 
 func cardDueSet(e *ops.Env, in DueIn) (Card, error) {

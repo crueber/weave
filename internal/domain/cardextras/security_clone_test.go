@@ -187,12 +187,15 @@ func TestDuplicateAndRecurrenceCopyCardExtras(t *testing.T) {
 		Name:   "Spec",
 	})
 
-	// 3. Board-wide custom field + card-owned repeatable custom field group
+	// 3. Board-wide custom fields (standalone, single-value group, repeatable group)
+	sf := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{BoardID: "b1", Name: "Owner", Type: "text"})
+	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", FieldID: sf.ID, Content: "Alice"})
+
 	bg := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "BoardMeta"})
 	bf := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: bg.ID, Name: "Priority", Type: "text", ShowOnFrontOfCard: true})
 	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", GroupID: bg.ID, FieldID: bf.ID, Content: "P1"})
 
-	cg := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{CardID: "c1", Name: "Parts", Repeatable: true})
+	cg := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "Parts", Repeatable: true})
 	cf := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: cg.ID, Name: "Item", Type: "text"})
 	row1 := call[cardextras.RowItem](t, e, "customfieldrow.create", cardextras.RowCreateIn{CardID: "c1", GroupID: cg.ID})
 	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", GroupID: cg.ID, FieldID: cf.ID, RowID: row1.ID, Content: "Bolt"})
@@ -243,22 +246,25 @@ func TestDuplicateAndRecurrenceCopyCardExtras(t *testing.T) {
 		t.Fatal("deleting duplicated attachment removed original thumbnail")
 	}
 
-	// Verify board-wide and card-owned custom fields & repeatable rows copied
+	// Verify standalone, board-wide, and repeatable custom fields & rows copied
 	dupGroups := call[[]cardextras.GroupItem](t, e, "customfieldgroup.list", cardextras.GroupListIn{CardID: dup.ID})
-	if len(dupGroups) != 2 {
-		t.Fatalf("duplicate custom field groups = %+v, want 2", dupGroups)
+	if len(dupGroups) != 3 {
+		t.Fatalf("duplicate custom field groups = %+v, want 3", dupGroups)
 	}
-	foundBoard, foundCard := false, false
+	foundStandalone, foundBoard, foundRep := false, false, false
 	for _, g := range dupGroups {
+		if g.ID == "" && len(g.Rows) == 1 && g.Rows[0].Values[sf.ID] == "Alice" {
+			foundStandalone = true
+		}
 		if g.ID == bg.ID && len(g.Rows) == 1 && g.Rows[0].Values[bf.ID] == "P1" {
 			foundBoard = true
 		}
-		if g.Scope == "card" && g.ID != cg.ID && g.Repeatable && len(g.Rows) == 1 && len(g.Fields) == 1 && g.Rows[0].Values[g.Fields[0].ID] == "Bolt" {
-			foundCard = true
+		if g.ID == cg.ID && g.Repeatable && len(g.Rows) == 1 && g.Rows[0].ID != row1.ID && len(g.Fields) == 1 && g.Rows[0].Values[cf.ID] == "Bolt" {
+			foundRep = true
 		}
 	}
-	if !foundBoard || !foundCard {
-		t.Fatalf("duplicate custom fields mismatch: board=%v card=%v groups=%+v", foundBoard, foundCard, dupGroups)
+	if !foundStandalone || !foundBoard || !foundRep {
+		t.Fatalf("duplicate custom fields mismatch: standalone=%v board=%v rep=%v groups=%+v", foundStandalone, foundBoard, foundRep, dupGroups)
 	}
 
 	// Verify comments and time entries copied on duplicate
@@ -288,8 +294,8 @@ func TestDuplicateAndRecurrenceCopyCardExtras(t *testing.T) {
 		t.Fatalf("recurrence attachments = %d, want 2", len(recAtts))
 	}
 	recGroups := call[[]cardextras.GroupItem](t, e, "customfieldgroup.list", cardextras.GroupListIn{CardID: recOut.NextCardID})
-	if len(recGroups) != 2 {
-		t.Fatalf("recurrence custom field groups = %d, want 2", len(recGroups))
+	if len(recGroups) != 3 {
+		t.Fatalf("recurrence custom field groups = %d, want 3", len(recGroups))
 	}
 	recComments := call[cardextras.CommentsOut](t, e, "comment.list", cardextras.CommentsIn{CardID: recOut.NextCardID})
 	if recComments.Total != 0 || len(recComments.Items) != 0 {

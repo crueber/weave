@@ -71,7 +71,9 @@ func placedWorldOn(t *testing.T, e *ops.Env) {
 	x(`INSERT INTO comments(id,card_id,user_id,text,created_at) VALUES('m1','c1','both','zebra comment',?)`, now)
 	x(`INSERT INTO attachments(id,card_id,creator_user_id,type,name,url,created_at) VALUES('at1','c1','both','link','spec link','https://example.com/spec',?)`, now)
 	x(`INSERT INTO custom_field_groups(id,board_id,card_id,name,position,created_at) VALUES
-		('gA','A',NULL,'Alpha fields',1,?),('gB','B',NULL,'Beta fields',1,?),('gc',NULL,'c1','Card fields',2,?)`, now, now, now)
+		('gA','A',NULL,'Alpha fields',1,?),('gB','B',NULL,'Beta fields',1,?)`, now, now)
+	x(`INSERT INTO custom_fields(id,board_id,group_id,name,type,position) VALUES
+		('sfA','A',NULL,'Alpha standalone','text',1),('sfA2','A2',NULL,'AlphaTwo standalone','text',1)`)
 }
 
 func asUser(e *ops.Env, id string) *ops.Env {
@@ -299,7 +301,7 @@ func TestPlacedCardGetOptionsAndFields(t *testing.T) {
 		len(o.CardLabels) != 2 {
 		t.Errorf("card.options boardId=A2 as both: %+v", o)
 	}
-	// custom fields: the context board's board-wide groups plus the card's own groups
+	// custom fields: the context board's standalone fields (id "") plus board-wide groups
 	groups := func(e *ops.Env, board string) []string {
 		gs := call[[]cardextras.GroupItem](t, e, "customfieldgroup.list", cardextras.GroupListIn{CardID: "c1", BoardID: board})
 		var out []string
@@ -308,13 +310,13 @@ func TestPlacedCardGetOptionsAndFields(t *testing.T) {
 		}
 		return out
 	}
-	if g := groups(bonly, ""); !reflect.DeepEqual(g, []string{"gB", "gc"}) {
+	if g := groups(bonly, ""); !reflect.DeepEqual(g, []string{"gB"}) {
 		t.Errorf("field groups as Beta-only viewer: %v", g)
 	}
-	if g := groups(both, ""); !reflect.DeepEqual(g, []string{"gA", "gc"}) {
+	if g := groups(both, ""); !reflect.DeepEqual(g, []string{"", "gA"}) {
 		t.Errorf("field groups as both (home context): %v", g)
 	}
-	if g := groups(both, "A2"); !reflect.DeepEqual(g, []string{"gc"}) {
+	if g := groups(both, "A2"); !reflect.DeepEqual(g, []string{""}) {
 		t.Errorf("field groups as both on AlphaTwo: %v", g)
 	}
 	// media view of Beta includes the placed card's attachment

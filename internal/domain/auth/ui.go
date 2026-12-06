@@ -54,7 +54,11 @@ func init() {
 	web.RoutePublic("GET /auth/oidc/login", oidcStart)
 	web.RoutePublic("GET /auth/oidc/callback", oidcCallback)
 	web.Route("GET /avatars/{id}", avatarGet)
-	web.Route("POST /ui/presence", func(c *web.Ctx) error {
+	web.RoutePublic("POST /ui/presence", func(c *web.Ctx) error {
+		if c.Env.User == nil && !c.IsHTMX() {
+			c.W.WriteHeader(http.StatusUnauthorized)
+			return nil
+		}
 		if _, err := c.Do("presence.set"); err != nil {
 			return err
 		}
@@ -131,7 +135,7 @@ type loginData struct {
 // safeNext returns n only when it is a same-site absolute path ("/x?y"); anything that a browser
 // could interpret as another origin (//host, /\host, control characters, whitespace) becomes "/".
 func safeNext(n string) string {
-	if n == "" || n[0] != '/' || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/login") || strings.Contains(n, "\\") {
+	if n == "" || n[0] != '/' || strings.HasPrefix(n, "//") || strings.Contains(n, "\\") {
 		return "/"
 	}
 	for _, r := range n {
@@ -142,6 +146,11 @@ func safeNext(n string) string {
 	u, err := url.Parse(n)
 	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
 		return "/"
+	}
+	for _, p := range []string{"/login", "/logout", "/auth", "/ui", "/api"} {
+		if u.Path == p || strings.HasPrefix(u.Path, p+"/") {
+			return "/"
+		}
 	}
 	return n
 }
@@ -201,6 +210,10 @@ func loginTerms(c *web.Ctx) error {
 	return nil
 }
 
+func clearNextCookie(c *web.Ctx) {
+	http.SetCookie(c.W, &http.Cookie{Name: oidcNextCk, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
+}
+
 func logout(c *web.Ctx) error {
 	if c.R.Method != http.MethodPost { // state-changing: never on GET (links, prefetch, <img>)
 		c.Redirect("/")
@@ -208,6 +221,7 @@ func logout(c *web.Ctx) error {
 	}
 	_, _ = ops.Call(c.Env, "auth.logout", &NoInput{})
 	http.SetCookie(c.W, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
+	clearNextCookie(c)
 	c.Redirect("/login?loggedout=1")
 	return nil
 }
@@ -218,7 +232,7 @@ func nextCookie(c *web.Ctx) string {
 	if err != nil {
 		return "/"
 	}
-	http.SetCookie(c.W, &http.Cookie{Name: oidcNextCk, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
+	clearNextCookie(c)
 	n, _ := url.QueryUnescape(ck.Value)
 	return safeNext(n)
 }
@@ -238,6 +252,8 @@ func oidcStart(c *web.Ctx) error {
 	http.SetCookie(c.W, &http.Cookie{Name: oidcVerifierCk, Value: o.Verifier, Path: "/auth/oidc", MaxAge: 600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
 	if n := safeNext(c.R.URL.Query().Get("next")); n != "/" {
 		http.SetCookie(c.W, &http.Cookie{Name: oidcNextCk, Value: url.QueryEscape(n), Path: "/", MaxAge: 600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secureCookies(c)})
+	} else {
+		clearNextCookie(c)
 	}
 	http.Redirect(c.W, c.R, o.URL, http.StatusSeeOther)
 	return nil

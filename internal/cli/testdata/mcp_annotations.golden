@@ -105,6 +105,7 @@ weave_card_restore_bulk POST
 weave_card_share_create POST 
 weave_card_share_revoke DELETE destructive,idempotent
 weave_card_share_view GET readOnly,idempotent
+weave_card_start_set PUT idempotent
 weave_card_subscribe PUT idempotent
 weave_card_template_list GET readOnly,idempotent
 weave_card_template_save POST 
@@ -127,6 +128,7 @@ weave_config_public GET readOnly,idempotent
 weave_config_update PATCH idempotent
 weave_customfield_create POST 
 weave_customfield_delete DELETE destructive,idempotent
+weave_customfield_list GET readOnly,idempotent
 weave_customfield_update PATCH idempotent
 weave_customfieldgroup_create POST 
 weave_customfieldgroup_delete DELETE destructive,idempotent

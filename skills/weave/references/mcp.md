@@ -31,7 +31,7 @@ Named tools for daily agent work (all others are reachable through `weave_ops` +
 | `weave_card_list` | `card.list` | List the cards of a board: excludes drafts, templates and (unless includeArchived) the archive and trash lists; closed cards are included unless closed=false |
 | `weave_card_get` | `card.get` | Get a card with labels, members and claim; full=true adds tasks, comments, attachments, custom fields, activity |
 | `weave_card_create` | `card.create` | Create a card at the end (or given position) of a list |
-| `weave_card_update` | `card.update` | Update card title, description, due date or completion |
+| `weave_card_update` | `card.update` | Update card title, description, start date, due date or completion |
 | `weave_card_move` | `card.move` | Move/reorder a card between lists or boards (applies list-type rules); on a card that is on several boards it moves one board's placement (boardId) |
 | `weave_card_place` | `card.place` | Place a card on another board too (the same card, not a copy): it appears in a column of that board and keeps its place on its other boards. Needs edit access to the card and to that board |
 | `weave_comment_list` | `comment.list` | List a card's comments, newest first |

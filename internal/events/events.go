@@ -41,6 +41,7 @@ type CardSnap struct {
 	Position             *float64 `json:"position"`
 	Labels               []Ref    `json:"labels"`
 	Members              []Ref    `json:"members"`
+	StartDate            *string  `json:"startDate,omitempty"`
 	DueDate              *string  `json:"dueDate"`
 	IsClosed             bool     `json:"isClosed"`
 	ClaimedBy            *string  `json:"claimedBy"`

@@ -255,10 +255,18 @@ func mergeCustomFields(ctx context.Context, tx *sql.Tx, boardID string, ib impBo
 		return err
 	}
 	taken := map[string]bool{}
+	takenStandalone := map[string]bool{}
 	for _, g := range have {
-		if g.Card == "" {
-			taken[labelKey(g.Name)] = true
+		if g.Card != "" {
+			continue
 		}
+		if strings.TrimSpace(g.Name) == "" {
+			for _, f := range g.Fields {
+				takenStandalone[labelKey(f.Name)] = true
+			}
+			continue
+		}
+		taken[labelKey(g.Name)] = true
 	}
 	var add []FieldGroupDoc
 	for _, g := range ib.FieldGroups {
@@ -269,6 +277,19 @@ func mergeCustomFields(ctx context.Context, tx *sql.Tx, boardID string, ib impBo
 			continue
 		}
 		if strings.TrimSpace(g.Name) == "" {
+			var keep []FieldDoc
+			for _, f := range g.Fields {
+				k := labelKey(f.Name)
+				if k == "" || takenStandalone[k] {
+					continue
+				}
+				takenStandalone[k] = true
+				keep = append(keep, f)
+			}
+			if len(keep) > 0 {
+				out.FieldGroupsAdded = append(out.FieldGroupsAdded, "Standalone fields")
+				add = append(add, FieldGroupDoc{ID: g.ID, Name: "", Fields: keep})
+			}
 			continue
 		}
 		if taken[labelKey(g.Name)] {

@@ -859,11 +859,11 @@ func cmdCardDone(a *App, args []string) int {
 // ---- card create ----
 
 var cardCreateFlags = []FlagSpec{{Name: "list", Aliases: []string{"list-id"}}, {Name: "name"}, {Name: "desc", Aliases: []string{"description"}},
-	{Name: "label", Aliases: []string{"labels", "label-id", "label-ids"}, Multi: true}, {Name: "assign", Aliases: []string{"assignee", "member"}, Multi: true}, {Name: "due"},
+	{Name: "label", Aliases: []string{"labels", "label-id", "label-ids"}, Multi: true}, {Name: "assign", Aliases: []string{"assignee", "member"}, Multi: true}, {Name: "start"}, {Name: "due"},
 	{Name: "position"}, {Name: "from-stdin", Bool: true}, {Name: "claim", Bool: true}}
 
 type cardSpec struct {
-	Name, Desc, List, Due string
+	Name, Desc, List, Start, Due string
 	Labels, Assign        []string
 	Position              any
 }
@@ -900,7 +900,7 @@ func cmdCardCreate(a *App, args []string) int {
 	if err != nil {
 		return a.fail(err)
 	}
-	base := cardSpec{Name: p.Str("name"), List: p.Str("list"), Due: p.Str("due"),
+	base := cardSpec{Name: p.Str("name"), List: p.Str("list"), Start: p.Str("start"), Due: p.Str("due"),
 		Labels: labels, Assign: splitMulti(p.All("assign"))}
 	if d := p.Str("desc"); d != "" {
 		if base.Desc, err = a.readValueMaybe(d); err != nil {
@@ -930,6 +930,7 @@ func cmdCardCreate(a *App, args []string) int {
 				Desc      string   `json:"description"`
 				Desc2     string   `json:"desc"`
 				List      string   `json:"list"`
+				Start     string   `json:"startDate"`
 				Due       string   `json:"dueDate"`
 				Label     string   `json:"label"`
 				Labels    []string `json:"labels"`
@@ -956,6 +957,9 @@ func cmdCardCreate(a *App, args []string) int {
 			}
 			if in.List != "" {
 				s.List = in.List
+			}
+			if in.Start != "" {
+				s.Start = in.Start
 			}
 			if in.Due != "" {
 				s.Due = in.Due
@@ -1055,6 +1059,9 @@ func (a *App) createCard(ctx context.Context, boardID string, s cardSpec, claim 
 	params := Params{"listId": lid, "name": s.Name}
 	if s.Desc != "" {
 		params["description"] = s.Desc
+	}
+	if s.Start != "" {
+		params["startDate"] = s.Start
 	}
 	if s.Due != "" {
 		params["dueDate"] = s.Due

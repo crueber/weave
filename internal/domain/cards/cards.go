@@ -25,6 +25,7 @@ type Card struct {
 	Position          *float64 `json:"position"`
 	Name              string   `json:"name"`
 	Description       *string  `json:"description"`
+	StartDate         *string  `json:"startDate"`
 	DueDate           *string  `json:"dueDate"`
 	IsDueCompleted    *bool    `json:"isDueCompleted"`
 	CommentsTotal     int      `json:"commentsTotal"`
@@ -80,7 +81,7 @@ type Placement struct {
 
 // cardCols reads a card with the board, column, position, previous column and column-changed time of ONE placement
 // (alias p, joined by loadCardOn); every other column is the card's own (alias c).
-const cardCols = `c.id,p.board_id,p.list_id,c.creator_user_id,p.prev_list_id,c.cover_attachment_id,p.position,c.name,c.description,c.due_date,c.is_due_completed,
+const cardCols = `c.id,p.board_id,p.list_id,c.creator_user_id,p.prev_list_id,c.cover_attachment_id,p.position,c.name,c.description,c.start_date,c.due_date,c.is_due_completed,
 c.comments_total,c.is_closed,c.closed_at,c.is_draft,c.is_template,c.lat,c.lng,c.location_name,c.recurrence,c.share_token,p.list_changed_at,c.created_at,c.updated_at,c.template_project_id,c.claimed_by,c.claimed_until,c.claim_note`
 
 type querier interface {
@@ -103,7 +104,7 @@ func loadCardOn(e *ops.Env, q querier, id, boardID string) (Card, error) {
 	var c Card
 	err := q.QueryRowContext(e.Ctx, `SELECT `+cardCols+` FROM cards c JOIN card_placements p ON p.card_id=c.id AND (p.board_id=?2 OR (?2='' AND p.is_home=1))
 		WHERE c.id=?1`, id, boardID).Scan(&c.ID, &c.BoardID, &c.ListID, &c.CreatorUserID,
-		&c.PrevListID, &c.CoverAttachmentID, &c.Position, &c.Name, &c.Description, &c.DueDate, &c.IsDueCompleted, &c.CommentsTotal,
+		&c.PrevListID, &c.CoverAttachmentID, &c.Position, &c.Name, &c.Description, &c.StartDate, &c.DueDate, &c.IsDueCompleted, &c.CommentsTotal,
 		&c.IsClosed, &c.ClosedAt, &c.IsDraft, &c.IsTemplate, &c.Lat, &c.Lng, &c.LocationName, &c.Recurrence, &c.ShareToken, &c.ListChangedAt,
 		&c.CreatedAt, &c.UpdatedAt, &c.TemplateProjectID, &c.ClaimedBy, &c.ClaimedUntil, &c.ClaimNote)
 	if err == sql.ErrNoRows {
@@ -178,7 +179,7 @@ func loadCardsOn(e *ops.Env, q querier, boardID string, ids []string) ([]Card, e
 			var c Card
 			var byName sql.NullString
 			if err := rows.Scan(&c.ID, &c.BoardID, &c.ListID, &c.CreatorUserID,
-				&c.PrevListID, &c.CoverAttachmentID, &c.Position, &c.Name, &c.Description, &c.DueDate, &c.IsDueCompleted, &c.CommentsTotal,
+				&c.PrevListID, &c.CoverAttachmentID, &c.Position, &c.Name, &c.Description, &c.StartDate, &c.DueDate, &c.IsDueCompleted, &c.CommentsTotal,
 				&c.IsClosed, &c.ClosedAt, &c.IsDraft, &c.IsTemplate, &c.Lat, &c.Lng, &c.LocationName, &c.Recurrence, &c.ShareToken, &c.ListChangedAt,
 				&c.CreatedAt, &c.UpdatedAt, &c.TemplateProjectID, &c.ClaimedBy, &c.ClaimedUntil, &c.ClaimNote, &byName); err != nil {
 				rows.Close()
@@ -380,6 +381,47 @@ func normTime(s string) (string, error) {
 		return "", err
 	}
 	return t.Format(time.RFC3339), nil
+}
+
+// normStartTime keeps bare YYYY-MM-DD values as floating calendar dates so midnight-UTC timestamps
+// never shift across viewer timezones in localDayOf; timestamped inputs normalize to RFC3339 UTC.
+func normStartTime(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if len(s) == 10 {
+		if _, err := time.Parse("2006-01-02", s); err == nil {
+			return s, nil
+		}
+	}
+	return normTime(s)
+}
+
+func validateStartBeforeDue(startDate, dueDate *string) error {
+	if startDate == nil || dueDate == nil {
+		return nil
+	}
+	s := strings.TrimSpace(*startDate)
+	d := strings.TrimSpace(*dueDate)
+	if s == "" || d == "" {
+		return nil
+	}
+	st, err := parseTime(s)
+	if err != nil {
+		return err
+	}
+	dt, err := parseTime(d)
+	if err != nil {
+		return err
+	}
+	if len(s) == 10 {
+		if s > dt.UTC().Format("2006-01-02") {
+			return ops.Invalid("startDate must be on or before dueDate")
+		}
+		return nil
+	}
+	if st.After(dt) {
+		return ops.Invalid("startDate must be on or before dueDate")
+	}
+	return nil
 }
 
 // ---- positions

@@ -235,6 +235,7 @@ type ListOpt struct {
 	BoardName string `json:"boardName"`
 	Name      string `json:"name"`
 	Type      string `json:"type"`
+	Color     string `json:"color,omitempty"`
 }
 type UserOpt struct {
 	ID       string `json:"id"`
@@ -264,6 +265,7 @@ type Options struct {
 	BoardName   string          `json:"boardName"`
 	ListName    string          `json:"listName"`
 	ListType    string          `json:"listType"`
+	ListColor   string          `json:"listColor,omitempty"`
 	ProjectID   string          `json:"projectId"`
 	ProjectName string          `json:"projectName"`
 	Lists       []ListOpt       `json:"lists"`
@@ -301,8 +303,8 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 	cc := authz.Card(e, in.ID) // the same predicates as the card ops (worker rule included)
 	o := Options{CanEdit: cc.CanEdit, CanEditHere: cc.CanEdit && a.EditableOn(boardID), CanComment: cc.CanComment, Lists: []ListOpt{}, Members: []UserOpt{}, Labels: []LabelOpt{}, LabelGroups: []LabelGroupOpt{}}
 	var listID string
-	_ = e.DB.QueryRowContext(e.Ctx, `SELECT b.name,b.project_id,COALESCE(p.name,''),COALESCE(l.name,l.type),l.type,l.id FROM card_placements c JOIN boards b ON b.id=c.board_id JOIN lists l ON l.id=c.list_id LEFT JOIN projects p ON p.id=b.project_id WHERE c.card_id=? AND c.board_id=?`, in.ID, boardID).
-		Scan(&o.BoardName, &o.ProjectID, &o.ProjectName, &o.ListName, &o.ListType, &listID)
+	_ = e.DB.QueryRowContext(e.Ctx, `SELECT b.name,b.project_id,COALESCE(p.name,''),COALESCE(l.name,l.type),l.type,COALESCE(l.color,''),l.id FROM card_placements c JOIN boards b ON b.id=c.board_id JOIN lists l ON l.id=c.list_id LEFT JOIN projects p ON p.id=b.project_id WHERE c.card_id=? AND c.board_id=?`, in.ID, boardID).
+		Scan(&o.BoardName, &o.ProjectID, &o.ProjectName, &o.ListName, &o.ListType, &o.ListColor, &listID)
 	if e.User != nil {
 		var muted *bool
 		var list, board bool
@@ -365,13 +367,13 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 		}
 		return o, err
 	}
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT l.id,b.id,b.name,COALESCE(l.name,l.type),l.type FROM lists l JOIN boards b ON b.id=l.board_id
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT l.id,b.id,b.name,COALESCE(l.name,l.type),l.type,COALESCE(l.color,'') FROM lists l JOIN boards b ON b.id=l.board_id
 		WHERE b.project_id=? AND l.type IN ('active','closed') AND b.is_template=0 ORDER BY (b.id=?) DESC, b.position, l.position`, o.ProjectID, boardID)
 	if err == nil {
 		seen := map[string]bool{}
 		for rows.Next() {
 			var l ListOpt
-			_ = rows.Scan(&l.ID, &l.BoardID, &l.BoardName, &l.Name, &l.Type)
+			_ = rows.Scan(&l.ID, &l.BoardID, &l.BoardName, &l.Name, &l.Type, &l.Color)
 			if _, ok := seen[l.BoardID]; !ok {
 				_, placed := a.Boards[l.BoardID]
 				seen[l.BoardID] = (l.BoardID == boardID || !placed) && authz.BoardLevel(e, l.BoardID) >= authz.Edit

@@ -27,3 +27,114 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync);
   else sync();
 })();
+
+// Inline task rename: the checklist name is a button (data-task-edit); a click swaps it for an input in the same box,
+// Enter/blur saves it with a name-only task.update (POST /ui/tasks/{id}, the op's pointer fields keep assignee, link
+// and completion), Esc cancels. htmx re-renders #x-tasks (the section's own target/swap) so the list state stays right.
+(function () {
+  if (window.__xTaskEdit) return;
+  window.__xTaskEdit = true;
+
+  var active = null;   // {input, btn} of the one open editor
+  var saving = null;   // {id, btn} of the save in flight: the swap replaces it, a failure shows it again
+
+  function toast(msg) {
+    var W = window.Weave;
+    if (W && W.toast) W.toast(msg, { error: true });
+  }
+  function sheetBoard() {
+    var cm = document.getElementById('card-modal');
+    return cm && cm.dataset.board ? cm.dataset.board : '';
+  }
+  function editor(id) {
+    return document.querySelector('[data-task-edit="' + id + '"]');
+  }
+
+  function finish(input, save) {
+    if (!active || active.input !== input || input.dataset.done) return;
+    input.dataset.done = '1';
+    var btn = active.btn, li = active.li, id = btn.dataset.taskEdit, old = btn.textContent;
+    active = null;
+    var name = input.value.trim();
+    input.remove();
+    if (!save || !name || name === old || !window.htmx) {
+      btn.hidden = false;
+      if (li && li.isConnected) li.draggable = true;
+      btn.focus({ preventScroll: true });
+      return;
+    }
+    var values = { name: name };
+    var board = sheetBoard();
+    if (board) values.board = board;
+    saving = { id: id, btn: btn, li: li };
+    htmx.ajax('POST', '/ui/tasks/' + encodeURIComponent(id), {
+      source: document.getElementById('x-tasks'),
+      target: '#x-tasks',
+      swap: 'outerHTML',
+      values: values
+    });
+  }
+
+  function start(btn) {
+    var id = btn.dataset.taskEdit;
+    if (!id || btn.hidden) return;
+    if (active && active.input.isConnected) active.input.blur();   // one editor at a time: commit the other
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'x-grow x-ttext x-ttext-input';
+    input.value = btn.textContent;
+    input.maxLength = 255;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Task name');
+    btn.hidden = true;
+    btn.after(input);
+    // the row is draggable (sortable): suspend that while editing so a mouse drag selects text instead of moving the row
+    var li = btn.closest('.x-task');
+    if (li) li.draggable = false;
+    active = { input: input, btn: btn, li: li };
+    input.focus();
+    input.select();
+    input.addEventListener('blur', function () { finish(input, true); });
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('[data-task-edit]');
+    if (!btn || btn.hidden || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    // the name click only starts the edit: never the card, another menu or the row's drag handle
+    e.preventDefault();
+    e.stopPropagation();
+    start(btn);
+  });
+
+  // Enter saves, Esc restores. Captured on window so the sheet's Esc layer (cards_ui.js, document capture) and the
+  // modal dialog's own Esc-close never see it: Esc must cancel the edit, not the card sheet.
+  window.addEventListener('keydown', function (e) {
+    if (!active || e.target !== active.input || e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(active.input, true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(active.input, false); }
+  }, true);
+
+  // focus the re-rendered name after a successful save (the section swap replaces the input's row)
+  document.addEventListener('htmx:afterSettle', function () {
+    if (!saving) return;
+    var b = editor(saving.id);
+    if (!b || b.hidden) return;
+    saving = null;
+    b.focus({ preventScroll: true });
+  });
+
+  // a failed save leaves the row as it was: show the old name again (and say so) instead of a lost edit
+  document.addEventListener('htmx:responseError', failed);
+  document.addEventListener('htmx:sendError', failed);
+  function failed() {
+    if (!saving) return;
+    var b = saving.btn, li = saving.li;
+    saving = null;
+    if (b.isConnected) {
+      b.hidden = false;
+      if (li && li.isConnected) li.draggable = true;
+      b.focus({ preventScroll: true });
+    }
+    toast('Could not rename the task');
+  }
+})();

@@ -74,9 +74,13 @@ dialog#modal::backdrop{background:var(--overlay)}
 .cm-crumb>a{color:var(--muted);text-decoration:none;overflow:hidden;text-overflow:ellipsis;max-width:12rem}
 .cm-crumb>a:hover{color:var(--fg);text-decoration:underline}
 .cm-sep{color:var(--border-strong)}
-.cm-list>summary,.cm-list-ro{display:inline-flex;align-items:center;gap:.35rem;padding:.15rem .5rem;border-radius:var(--radius-sm);color:var(--fg);font-weight:600;cursor:pointer;list-style:none}
+.cm-list>summary,.cm-list-ro,.cm-list-btn{display:inline-flex;align-items:center;gap:.35rem;padding:.15rem .5rem;border-radius:var(--radius-sm);color:var(--fg);font-weight:600;cursor:pointer;list-style:none}
 .cm-list-ro{cursor:default;padding-left:0}
 .cm-list>summary:hover{background:var(--surface-3)}
+.cm-list-btn{min-width:0;max-width:14rem;border:0;background:none;font:inherit;font-weight:600;box-shadow:none}
+.cm-list-btn>span:not(.cm-col-dot){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm-list-btn:hover,.cm-list-btn:focus-visible{background:var(--surface-3);color:var(--fg)}
+.cm-col-dot{width:.55rem;height:.55rem;border-radius:var(--radius-pill);background:var(--list-color,var(--border-strong));flex:none}
 .cm-chev,.x-chev{display:inline-block;width:.45rem;height:.45rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translate(-1px,-1px);flex:none;opacity:.7}
 .cm-saved{order:0}
 .cm-top summary::-webkit-details-marker{display:none}
@@ -90,6 +94,7 @@ dialog#modal::backdrop{background:var(--overlay)}
 .cm-title .cards-title-input:focus{border-color:var(--accent);background:var(--surface)}
 .cm-title h2{margin:0;font:700 1.75rem/1.25 var(--font-display)}
 .cm-chips{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center;margin-top:var(--space-2)}
+.cm-start-chip{display:inline-flex;align-items:center;gap:.3rem;padding:0 .6rem;height:1.75rem;border-radius:var(--radius-pill);border:1px solid var(--border);background:var(--surface-2);color:var(--fg);font-weight:600;font-size:var(--text-sm)}
 .cm-due-chip{display:inline-flex;align-items:center;gap:.3rem;padding:0 .6rem 0 .3rem;height:1.75rem;border-radius:var(--radius-pill)}
 .cm-chipbtn{border:0;background:none;color:inherit;font:inherit;font-weight:600;padding:0;cursor:pointer;box-shadow:none}
 .cm-chipbtn:hover{background:none;text-decoration:underline}
@@ -116,7 +121,13 @@ button.cm-lab{cursor:pointer}
 .cm-prop-wide{grid-template-columns:1fr}
 .cm-pl{padding-left:.5rem;font-size:var(--text-sm);font-weight:600;color:var(--muted)}
 .cm-pv{min-width:0}
-.cm-ro{display:flex;align-items:center;min-height:2rem;padding:0 .5rem;gap:.4rem}
+.cm-ro,.cm-val-ro{display:flex;align-items:center;min-height:2rem;padding:0 .5rem;gap:.4rem;color:var(--fg);min-width:0}
+.cm-colrow{display:flex;align-items:center;gap:.2rem}
+.cm-colrow .cm-val .cm-chev{margin-left:auto}
+.cm-step-grp{display:inline-flex;align-items:center;gap:.15rem;flex:none}
+.cm-step{display:grid;place-items:center;width:1.65rem;height:2rem;padding:0;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--fg-2);font-size:1.15rem;line-height:1;cursor:pointer;box-shadow:none}
+.cm-step:hover:not(:disabled){background:var(--surface-3);color:var(--fg)}
+.cm-step:disabled{opacity:.35;cursor:default}
 .cm-val{display:flex;align-items:center;gap:.4rem;min-height:2rem;padding:.15rem .5rem;border-radius:var(--radius-sm);cursor:pointer;list-style:none;color:var(--fg);min-width:0}
 .cm-val:hover,.cards-pop[open]>.cm-val{background:var(--surface-3)}
 .cm-vtext{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-md)}
@@ -143,8 +154,18 @@ button.cm-lab{cursor:pointer}
 .cm-w4{width:4.5rem!important}.cm-w5{width:5.5rem!important}
 .cm-pop-h{padding:.25rem .5rem 0;font-size:var(--text-xs);font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .cm-opt,.cm-mi{display:flex;align-items:center;gap:.5rem;width:100%;padding:.4rem .5rem;border:0;border-radius:var(--radius-sm);background:none;color:var(--fg);font:inherit;font-size:var(--text-md);text-align:left;text-decoration:none;box-shadow:none;cursor:pointer;white-space:normal}
-.cm-opt:hover,.cm-mi:hover{background:var(--surface-3);color:var(--fg)}
+.cm-opt:hover,.cm-opt:focus-visible,.cm-mi:hover{background:var(--surface-3);color:var(--fg)}
 .cm-opt.is-on{font-weight:600}
+.cm-opt-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.cm-opt-closed{flex:none;margin-left:auto;padding:0 .4rem;border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--surface-2);color:var(--muted);font-size:var(--text-xs);font-weight:600;line-height:1.5}
+.cm-other-boards{margin-top:.25rem;padding-top:.25rem;border-top:1px solid var(--border)}
+.cm-other-boards>summary{display:flex;align-items:center;justify-content:space-between;padding:.35rem .5rem;border-radius:var(--radius-sm);cursor:pointer;list-style:none}
+.cm-other-boards>summary::-webkit-details-marker{display:none}
+.cm-other-boards>summary:hover{background:var(--surface-3);color:var(--fg)}
+.cm-other-boards>summary::after{content:"";width:.4rem;height:.4rem;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);opacity:.7;transition:transform var(--dur-fast) var(--ease)}
+.cm-other-boards[open]>summary::after{transform:rotate(45deg)}
+.cm-pop-group{display:flex;flex-direction:column;gap:1px}
+.cm-pop-group+.cm-pop-group{margin-top:.25rem}
 .cm-tick{display:inline-block;width:1rem;flex:none;color:var(--accent);font-weight:700}
 .cm-optrow{display:flex;flex-direction:column;gap:.1rem}
 .cm-lg-row{display:flex;align-items:center;gap:.2rem}
@@ -239,7 +260,9 @@ button.cm-lab{cursor:pointer}
   .cm-add-d{display:none}.cm-add-m{display:inline}
   .cm-vtext{max-width:11rem}
   .cm-labs{flex-wrap:nowrap}
-  .cm-ro{border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--surface-2);padding:.25rem .7rem;min-height:2.25rem}
+  .cm-ro,.cm-val-ro{border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--surface-2);padding:.25rem .7rem;min-height:2.25rem;white-space:nowrap}
+  .cm-colrow{gap:.25rem}
+  .cm-step{width:2.1rem;height:2.25rem;border-radius:var(--radius-pill);background:var(--surface-2)}
   .cm-duerow{gap:.3rem}
   .cm .cards-pop[open]>.cards-popbody{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-width:none;max-height:70vh;border-radius:var(--radius-lg) var(--radius-lg) 0 0;border-width:1px 0 0;box-shadow:var(--shadow-3);padding:var(--space-4);z-index:60}
   .cm .cm-list .cards-popbody,.cm .cm-menu .cards-popbody{width:auto}
@@ -296,10 +319,6 @@ a.cards-cal-num:hover{background:var(--surface-3);color:var(--fg)}
 @media(max-width:640px){.cards-cal-head{gap:var(--space-2) var(--space-3)}.pcal-mode a{padding:.22rem .55rem}.cards-cal-cell{padding:2px}.cards-cal-ch{flex-direction:column-reverse;align-items:flex-end;gap:1px}.cards-cal-more{margin-right:0;align-self:stretch;text-align:center;font-size:.54rem;padding:.03rem .06rem;letter-spacing:-.02em;max-width:100%;overflow:hidden;text-overflow:ellipsis}}
 
 /* ---- project-wide unified calendar + completed agenda (no gradients) ---- */
-.pcal-switch{display:inline-flex;align-items:center;gap:2px;padding:2px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-pill);flex:none}
-.pcal-switch a{padding:.22rem .75rem;font-size:var(--text-xs);font-weight:600;text-decoration:none;border-radius:var(--radius-pill);color:var(--fg-2);white-space:nowrap}
-.pcal-switch a:hover{color:var(--fg)}
-.pcal-switch a[aria-current="page"]{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
 .pcal-head{align-items:center}
 .pcal-summary{color:var(--fg-2);font-size:var(--text-sm)}
 .pcal-summary b{color:var(--fg);font-variant-numeric:tabular-nums}
@@ -307,8 +326,11 @@ a.cards-cal-num:hover{background:var(--surface-3);color:var(--fg)}
 .pcal-mode a{padding:.25rem .75rem;font-size:var(--text-xs);font-weight:600;border-radius:var(--radius-pill);text-decoration:none;color:var(--fg-2);white-space:nowrap}
 .pcal-mode a:hover{color:var(--fg)}
 .pcal-mode a[aria-current="page"]{background:var(--surface);color:var(--fg);box-shadow:var(--shadow-1)}
-.cards-cal-head .cal-filter{margin-left:auto}
-.cards-cal-head .cal-filter+.pcal-mode{margin-left:0}
+/* The board filter, card-state, card-status and view pills are one right-aligned group, so they wrap together
+   on narrow headers (state stays next to status instead of being split across lines). */
+.pcal-modes{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;margin-left:auto;min-width:0;max-width:100%}
+.pcal-modes .cal-filter,.pcal-modes .pcal-mode{margin-left:0}
+.pcal-modes .pcal-bfilter{margin:0}
 .pcal-controls{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--space-3);padding:var(--space-3) var(--space-4);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .pcal-range{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-3)}
 .pcal-range label{display:flex;flex-direction:column;gap:.2rem;font-size:var(--text-xs);font-weight:600;color:var(--fg-2)}
@@ -323,6 +345,27 @@ a.cards-cal-num:hover{background:var(--surface-3);color:var(--fg)}
 .pcal-bpill:hover{border-color:var(--border-strong);color:var(--fg)}
 .pcal-bpill.is-on{border-color:var(--bc,var(--accent));background:var(--surface-2);color:var(--fg);box-shadow:inset 0 0 0 1px var(--bc,var(--accent))}
 .pcal-bdot{display:inline-block;width:.5rem;height:.5rem;border-radius:var(--radius-pill);background:var(--bc,var(--accent));flex:none;vertical-align:middle}
+.pcal-bproj{color:var(--muted);font-weight:500;font-size:.94em}
+.pcal-bfilter{position:relative;display:inline-flex;flex:none;margin-bottom:var(--space-3)}
+.pcal-bfilter>summary{display:inline-flex;align-items:center;gap:.45rem;padding:.3rem .7rem;border:1px solid var(--border);border-radius:var(--radius-pill);background:var(--surface);color:var(--fg-2);font-size:var(--text-xs);font-weight:600;cursor:pointer;list-style:none}
+.pcal-bfilter>summary::-webkit-details-marker{display:none}
+.pcal-bfilter[open]>summary{border-color:var(--accent);color:var(--fg)}
+.pcal-bfilter-chev{width:.42rem;height:.42rem;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin-top:-.18rem;flex:none}
+.pcal-bfilter[open] .pcal-bfilter-chev{transform:rotate(-135deg);margin-top:.18rem}
+.pcal-bfilter-pop{position:absolute;z-index:40;top:calc(100% + .35rem);left:0;min-width:17rem;max-width:min(24rem,92vw);max-height:min(24rem,60vh);overflow:auto;display:flex;flex-direction:column;gap:.3rem;padding:.45rem;background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--radius);box-shadow:var(--shadow-2)}
+.pcal-bfilter-all{display:flex;align-items:center;gap:.45rem;margin:0 .1rem .2rem;padding:.4rem .45rem;border-bottom:1px solid var(--border);color:var(--fg-2);font-size:var(--text-xs);font-weight:700;text-decoration:none}
+.pcal-bfilter-all:hover,.pcal-bfilter-all.is-on{color:var(--fg);background:var(--surface-2);border-radius:var(--radius-sm)}
+.pcal-bfilter-list{display:flex;flex-direction:column;gap:.05rem}
+.pcal-bfilter-item{display:flex;align-items:center;gap:.45rem;padding:.35rem .45rem;border-radius:var(--radius-sm);color:var(--fg-2);font-size:var(--text-xs);font-weight:600;cursor:pointer}
+.pcal-bfilter-item:hover{background:var(--surface-2);color:var(--fg)}
+.pcal-bfilter-item .pcal-cnt,.pcal-bfilter-all .pcal-cnt{margin-left:auto;font-variant-numeric:tabular-nums}
+.pcal-bfilter-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcal-bfilter-sub{display:flex;align-items:center;gap:.45rem;margin-top:.15rem;padding:.45rem .45rem 0;border-top:1px solid var(--border);color:var(--fg-2);font-size:var(--text-xs);font-weight:600;cursor:pointer}
+.pcal-bfilter-actions{display:flex;justify-content:flex-end;padding-top:.35rem}
+.pcal-bfilter-actions .btn{font-size:var(--text-xs);padding:.3rem .7rem}
+/* in the calendar header the filter sits just left of the Active/Archived/All pills, and its panel opens leftward */
+.pcal-modes .pcal-bfilter .pcal-bfilter-pop{left:auto;right:0}
+@media(max-width:640px){.pcal-modes .pcal-bfilter .pcal-bfilter-pop{left:0;right:auto}}
 .pcal-cnt{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:700;font-size:var(--text-xs)}
 .pcal-chip{border-left-color:var(--bc,var(--accent))}
 .pcal-chip.is-closed{border-left-color:var(--success)}

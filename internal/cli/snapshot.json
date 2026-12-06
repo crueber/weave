@@ -2106,6 +2106,13 @@
     "required": false
    },
    {
+    "name": "startDate",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Start date (YYYY-MM-DD, YYYY-MM-DDTHH:MM, or RFC3339)"
+   },
+   {
     "name": "dueDate",
     "in": "body",
     "type": "string",
@@ -3254,6 +3261,30 @@
   ]
  },
  {
+  "name": "card.start.set",
+  "tag": "card",
+  "summary": "Set or clear the start date",
+  "method": "PUT",
+  "path": "/cards/{id}/start",
+  "auth": "user",
+  "ui": "POST /ui/cards/{id}/start",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "startDate",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "empty clears the start date"
+   }
+  ]
+ },
+ {
   "name": "card.subscribe",
   "tag": "card",
   "summary": "Watch a card: get notified when it is moved, closed or re-opened, commented on or its due date changes (also clears a mute)",
@@ -3359,7 +3390,7 @@
  {
   "name": "card.update",
   "tag": "card",
-  "summary": "Update card title, description, due date or completion",
+  "summary": "Update card title, description, start date, due date or completion",
   "method": "PATCH",
   "path": "/cards/{id}",
   "auth": "user",
@@ -3383,6 +3414,13 @@
     "type": "string",
     "required": false,
     "desc": "markdown-lite; empty string clears"
+   },
+   {
+    "name": "startDate",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Start date; empty string clears"
    },
    {
     "name": "dueDate",
@@ -4025,18 +4063,25 @@
  {
   "name": "customfield.create",
   "tag": "customfield",
-  "summary": "Add a field to a custom-field group or a project base group",
+  "summary": "Add a standalone field to a board, a group, or a project base group",
   "method": "POST",
   "path": "/custom-fields",
   "auth": "user",
   "ui": "POST /ui/custom-fields",
   "fields": [
    {
+    "name": "boardId",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Add a standalone field to this board"
+   },
+   {
     "name": "groupId",
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "Add the field to this group"
+    "desc": "or add the field to this group"
    },
    {
     "name": "baseGroupId",
@@ -4091,9 +4136,26 @@
   ]
  },
  {
+  "name": "customfield.list",
+  "tag": "customfield",
+  "summary": "List a board's custom-field groups and standalone custom fields",
+  "method": "GET",
+  "path": "/boards/{boardId}/custom-fields",
+  "auth": "user",
+  "ui": "GET /ui/boards/{boardId}/custom-fields",
+  "fields": [
+   {
+    "name": "boardId",
+    "in": "path",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ {
   "name": "customfield.update",
   "tag": "customfield",
-  "summary": "Edit a custom field (name, type, options, front-of-card, position)",
+  "summary": "Edit a custom field (name, type, options, group, front-of-card, position)",
   "method": "PATCH",
   "path": "/custom-fields/{id}",
   "auth": "user",
@@ -4104,6 +4166,13 @@
     "in": "path",
     "type": "string",
     "required": true
+   },
+   {
+    "name": "groupId",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Move field to a group on the same board, or empty string for standalone"
    },
    {
     "name": "name",
@@ -4153,7 +4222,7 @@
  {
   "name": "customfieldgroup.create",
   "tag": "customfieldgroup",
-  "summary": "Create a custom-field group for a board (all cards) or a single card",
+  "summary": "Create a custom-field group for a board",
   "method": "POST",
   "path": "/custom-field-groups",
   "auth": "user",
@@ -4164,14 +4233,14 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "Create a board-wide group (applies to every card of the board)"
+    "desc": "Board id for the custom-field group"
    },
    {
     "name": "cardId",
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "Create a group for this card only"
+    "desc": "Deprecated: custom field groups belong to a board, not a card"
    },
    {
     "name": "baseGroupId",
@@ -4199,7 +4268,7 @@
  {
   "name": "customfieldgroup.delete",
   "tag": "customfieldgroup",
-  "summary": "Delete a custom-field group with its fields and values",
+  "summary": "Delete a custom-field group (non-repeatable fields become standalone board fields)",
   "method": "DELETE",
   "path": "/custom-field-groups/{id}",
   "auth": "user",
@@ -4216,7 +4285,7 @@
  {
   "name": "customfieldgroup.list",
   "tag": "customfieldgroup",
-  "summary": "Custom-field groups applying to a card (board-wide + card-level) with fields, rows and values",
+  "summary": "Custom-field groups and standalone fields applying to a card on a board, with rows and values",
   "method": "GET",
   "path": "/cards/{cardId}/custom-field-groups",
   "auth": "public",
@@ -4379,7 +4448,8 @@
     "name": "groupId",
     "in": "body",
     "type": "string",
-    "required": true
+    "required": false,
+    "desc": "Group id (empty for standalone board fields)"
    },
    {
     "name": "fieldId",
@@ -4414,7 +4484,8 @@
     "name": "groupId",
     "in": "body",
     "type": "string",
-    "required": true
+    "required": false,
+    "desc": "Group id (empty for standalone board fields)"
    },
    {
     "name": "fieldId",
@@ -5428,7 +5499,7 @@
  {
   "name": "list.sort",
   "tag": "list",
-  "summary": "Sort a list's cards by name, due date or creation time",
+  "summary": "Sort a list's cards by name, start date, due date or creation time",
   "method": "POST",
   "path": "/lists/{id}/sort",
   "auth": "user",
@@ -5445,7 +5516,7 @@
     "in": "body",
     "type": "string",
     "required": true,
-    "desc": "name | dueDate | createdAt"
+    "desc": "name | startDate | dueDate | createdAt"
    },
    {
     "name": "order",
@@ -5892,6 +5963,13 @@
     "type": "string",
     "required": false,
     "desc": "which cards to include: active (default), archived, or all"
+   },
+   {
+    "name": "includeSubprojects",
+    "in": "query",
+    "type": "bool",
+    "required": false,
+    "desc": "include boards from all sub-projects (every descendant project the caller can view)"
    }
   ]
  },
@@ -6007,7 +6085,7 @@
  {
   "name": "project.calendar",
   "tag": "project",
-  "summary": "Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date; active by default, or archived/all via show)",
+  "summary": "Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date; active by default, or archived/all via show; card state open by default, or closed/all via state)",
   "method": "GET",
   "path": "/projects/{projectId}/calendar",
   "auth": "user",
@@ -6040,6 +6118,20 @@
     "type": "string",
     "required": false,
     "desc": "which cards to include: active (default), archived, or all"
+   },
+   {
+    "name": "state",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "which cards: open (default), closed, or all"
+   },
+   {
+    "name": "includeSubprojects",
+    "in": "query",
+    "type": "bool",
+    "required": false,
+    "desc": "include boards from all sub-projects (every descendant project the caller can view)"
    }
   ]
  },

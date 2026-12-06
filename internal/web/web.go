@@ -74,7 +74,7 @@ func Mount(mux *http.ServeMux, mkEnv func(*http.Request) *ops.Env) {
 				if r.Header.Get("HX-Request") != "" {
 					w.Header().Set("HX-Redirect", loginURL(r))
 				} else {
-					http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+					http.Redirect(w, r, redirectLoginURL(r), http.StatusSeeOther)
 				}
 				return
 			}
@@ -83,6 +83,15 @@ func Mount(mux *http.ServeMux, mkEnv func(*http.Request) *ops.Env) {
 			}
 		})
 	}
+}
+
+// redirectLoginURL attaches ?next= only for GET page navigations so non-page endpoints
+// (such as beacon/fragment POSTs) never become a post-login redirect destination.
+func redirectLoginURL(r *http.Request) string {
+	if r.Method == http.MethodGet && pageNavigation(r.URL.Path) {
+		return "/login?next=" + url.QueryEscape(r.URL.RequestURI())
+	}
+	return "/login"
 }
 
 // loginURL is /login carrying the page the user was on (htmx sends it as HX-Current-URL), so a
@@ -120,7 +129,7 @@ func (c *Ctx) Fail(err error) {
 	if status == 401 {
 		// expired session: send the browser back through the identity provider, which owns the real lifetime
 		if c.R.Header.Get("HX-Request") == "" {
-			http.Redirect(c.W, c.R, "/login?next="+url.QueryEscape(c.R.URL.RequestURI()), http.StatusSeeOther)
+			http.Redirect(c.W, c.R, redirectLoginURL(c.R), http.StatusSeeOther)
 		} else {
 			c.W.Header().Set("HX-Redirect", loginURL(c.R))
 			c.W.WriteHeader(status)

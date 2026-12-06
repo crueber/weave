@@ -227,11 +227,12 @@ type TemplatePreviewLabel struct {
 	Group   string `json:"group,omitempty"`
 }
 type TemplatePreviewCard struct {
-	Name          string   `json:"name"`
-	Column        string   `json:"column"`
-	Labels        []string `json:"labels,omitempty"`
-	Tasks         int      `json:"tasks,omitempty"`
-	DueOffsetDays *int     `json:"dueOffsetDays,omitempty"`
+	Name            string   `json:"name"`
+	Column          string   `json:"column"`
+	Labels          []string `json:"labels,omitempty"`
+	Tasks           int      `json:"tasks,omitempty"`
+	StartOffsetDays *int     `json:"startOffsetDays,omitempty"`
+	DueOffsetDays   *int     `json:"dueOffsetDays,omitempty"`
 }
 type TemplatePreviewFields struct {
 	Name   string   `json:"name"`
@@ -402,7 +403,18 @@ func publishedTpl(e *ops.Env, id string, withDesc, includeCards bool) (tpl, erro
 			continue
 		}
 		c.MemberEmails, c.Comments, c.DueDone, c.Closed = nil, nil, false, false // closed columns still close their cards
-		// Relative due dates: days between the card's due date and the moment the template was published.
+		// Relative start & due dates: days between the card's date and the moment the template was published.
+		if c.Start != "" && !anchor.IsZero() {
+			if t, ok := parseTime(c.Start); ok {
+				a := anchor
+				if len(strings.TrimSpace(c.Start)) == 10 {
+					a = anchor.UTC().Truncate(24 * time.Hour)
+				}
+				d := int(math.Round(t.Sub(a).Hours() / 24))
+				c.StartOffsetDays = &d
+			}
+		}
+		c.Start = ""
 		if t, err := time.Parse(time.RFC3339, c.Due); err == nil && !anchor.IsZero() {
 			d := int(math.Round(t.Sub(anchor).Hours() / 24))
 			c.DueOffsetDays = &d
@@ -626,7 +638,7 @@ func templateGet(e *ops.Env, in TemplateGetIn) (TemplatePreview, error) {
 		listName[l.Key] = l.Name
 	}
 	for _, c := range t.ib.Cards {
-		pc := TemplatePreviewCard{Name: c.Name, Column: listName[c.ListKey], DueOffsetDays: c.DueOffsetDays}
+		pc := TemplatePreviewCard{Name: c.Name, Column: listName[c.ListKey], StartOffsetDays: c.StartOffsetDays, DueOffsetDays: c.DueOffsetDays}
 		for _, k := range c.LabelKeys {
 			if n := labelName[k]; n != "" {
 				pc.Labels = append(pc.Labels, n)

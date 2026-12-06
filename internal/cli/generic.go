@@ -77,7 +77,7 @@ func fieldSpecs(o *Op) []FlagSpec {
 
 // fieldAliases are the short flag names the workflow shortcuts use (card create --desc/--due), accepted
 // by every op that has the long field so create and update read the same: card update --desc @notes.md.
-var fieldAliases = map[string][]string{"description": {"desc"}, "dueDate": {"due"}}
+var fieldAliases = map[string][]string{"description": {"desc"}, "startDate": {"start"}, "dueDate": {"due"}}
 
 func (a *App) cmdOp(o *Op, args []string) int {
 	p, err := a.parse(args, fieldSpecs(o))

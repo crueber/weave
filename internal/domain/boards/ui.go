@@ -780,7 +780,7 @@ func loadSettings(c *web.Ctx, boardID, section string) (*SettingsData, error) {
 // settingsSections is the board settings navigation: a section is listed iff the caller can use it (the panels are
 // rendered under the same conditions in boards_settings.html), so nobody lands on an empty "only owners can..." page.
 func settingsSections(caps authz.BoardCaps) []SettingsSection {
-	out := []SettingsSection{{"general", "General"}, {"members", "Members & access"}, {"labels", "Labels"}, {"views", "Views & cards"}, {"filters", "Filters"}}
+	out := []SettingsSection{{"general", "General"}, {"members", "Members & access"}, {"labels", "Labels"}, {"fields", "Custom fields"}, {"views", "Views & cards"}, {"filters", "Filters"}}
 	if caps.CanShare {
 		out = append(out, SettingsSection{"sharing", "Sharing & public link"})
 	}

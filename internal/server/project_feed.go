@@ -1218,6 +1218,14 @@ func describeCardChanges(changed []string, card *events.CardSnap) string {
 				return "closed"
 			}
 			return "re-opened"
+		case "startDate":
+			if card != nil && card.StartDate != nil && *card.StartDate != "" {
+				if lbl := formatShortDate(*card.StartDate); lbl != "" {
+					return "start date set (" + lbl + ")"
+				}
+				return "start date set"
+			}
+			return "start date cleared"
 		case "dueDate":
 			if card != nil && card.DueDate != nil && *card.DueDate != "" {
 				if lbl := formatShortDate(*card.DueDate); lbl != "" {
@@ -1245,6 +1253,8 @@ func describeCardChanges(changed []string, card *events.CardSnap) string {
 			} else {
 				parts = append(parts, "re-opened")
 			}
+		case "startDate":
+			parts = append(parts, "start date")
 		case "dueDate":
 			parts = append(parts, "due date")
 		case "description":

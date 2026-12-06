@@ -36,12 +36,14 @@
   {{range $t := $l.Tasks}}{{if or (not $t.IsCompleted) (not $l.HideCompletedTasks)}}
     <li class="x-task{{if $t.IsCompleted}} done{{end}}" data-id="{{$t.ID}}"{{if $d.CanEdit}} draggable="true"{{end}}>
       <input type="checkbox" aria-label="Completed: {{$t.Name}}"{{if $t.IsCompleted}} checked{{end}}{{if not $d.CanEdit}} disabled{{else}} hx-post="/ui/tasks/{{$t.ID}}" hx-trigger="change" data-bool-param="isCompleted"{{end}}>
-      <span class="x-grow x-ttext">{{$t.Name}}</span>
+      {{/* The name edits in place (extras_card.js, data-task-edit): a click swaps it for an input, Enter/blur saves it with
+           a name-only task.update, Esc cancels. Read-only viewers get the plain span. */}}
+      {{if $d.CanEdit}}<button type="button" class="x-grow x-ttext x-tedit" data-task-edit="{{$t.ID}}" aria-label="Edit task: {{$t.Name}}" title="Click to rename">{{$t.Name}}</button>
+      {{else}}<span class="x-grow x-ttext">{{$t.Name}}</span>{{end}}
       {{if $t.LinkedCardID}}<a class="x-chip" href="/cards/{{deref $t.LinkedCardID}}">card: {{deref $t.LinkedCardName}}{{if $t.LinkedCardClosed}} (closed){{end}}</a>{{end}}
       {{if $t.AssigneeName}}<span class="x-chip" title="Assignee">{{deref $t.AssigneeName}}</span>{{end}}
-      {{if $d.CanEdit}}<details class="x-menu x-pop x-tmenu"><summary aria-label="Edit task" title="Edit task">&hellip;</summary><div class="x-popbody">
+      {{if $d.CanEdit}}<details class="x-menu x-pop x-tmenu"><summary aria-label="Task options" title="Assign or link a card">&hellip;</summary><div class="x-popbody">
         <form hx-post="/ui/tasks/{{$t.ID}}">
-          <input name="name" value="{{$t.Name}}" aria-label="Task" required>
           <select name="assigneeUserId" aria-label="Assignee"><option value="">Unassigned</option>
             {{range $d.Members}}<option value="{{.ID}}"{{if and $t.AssigneeUserID (eq (deref $t.AssigneeUserID) .ID)}} selected{{end}}>{{.Name}}</option>{{end}}</select>
           <select name="linkedCardId" aria-label="Linked card"><option value="">No linked card</option>
@@ -141,39 +143,15 @@
 {{define "fields"}}{{$d := .Data}}{{if or $d.CanEdit $d.Groups}}
 <div class="x-sec" id="x-fields" data-sec="fields" hx-target="this" hx-swap="outerHTML">
 <header class="x-head">{{template "x-toggle" (xDict "title" "Custom fields")}}
-  <div class="x-actions">{{if $d.CanEdit}}<details class="x-pop x-addgroup"><summary class="x-addbtn">+ Group</summary><div class="x-popbody">
-  <form hx-post="/ui/custom-field-groups">
-    <input type="hidden" name="cardId" value="{{$d.CardID}}">
-    <input name="name" placeholder="Group name" aria-label="Group name" required>
-    <label class="x-check"><input type="checkbox" name="repeatable"> repeatable table</label><button class="primary">Add to this card</button></form>
-  <form hx-post="/ui/custom-field-groups">
-    <input type="hidden" name="_card" value="{{$d.CardID}}"><input type="hidden" name="boardId" value="{{$d.BoardID}}">
-    <input name="name" placeholder="Group name" aria-label="Group name for every card" required>
-    <label class="x-check"><input type="checkbox" name="repeatable"> repeatable table</label><button>Add to every card on the board</button></form>
-  </div></details>{{end}}</div>
+  <div class="x-actions">{{if and $d.CanEdit $d.Groups}}<a class="x-muted" href="/boards/{{$d.BoardID}}/settings?section=fields">Board settings</a>{{end}}</div>
 </header>
-<div data-sortable="/ui/custom-field-groups/reorder?_card={{$d.CardID}}" data-container="{{$d.CardID}}">
+<div>
 {{range $g := $d.Groups}}
 <section class="x-fg" data-id="{{$g.ID}}">
-  <header class="x-fg-head"{{if $d.CanEdit}} draggable="true"{{end}}>
+  {{if $g.Name}}<header class="x-fg-head">
     <strong>{{$g.Name}}</strong>
-    {{if eq $g.Scope "board"}}<span class="x-chip">board-wide</span>{{end}}{{if $g.Repeatable}}<span class="x-chip">table</span>{{end}}
-    {{if $d.CanEdit}}<details class="x-menu x-pop x-fg-menu"><summary aria-label="Manage group" title="Manage group">&hellip;</summary><div class="x-popbody">
-      <form hx-post="/ui/custom-field-groups/{{$g.ID}}"><input type="hidden" name="_card" value="{{$d.CardID}}"><input name="name" value="{{$g.Name}}" aria-label="Group name" required><button>Rename</button></form>
-      <button hx-post="/ui/custom-field-groups/{{$g.ID}}" hx-vals='{"_card":"{{$d.CardID}}","repeatable":"{{if $g.Repeatable}}false{{else}}true{{end}}"}'>Make {{if $g.Repeatable}}single value{{else}}repeatable table{{end}}</button>
-      <button class="x-danger" hx-post="/ui/custom-field-groups/{{$g.ID}}/delete" hx-vals='{"_card":"{{$d.CardID}}"}' hx-confirm="Delete this group, its fields and values?">Delete group</button>
-      <ul class="x-flist">{{range $f := $g.Fields}}<li class="x-row"><span class="x-grow">{{$f.Name}} <span class="x-muted">({{$f.Type}}{{if $f.Options}}: {{xJoin $f.Options}}{{end}})</span></span>
-        {{if not $g.BaseGroupID}}
-        <button hx-post="/ui/custom-fields/{{$f.ID}}" hx-vals='{"_card":"{{$d.CardID}}","showOnFrontOfCard":"{{if $f.ShowOnFrontOfCard}}false{{else}}true{{end}}"}'>{{if $f.ShowOnFrontOfCard}}Hide from{{else}}Show on{{end}} card face</button>
-        <button class="x-danger" hx-post="/ui/custom-fields/{{$f.ID}}/delete" hx-vals='{"_card":"{{$d.CardID}}"}' hx-confirm="Delete this field and its values?">Delete</button>{{end}}</li>{{end}}</ul>
-      {{if not $g.BaseGroupID}}<form hx-post="/ui/custom-fields">
-        <input type="hidden" name="_card" value="{{$d.CardID}}"><input type="hidden" name="groupId" value="{{$g.ID}}">
-        <input name="name" placeholder="New field" aria-label="New field name" required>
-        <select name="type" aria-label="Field type">{{range $d.Types}}<option>{{.}}</option>{{end}}</select>
-        <input name="options" placeholder="Options (select), comma separated" aria-label="Options">
-        <label class="x-check"><input type="checkbox" name="showOnFrontOfCard"> card face</label><button class="primary">Add field</button></form>{{end}}
-    </div></details>{{end}}
-  </header>
+    {{if $g.Repeatable}}<span class="x-chip">table</span>{{end}}
+  </header>{{end}}
   {{if $g.Repeatable}}
   <div class="x-tablewrap"><table class="x-table"><thead><tr><th class="x-grip-h"><span class="sr-only">Reorder</span></th>{{range $g.Fields}}<th scope="col">{{.Name}}</th>{{end}}<th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody data-sortable="/ui/custom-field-rows/reorder?_card={{$d.CardID}}" data-container="{{$g.ID}}">
@@ -187,7 +165,7 @@
   <dl class="x-dl">{{range $r := $g.Rows}}{{range $f := $g.Fields}}<dt>{{$f.Name}}</dt><dd>{{template "x-cell" (xDict "d" $d "g" $g "f" $f "r" $r)}}</dd>{{end}}{{end}}</dl>
   {{end}}
 </section>
-{{else}}<p class="x-muted x-empty">No custom fields.</p>{{end}}
+{{else}}<p class="x-muted x-empty">No custom fields yet. <a href="/boards/{{$d.BoardID}}/settings?section=fields">Configure in Board settings</a></p>{{end}}
 </div>
 </div>{{end}}{{end}}
 

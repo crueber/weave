@@ -197,7 +197,7 @@ func h2(n int) string {
 }
 
 // Rendering: fill mode emits exactly one colour var per tile (first label by position wins);
-// pill mode is unchanged; uncoloured columns carry no colour; hostile stored values never reach markup.
+// pill labels show their names; uncoloured columns carry no colour; hostile stored values never reach markup.
 func TestColorRendering(t *testing.T) {
 	e := fixture(t)
 	b := newBoard(t, e, "Render")
@@ -243,6 +243,12 @@ func TestColorRendering(t *testing.T) {
 	}
 	if !strings.Contains(body, `class="boards-label"`) {
 		t.Fatal("pill mode keeps label pills")
+	}
+	if !strings.Contains(body, `<span class="boards-label-text">First</span>`) {
+		t.Fatal("pill labels show their name")
+	}
+	if strings.Contains(body, "data-label-toggle") {
+		t.Fatal("pill labels are plain text, not a compact toggle")
 	}
 	if strings.Contains(body, "data-card-mode") {
 		t.Fatal("pill mode: columns keep their tint, no mode hook")

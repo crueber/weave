@@ -49,12 +49,13 @@ type impComment struct {
 	Text, CreatedAt string
 }
 type impCard struct {
-	Key                      string // id inside the document; custom-field values are addressed by it
-	ListKey, Name, Desc, Due string
-	DueDone                  bool
-	Closed                   bool   // closed in the file; a card landing in a closed-type column is closed regardless
-	ClosedAt                 string // optional RFC3339 UTC timestamp from export
-	DueOffsetDays            *int   // relative due date (days from the moment the board is created); wins over Due
+	Key                              string // id inside the document; custom-field values are addressed by it
+	ListKey, Name, Desc, Start, Due  string
+	DueDone                          bool
+	Closed                           bool   // closed in the file; a card landing in a closed-type column is closed regardless
+	ClosedAt                         string // optional RFC3339 UTC timestamp from export
+	StartOffsetDays                  *int   // relative start date (days from the moment the board is created); wins over Start
+	DueOffsetDays                    *int   // relative due date (days from the moment the board is created); wins over Due
 	Pos                      float64
 	LabelKeys                []string
 	MemberEmails             []string
@@ -142,10 +143,12 @@ type exportComment struct {
 type exportCard struct {
 	ID             string           `json:"id"`
 	ListID         string           `json:"listId"`
-	Name           string           `json:"name"`
-	Description    string           `json:"description,omitempty"`
-	DueDate        string           `json:"dueDate,omitempty"`
-	DueOffsetDays  *int             `json:"dueOffsetDays,omitempty"`
+	Name            string           `json:"name"`
+	Description     string           `json:"description,omitempty"`
+	StartDate       string           `json:"startDate,omitempty"`
+	StartOffsetDays *int             `json:"startOffsetDays,omitempty"`
+	DueDate         string           `json:"dueDate,omitempty"`
+	DueOffsetDays   *int             `json:"dueOffsetDays,omitempty"`
 	IsDueCompleted bool             `json:"isDueCompleted,omitempty"`
 	IsClosed       bool             `json:"isClosed,omitempty"`
 	ClosedAt       string           `json:"closedAt,omitempty"`
@@ -270,6 +273,14 @@ func dueFromOffset(now time.Time, days *int) (string, bool) {
 		return "", false
 	}
 	return now.AddDate(0, 0, *days).UTC().Format(time.RFC3339), true
+}
+
+// startFromOffset turns a relative start date (days from now) into a floating YYYY-MM-DD date; offsets outside +-10 years are dropped.
+func startFromOffset(now time.Time, days *int) (string, bool) {
+	if days == nil || *days < -3650 || *days > 3650 {
+		return "", false
+	}
+	return now.AddDate(0, 0, *days).UTC().Format("2006-01-02"), true
 }
 
 // writeImport fills a freshly inserted board from ib. now anchors relative due dates (dueOffsetDays).
@@ -512,6 +523,12 @@ func writeCards(e *ops.Env, tx *sql.Tx, boardID string, cards []impCard, w *writ
 			pos += shift[lid] + base[lid]
 		}
 		cid := db.NewID()
+		var start any
+		if sd, ok := startFromOffset(nowT, c.StartOffsetDays); ok {
+			start = sd
+		} else if s := normStart(c.Start); s != "" {
+			start = s
+		}
 		var due any
 		var done any
 		if d, ok := dueFromOffset(nowT, c.DueOffsetDays); ok {
@@ -528,8 +545,8 @@ func writeCards(e *ops.Env, tx *sql.Tx, boardID string, cards []impCard, w *writ
 				closedAt = now
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,due_date,is_due_completed,is_closed,closed_at,comments_total,list_changed_at,created_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, cid, boardID, lid, userOrNil(e), pos, c.Name, nullStr(c.Desc), due, done, boolInt(c.Closed), closedAt, len(c.Comments), now, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,start_date,due_date,is_due_completed,is_closed,closed_at,comments_total,list_changed_at,created_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, cid, boardID, lid, userOrNil(e), pos, c.Name, nullStr(c.Desc), start, due, done, boolInt(c.Closed), closedAt, len(c.Comments), now, now); err != nil {
 			return out, err
 		}
 		out.lands = append(out.lands, Landing{CardID: cid, ListID: lid})
@@ -660,7 +677,7 @@ func impFromDoc(d *exportDoc) impBoard {
 		ib.Labels = append(ib.Labels, impLabel{Key: l.ID, Name: l.Name, Color: l.Color, Pattern: pat, Icon: ico, Group: l.GroupID, ColorExplicit: true})
 	}
 	for _, c := range d.Cards {
-		ic := impCard{Key: c.ID, ListKey: c.ListID, Name: c.Name, Desc: c.Description, Due: c.DueDate, DueDone: c.IsDueCompleted, Closed: c.IsClosed, ClosedAt: normDue(c.ClosedAt), DueOffsetDays: c.DueOffsetDays, Pos: c.Position,
+		ic := impCard{Key: c.ID, ListKey: c.ListID, Name: c.Name, Desc: c.Description, Start: normStart(c.StartDate), Due: c.DueDate, DueDone: c.IsDueCompleted, Closed: c.IsClosed, ClosedAt: normDue(c.ClosedAt), StartOffsetDays: c.StartOffsetDays, DueOffsetDays: c.DueOffsetDays, Pos: c.Position,
 			LabelKeys: c.LabelIDs, MemberEmails: c.MemberEmails, Values: c.CustomValues}
 		for _, tl := range c.TaskLists {
 			x := impTaskList{Name: tl.Name, ShowOnFront: tl.ShowOnFront, HideDone: tl.HideCompleted}
@@ -700,6 +717,7 @@ func parseTrello(data []byte) (impBoard, error) {
 			Name     string   `json:"name"`
 			Desc     string   `json:"desc"`
 			Closed   bool     `json:"closed"`
+			Start    string   `json:"start"`
 			Due      string   `json:"due"`
 			DueDone  bool     `json:"dueComplete"`
 			Pos      float64  `json:"pos"`
@@ -749,7 +767,7 @@ func parseTrello(data []byte) (impBoard, error) {
 	cardIdx := map[string]int{}
 	sort.SliceStable(t.Cards, func(i, j int) bool { return t.Cards[i].Pos < t.Cards[j].Pos })
 	for i, c := range t.Cards {
-		ic := impCard{ListKey: c.IDList, Name: c.Name, Desc: c.Desc, Due: c.Due, DueDone: c.DueDone, Pos: float64(i+1) * db.PositionGap, LabelKeys: c.IDLabels}
+		ic := impCard{ListKey: c.IDList, Name: c.Name, Desc: c.Desc, Start: normStart(c.Start), Due: c.Due, DueDone: c.DueDone, Pos: float64(i+1) * db.PositionGap, LabelKeys: c.IDLabels}
 		if c.Closed || closedList[c.IDList] {
 			ic.ListKey = "__archive"
 		}
@@ -806,7 +824,7 @@ func parseCSV(data []byte) (impBoard, error) {
 		return -1
 	}
 	cList, cName, cDesc := find("list", "column", "status"), find("name", "title", "card"), find("description", "desc")
-	cDue, cLabels, cMembers, cDone := find("due", "due date", "duedate"), find("labels", "label"), find("members", "assignees"), find("completed", "done")
+	cStart, cDue, cLabels, cMembers, cDone := find("start", "start date", "startdate"), find("due", "due date", "duedate"), find("labels", "label"), find("members", "assignees"), find("completed", "done")
 	if cName < 0 {
 		return impBoard{}, fmt.Errorf("CSV needs a name/title column")
 	}
@@ -828,7 +846,7 @@ func parseCSV(data []byte) (impBoard, error) {
 			lists[ln] = true
 			ib.Lists = append(ib.Lists, impList{Key: ln, Name: ln, Type: "active", Pos: float64(len(ib.Lists)+1) * db.PositionGap})
 		}
-		c := impCard{ListKey: ln, Name: name, Desc: get(row, cDesc), Due: normDue(get(row, cDue)), Pos: float64(len(ib.Cards)+1) * db.PositionGap}
+		c := impCard{ListKey: ln, Name: name, Desc: get(row, cDesc), Start: normStart(get(row, cStart)), Due: normDue(get(row, cDue)), Pos: float64(len(ib.Cards)+1) * db.PositionGap}
 		c.DueDone = strings.EqualFold(get(row, cDone), "true") || get(row, cDone) == "1" || strings.EqualFold(get(row, cDone), "yes")
 		for _, l := range splitList(get(row, cLabels)) {
 			if !labels[l] {
@@ -854,6 +872,19 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+func normStart(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) == 10 {
+		if _, err := time.Parse("2006-01-02", s); err == nil {
+			return s
+		}
+	}
+	return normDue(s)
 }
 
 func normDue(s string) string {
@@ -985,14 +1016,14 @@ func buildExport(ctx context.Context, d querier, b Board, opts exportOpts) (*exp
 	}
 	idx := map[string]int{}
 	if opts.includeCards {
-		rows, err = d.QueryContext(ctx, `SELECT c.id,p.list_id,c.name,COALESCE(c.description,''),COALESCE(c.due_date,''),COALESCE(c.is_due_completed,0),c.is_closed,COALESCE(c.closed_at,''),COALESCE(p.position,0)
+		rows, err = d.QueryContext(ctx, `SELECT c.id,p.list_id,c.name,COALESCE(c.description,''),COALESCE(c.start_date,''),COALESCE(c.due_date,''),COALESCE(c.is_due_completed,0),c.is_closed,COALESCE(c.closed_at,''),COALESCE(p.position,0)
 			FROM card_placements p JOIN cards c ON c.id=p.card_id WHERE p.board_id=? AND c.is_draft=0 AND c.is_template=0 ORDER BY p.position, c.id`, b.ID)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var c exportCard
-			if err := rows.Scan(&c.ID, &c.ListID, &c.Name, &c.Description, &c.DueDate, &c.IsDueCompleted, &c.IsClosed, &c.ClosedAt, &c.Position); err != nil {
+			if err := rows.Scan(&c.ID, &c.ListID, &c.Name, &c.Description, &c.StartDate, &c.DueDate, &c.IsDueCompleted, &c.IsClosed, &c.ClosedAt, &c.Position); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -1145,7 +1176,7 @@ func exportCSV(doc *exportDoc) []byte {
 	for _, l := range doc.Labels {
 		labelName[l.ID] = nonEmpty(l.Name, l.Color)
 	}
-	_ = w.Write([]string{"list", "name", "description", "due", "completed", "labels", "members"})
+	_ = w.Write([]string{"list", "name", "description", "start", "due", "completed", "labels", "members"})
 	for _, c := range doc.Cards {
 		var ls []string
 		for _, id := range c.LabelIDs {
@@ -1155,7 +1186,7 @@ func exportCSV(doc *exportDoc) []byte {
 		if c.IsDueCompleted {
 			done = "true"
 		}
-		_ = w.Write([]string{listName[c.ListID], c.Name, c.Description, c.DueDate, done, strings.Join(ls, ";"), strings.Join(c.MemberEmails, ";")})
+		_ = w.Write([]string{listName[c.ListID], c.Name, c.Description, c.StartDate, c.DueDate, done, strings.Join(ls, ";"), strings.Join(c.MemberEmails, ";")})
 	}
 	w.Flush()
 	return buf.Bytes()

@@ -74,6 +74,7 @@ type publicCardData struct {
 	Name        string
 	IsClosed    bool
 	IsArchived  bool
+	StartDate   string
 	DueDate     string
 	DueDone     bool
 	ClosedAt    string
@@ -112,6 +113,7 @@ type verifiedPublicCard struct {
 	name       string
 	desc       string
 	isClosed   bool
+	startDate  string
 	dueDate    string
 	dueDone    bool
 	closedAt   string
@@ -136,7 +138,7 @@ func resolvePublicCard(c *web.Ctx, bySlug bool) (verifiedPublicCard, error) {
 	var vc verifiedPublicCard
 	vc.proj = p
 	err = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT b.id, b.name, COALESCE(l.name, l.type), l.type,
-		c.id, c.name, COALESCE(c.description,''), c.is_closed, COALESCE(c.due_date,''), COALESCE(c.is_due_completed,0),
+		c.id, c.name, COALESCE(c.description,''), c.is_closed, COALESCE(c.start_date,''), COALESCE(c.due_date,''), COALESCE(c.is_due_completed,0),
 		COALESCE(c.closed_at,''), COALESCE(c.cover_attachment_id,''), COALESCE(c.location_name,'')
 		FROM card_placements cp
 		JOIN boards b ON b.id=cp.board_id
@@ -146,7 +148,7 @@ func resolvePublicCard(c *web.Ctx, bySlug bool) (verifiedPublicCard, error) {
 		AND c.is_draft=0 AND c.is_template=0 AND l.type IN ('active','closed','archive')`,
 		cardID, boardID, p.ID).Scan(
 		&vc.boardID, &vc.boardName, &vc.listName, &vc.listType,
-		&vc.cardID, &vc.name, &vc.desc, &vc.isClosed, &vc.dueDate, &vc.dueDone,
+		&vc.cardID, &vc.name, &vc.desc, &vc.isClosed, &vc.startDate, &vc.dueDate, &vc.dueDone,
 		&vc.closedAt, &vc.coverAttID, &vc.locName)
 	if err != nil {
 		return verifiedPublicCard{}, ops.NotFound("card")
@@ -170,6 +172,7 @@ func publicProjectCardSheet(c *web.Ctx, bySlug bool) error {
 		Name:       vc.name,
 		IsClosed:   vc.isClosed,
 		IsArchived: vc.listType == "archive",
+		StartDate:  vc.startDate,
 		DueDate:    vc.dueDate,
 		DueDone:    vc.dueDone,
 		ClosedAt:   vc.closedAt,
@@ -295,10 +298,10 @@ func publicProjectCardSheet(c *web.Ctx, bySlug bool) error {
 			FROM custom_field_values v
 			JOIN card_placements p ON p.card_id=v.card_id AND p.board_id=?
 			JOIN custom_fields f ON f.id=v.field_id
-			JOIN custom_field_groups g ON g.id=v.group_id
+			LEFT JOIN custom_field_groups g ON g.id=v.group_id
 			LEFT JOIN base_custom_field_groups bg ON bg.id=g.base_group_id
-			WHERE v.card_id=? AND (g.card_id=v.card_id OR g.board_id=p.board_id) AND COALESCE(v.content,'')<>''
-			ORDER BY (g.board_id IS NULL), g.position, f.position, v.row_id, v.id`, vc.boardID, vc.cardID); err != nil {
+			WHERE v.card_id=? AND (COALESCE(g.board_id, f.board_id)=p.board_id OR (g.id IS NOT NULL AND g.card_id=v.card_id)) AND COALESCE(v.content,'')<>''
+			ORDER BY (f.group_id IS NULL) DESC, COALESCE(g.board_id, f.board_id) IS NULL, COALESCE(g.position, 0), f.position, v.row_id, v.id`, vc.boardID, vc.cardID); err != nil {
 			log.Printf("cards: public card custom fields query failed (card=%s board=%s): %v", vc.cardID, vc.boardID, err)
 		} else {
 			for frows.Next() {

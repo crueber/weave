@@ -97,11 +97,23 @@
     const box = i.closest('.bs-delete'); box.querySelector('[data-del]').disabled = i.value.trim() !== box.dataset.name;
   });
 
-  // label drag handle: only the grip makes the row draggable (keeps inputs selectable)
-  document.addEventListener('pointerdown', e => { const g = e.target.closest?.('.bs-grip'); if (g) g.closest('.bs-label').draggable = true; });
-  const undrag = () => document.querySelectorAll('.bs-label[draggable]').forEach(l => { if (!l.classList.contains('dragging')) l.draggable = false; });
-  document.addEventListener('dragend', () => document.querySelectorAll('.bs-label[draggable]').forEach(l => l.draggable = false));
+  // drag handle: only the grip makes the row draggable (keeps inputs selectable)
+  document.addEventListener('pointerdown', e => { const g = e.target.closest?.('.bs-grip'); const row = g?.closest('.bs-label, .bs-cfield'); if (row) row.draggable = true; });
+  const undrag = () => document.querySelectorAll('.bs-label[draggable], .bs-cfield[draggable]').forEach(l => { if (!l.classList.contains('dragging')) l.draggable = false; });
+  document.addEventListener('dragend', () => document.querySelectorAll('.bs-label[draggable], .bs-cfield[draggable]').forEach(l => l.draggable = false));
   document.addEventListener('pointerup', () => setTimeout(undrag, 0));
+
+  // custom field type selector: show/enable options input only when type is "select"
+  document.addEventListener('change', e => {
+    const sel = e.target.closest?.('.bs-cfield select[name="type"], .bs-add-cfield select[name="type"]');
+    if (!sel) return;
+    const optsInput = sel.closest('form')?.querySelector('input[name="options"]');
+    if (!optsInput) return;
+    const isSel = sel.value === 'select';
+    optsInput.hidden = !isSel;
+    optsInput.disabled = !isSel;
+    if (isSel && !optsInput.value.trim()) optsInput.focus();
+  });
 
   // ---- member combobox ----
   const opts = c => [...c.querySelectorAll('li[role=option]')];

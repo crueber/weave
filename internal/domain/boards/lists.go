@@ -180,7 +180,7 @@ type ListRefIn struct {
 }
 type ListSortIn struct {
 	ID    string `path:"id"`
-	Field string `json:"field" required:"true" desc:"name | dueDate | createdAt"`
+	Field string `json:"field" required:"true" desc:"name | startDate | dueDate | createdAt"`
 	Order string `json:"order" desc:"asc (default) | desc"`
 }
 type ListMoveCardsIn struct {
@@ -510,7 +510,7 @@ func registerListOps() {
 		Destructive: true, UI: ui("POST", "/lists/{id}/archive")}, func(e *ops.Env, in ListRefIn) (Deleted, error) {
 		return retire(e, in.ID, "archive")
 	})
-	ops.Register(ops.Op{Name: "list.sort", Summary: "Sort a list's cards by name, due date or creation time", Method: "POST", Path: "/lists/{id}/sort",
+	ops.Register(ops.Op{Name: "list.sort", Summary: "Sort a list's cards by name, start date, due date or creation time", Method: "POST", Path: "/lists/{id}/sort",
 		UI: ui("POST", "/lists/{id}/sort")}, func(e *ops.Env, in ListSortIn) (List, error) {
 		l, err := requireList(e, in.ID, authz.Edit)
 		if err != nil {
@@ -520,12 +520,14 @@ func registerListOps() {
 		switch in.Field {
 		case "name":
 			order = "name COLLATE NOCASE"
+		case "startDate":
+			order = "start_date IS NULL, start_date"
 		case "dueDate":
 			order = "due_date IS NULL, due_date"
 		case "createdAt":
 			order = "created_at"
 		default:
-			return l, ops.Invalid("field must be name, dueDate or createdAt")
+			return l, ops.Invalid("field must be name, startDate, dueDate or createdAt")
 		}
 		switch in.Order {
 		case "", "asc":
@@ -533,6 +535,8 @@ func registerListOps() {
 			order = fmt.Sprintf("%s DESC", order)
 			if in.Field == "dueDate" {
 				order = "due_date IS NULL, due_date DESC"
+			} else if in.Field == "startDate" {
+				order = "start_date IS NULL, start_date DESC"
 			}
 		default:
 			return l, ops.Invalid("order must be asc or desc")

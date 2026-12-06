@@ -38,22 +38,24 @@ func TestCardBadgesOnAndRowAuthAndMultiBoardComments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Board-wide front-of-card fields on b1 and b2
+	// Board-wide front-of-card fields on b1 and b2 (grouped + standalone)
 	g1 := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "G1"})
 	f1 := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: g1.ID, Name: "F1", Type: "text", ShowOnFrontOfCard: true})
 	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", GroupID: g1.ID, FieldID: f1.ID, Content: "v1"})
+	sf1 := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{BoardID: "b1", Name: "SF1", Type: "text", ShowOnFrontOfCard: true})
+	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", FieldID: sf1.ID, Content: "sv1"})
 
 	g2 := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b2", Name: "G2"})
 	f2 := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: g2.ID, Name: "F2", Type: "text", ShowOnFrontOfCard: true})
 	call[cardextras.ValueItem](t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", GroupID: g2.ID, FieldID: f2.ID, Content: "v2"})
 
-	// CardBadges filters to home board (b1)
+	// CardBadges filters to home board (b1), returning standalone first then grouped
 	bHome, err := cardextras.CardBadges(e, []string{"c1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bHome["c1"].Fields) != 1 || bHome["c1"].Fields[0].Name != "F1" {
-		t.Fatalf("CardBadges leaked non-home field: %+v", bHome["c1"].Fields)
+	if len(bHome["c1"].Fields) != 2 || bHome["c1"].Fields[0].Name != "SF1" || bHome["c1"].Fields[0].GroupName != "" || bHome["c1"].Fields[1].Name != "F1" {
+		t.Fatalf("CardBadges leaked non-home field or wrong order: %+v", bHome["c1"].Fields)
 	}
 	// CardBadgesOn filters to b2
 	bTwo, err := cardextras.CardBadgesOn(e, "b2", []string{"c1"})
@@ -109,7 +111,7 @@ func TestPlaceSingleNeighborAndValidationFixes(t *testing.T) {
 	}
 
 	// Custom field NaN/Inf rejection + empty checkbox clears + name length limits
-	g := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{CardID: "c1", Name: "G"})
+	g := call[cardextras.GroupItem](t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: "G"})
 	fNum := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: g.ID, Name: "N", Type: "number"})
 	fChk := call[cardextras.FieldItem](t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: g.ID, Name: "C", Type: "checkbox"})
 	wantErr(t, e, "customfieldvalue.set", cardextras.ValueSetIn{CardID: "c1", GroupID: g.ID, FieldID: fNum.ID, Content: "NaN"}, "validation")
@@ -122,7 +124,7 @@ func TestPlaceSingleNeighborAndValidationFixes(t *testing.T) {
 	tooLong := strings.Repeat("x", ops.MaxNameLen+1)
 	wantErr(t, e, "tasklist.create", cardextras.TaskListCreateIn{CardID: "c1", Name: tooLong}, "validation")
 	wantErr(t, e, "task.create", cardextras.TaskCreateIn{TaskListID: tl.ID, Name: tooLong}, "validation")
-	wantErr(t, e, "customfieldgroup.create", cardextras.GroupCreateIn{CardID: "c1", Name: tooLong}, "validation")
+	wantErr(t, e, "customfieldgroup.create", cardextras.GroupCreateIn{BoardID: "b1", Name: tooLong}, "validation")
 	wantErr(t, e, "customfield.create", cardextras.FieldCreateIn{GroupID: g.ID, Name: tooLong}, "validation")
 
 	// Time overflow + note length

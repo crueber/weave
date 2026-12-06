@@ -1,0 +1,141 @@
+{{define "extras_board_fields"}}{{template "extras_board_fields_in" .Data}}{{end}}
+{{define "extras_board_fields_in"}}{{$hasGroups := gt (len .Groups) 0}}<div class="bs-lgroups">
+  {{if or .CanEdit .Standalone (not $hasGroups)}}
+  <section class="bs-lgroup-card bs-lgroup-ungrouped">
+    {{if $hasGroups}}<header class="bs-lgroup-head bs-lgroup-head-plain"><span class="bs-lgroup-title">Standalone fields</span></header>{{end}}
+    <div class="bs-cfields"{{if .CanEdit}} data-sortable="/ui/boards/{{.BoardID}}/custom-fields/drop" data-container="" data-target="#set-fields-in" data-swap="innerHTML"{{end}}>
+    {{range .Standalone}}{{$f := .Field}}{{$grp := .GroupID}}{{if not $.CanEdit}}
+      <div class="bs-cfield bs-ro" data-id="{{$f.ID}}">
+        <span class="bs-ro-name">{{$f.Name}}</span>
+        <span class="boards-badge">{{$f.Type}}</span>
+        {{if $f.Options}}<span class="bs-hint">{{xJoin $f.Options}}</span>{{end}}
+        {{if $f.ShowOnFrontOfCard}}<span class="boards-badge">On card</span>{{end}}
+      </div>
+    {{else}}
+      <form class="bs-cfield" data-id="{{$f.ID}}" hx-post="/ui/custom-fields/{{$f.ID}}" hx-target="#set-fields-in" hx-swap="innerHTML">
+        <span class="bs-grip" aria-hidden="true" title="Drag to reorder">&#8942;&#8942;</span>
+        <label class="sr-only" for="bs-cfn-{{$f.ID}}">Field name</label>
+        <input id="bs-cfn-{{$f.ID}}" name="name" value="{{$f.Name}}" required placeholder="Field name">
+        <label class="sr-only" for="bs-cft-{{$f.ID}}">Field type</label>
+        <select id="bs-cft-{{$f.ID}}" name="type">{{range $.Types}}<option value="{{.}}"{{if eq . $f.Type}} selected{{end}}>{{.}}</option>{{end}}</select>
+        <label class="sr-only" for="bs-cfo-{{$f.ID}}">Options</label>
+        <input id="bs-cfo-{{$f.ID}}" class="bs-cf-opts" name="options" value="{{xJoin $f.Options}}" placeholder="Options, comma separated"{{if ne $f.Type "select"}} hidden disabled{{end}}>
+        {{if $.MoveGroups}}<label class="sr-only" for="bs-cfg-{{$f.ID}}">Group</label>
+        <select id="bs-cfg-{{$f.ID}}" name="groupId"><option value="" selected>Standalone</option>{{range $.MoveGroups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>{{end}}
+        <span class="bs-cfield-end"><label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="showOnFrontOfCard" value="true"{{if $f.ShowOnFrontOfCard}} checked{{end}}><input type="hidden" name="showOnFrontOfCard" value="false"><i aria-hidden="true"></i></span> Show on card</label>
+        <input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{$.BoardID}}">
+        <button class="bs-cf-save">Save</button>
+        <span class="bs-moves"><button type="button" aria-label="Move up"{{if not .PrevID}} disabled{{end}} hx-post="/ui/custom-fields/{{$f.ID}}" hx-vals='{"beforeId":"{{.PrevID}}","_ctx":"settings","_board":"{{$.BoardID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML">&#9650;</button><button type="button" aria-label="Move down"{{if not .NextID}} disabled{{end}} hx-post="/ui/custom-fields/{{$f.ID}}" hx-vals='{"afterId":"{{.NextID}}","_ctx":"settings","_board":"{{$.BoardID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML">&#9660;</button></span>
+        <button type="button" class="bs-x" aria-label="Delete field {{$f.Name}}" title="Delete" hx-post="/ui/custom-fields/{{$f.ID}}/delete" hx-vals='{"_ctx":"settings","_board":"{{$.BoardID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML" hx-confirm="Delete this field and all its values?">&times;</button></span>
+      </form>
+    {{end}}{{else}}<p class="bs-empty-row">{{if $.CanEdit}}No standalone fields yet.{{else}}No custom fields on this board.{{end}}</p>{{end}}
+    </div>
+    {{if .CanEdit}}<form class="bs-add bs-add-cfield bs-add-in-group" data-cap="board-fields-edit" hx-post="/ui/custom-fields" hx-target="#set-fields-in" hx-swap="innerHTML">
+      <input type="hidden" name="boardId" value="{{.BoardID}}"><input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{.BoardID}}">
+      <label class="sr-only" for="bs-newcf-standalone">New field name</label>
+      <input id="bs-newcf-standalone" name="name" placeholder="New standalone field..." required>
+      <label class="sr-only" for="bs-newcft-standalone">Field type</label>
+      <select id="bs-newcft-standalone" name="type">{{range .Types}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+      <label class="sr-only" for="bs-newcfo-standalone">Options</label>
+      <input id="bs-newcfo-standalone" class="bs-cf-opts" name="options" placeholder="Options, comma separated" hidden disabled>
+      <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="showOnFrontOfCard" value="true"><input type="hidden" name="showOnFrontOfCard" value="false"><i aria-hidden="true"></i></span> Show on card</label>
+      <button class="primary">Add field</button>
+    </form>{{end}}
+  </section>
+  {{end}}
+
+  {{range $sg := .Groups}}{{$g := $sg.Group}}
+  <section class="bs-lgroup-card">
+    <header class="bs-lgroup-head">
+      {{if not $.CanEdit}}
+        <span class="bs-ro-name"><strong>{{$g.Name}}</strong></span>
+        {{if $g.BaseGroupID}}<span class="boards-badge">Project group</span>{{end}}
+        {{if $g.Repeatable}}<span class="boards-badge">Repeatable table</span>{{end}}
+      {{else}}
+        <form class="bs-group bs-lgroup-form" hx-post="/ui/custom-field-groups/{{$g.ID}}" hx-trigger="change" hx-target="#set-fields-in" hx-swap="innerHTML">
+          <label class="sr-only" for="bs-cfg-n-{{$g.ID}}">Group name</label>
+          <input id="bs-cfg-n-{{$g.ID}}" name="name" value="{{$g.Name}}"{{if not $g.BaseGroupID}} required{{else}} placeholder="Base group name"{{end}}>
+          <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="repeatable" value="true"{{if $g.Repeatable}} checked{{end}}><input type="hidden" name="repeatable" value="false"><i aria-hidden="true"></i></span> Repeatable table</label>
+          <input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{$.BoardID}}">
+          <span class="bs-moves"><button type="button" aria-label="Move group up"{{if not $sg.PrevID}} disabled{{end}} hx-post="/ui/boards/{{$.BoardID}}/custom-field-groups/{{$g.ID}}/move" hx-vals='{"beforeId":"{{$sg.PrevID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML">&#9650;</button><button type="button" aria-label="Move group down"{{if not $sg.NextID}} disabled{{end}} hx-post="/ui/boards/{{$.BoardID}}/custom-field-groups/{{$g.ID}}/move" hx-vals='{"afterId":"{{$sg.NextID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML">&#9660;</button></span>
+          <button type="button" class="bs-x" aria-label="Delete group {{$g.Name}}" title="Delete group" hx-post="/ui/custom-field-groups/{{$g.ID}}/delete" hx-vals='{"_ctx":"settings","_board":"{{$.BoardID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML" hx-confirm="{{if $g.BaseGroupID}}Remove this project field group and its values from the board?{{else if $g.Repeatable}}Delete this repeatable group and all its table values?{{else}}Delete group {{$g.Name}} (its fields become standalone)?{{end}}">&times;</button>
+        </form>
+      {{end}}
+    </header>
+    {{if $g.BaseGroupID}}
+    <div class="bs-cfields">
+      {{range $sg.Fields}}{{$f := .Field}}
+      <div class="bs-cfield bs-ro" data-id="{{$f.ID}}">
+        <span class="bs-ro-name">{{$f.Name}}</span>
+        <span class="boards-badge">{{$f.Type}}</span>
+        {{if $f.Options}}<span class="bs-hint">{{xJoin $f.Options}}</span>{{end}}
+        {{if $f.ShowOnFrontOfCard}}<span class="boards-badge">On card</span>{{end}}
+      </div>
+      {{else}}<p class="bs-empty-row">No fields in this project group yet.</p>{{end}}
+    </div>
+    <p class="bs-hint bs-cfield-base">Managed in <a href="/projects/{{$.ProjectID}}/settings?section=fields">Project settings</a>.</p>
+    {{else}}
+    <div class="bs-cfields"{{if $.CanEdit}} data-sortable="/ui/boards/{{$.BoardID}}/custom-fields/drop" data-container="{{$g.ID}}" data-target="#set-fields-in" data-swap="innerHTML"{{end}}>
+      {{range $sg.Fields}}{{$f := .Field}}{{$grp := .GroupID}}{{if not $.CanEdit}}
+      <div class="bs-cfield bs-ro" data-id="{{$f.ID}}">
+        <span class="bs-ro-name">{{$f.Name}}</span>
+        <span class="boards-badge">{{$f.Type}}</span>
+        {{if $f.Options}}<span class="bs-hint">{{xJoin $f.Options}}</span>{{end}}
+        {{if $f.ShowOnFrontOfCard}}<span class="boards-badge">On card</span>{{end}}
+      </div>
+      {{else}}
+      <form class="bs-cfield" data-id="{{$f.ID}}" hx-post="/ui/custom-fields/{{$f.ID}}" hx-target="#set-fields-in" hx-swap="innerHTML">
+        <span class="bs-grip" aria-hidden="true" title="Drag to reorder">&#8942;&#8942;</span>
+        <label class="sr-only" for="bs-cfn-{{$f.ID}}">Field name</label>
+        <input id="bs-cfn-{{$f.ID}}" name="name" value="{{$f.Name}}" required placeholder="Field name">
+        <label class="sr-only" for="bs-cft-{{$f.ID}}">Field type</label>
+        <select id="bs-cft-{{$f.ID}}" name="type">{{range $.Types}}<option value="{{.}}"{{if eq . $f.Type}} selected{{end}}>{{.}}</option>{{end}}</select>
+        <label class="sr-only" for="bs-cfo-{{$f.ID}}">Options</label>
+        <input id="bs-cfo-{{$f.ID}}" class="bs-cf-opts" name="options" value="{{xJoin $f.Options}}" placeholder="Options, comma separated"{{if ne $f.Type "select"}} hidden disabled{{end}}>
+        {{if $.MoveGroups}}<label class="sr-only" for="bs-cfg-{{$f.ID}}">Group</label>
+        <select id="bs-cfg-{{$f.ID}}" name="groupId"><option value="">Standalone</option>{{range $.MoveGroups}}<option value="{{.ID}}"{{if eq .ID $grp}} selected{{end}}>{{.Name}}</option>{{end}}</select>{{end}}
+        <span class="bs-cfield-end"><label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="showOnFrontOfCard" value="true"{{if $f.ShowOnFrontOfCard}} checked{{end}}><input type="hidden" name="showOnFrontOfCard" value="false"><i aria-hidden="true"></i></span> Show on card</label>
+        <input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{$.BoardID}}">
+        <button class="bs-cf-save">Save</button>
+        <span class="bs-moves"><button type="button" aria-label="Move up"{{if not .PrevID}} disabled{{end}} hx-post="/ui/custom-fields/{{$f.ID}}" hx-vals='{"beforeId":"{{.PrevID}}","_ctx":"settings","_board":"{{$.BoardID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML">&#9650;</button><button type="button" aria-label="Move down"{{if not .NextID}} disabled{{end}} hx-post="/ui/custom-fields/{{$f.ID}}" hx-vals='{"afterId":"{{.NextID}}","_ctx":"settings","_board":"{{$.BoardID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML">&#9660;</button></span>
+        <button type="button" class="bs-x" aria-label="Delete field {{$f.Name}}" title="Delete" hx-post="/ui/custom-fields/{{$f.ID}}/delete" hx-vals='{"_ctx":"settings","_board":"{{$.BoardID}}"}' hx-target="#set-fields-in" hx-swap="innerHTML" hx-confirm="Delete this field and all its values?">&times;</button></span>
+      </form>
+      {{end}}{{else}}<p class="bs-empty-row">No fields in {{$g.Name}} yet.</p>{{end}}
+    </div>
+    {{if $.CanEdit}}<form class="bs-add bs-add-cfield bs-add-in-group" hx-post="/ui/custom-fields" hx-target="#set-fields-in" hx-swap="innerHTML">
+      <input type="hidden" name="groupId" value="{{$g.ID}}"><input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{$.BoardID}}">
+      <label class="sr-only" for="bs-newcf-{{$g.ID}}">New field name</label>
+      <input id="bs-newcf-{{$g.ID}}" name="name" placeholder="Add field to {{$g.Name}}..." required>
+      <label class="sr-only" for="bs-newcft-{{$g.ID}}">Field type</label>
+      <select id="bs-newcft-{{$g.ID}}" name="type">{{range $.Types}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+      <label class="sr-only" for="bs-newcfo-{{$g.ID}}">Options</label>
+      <input id="bs-newcfo-{{$g.ID}}" class="bs-cf-opts" name="options" placeholder="Options, comma separated" hidden disabled>
+      <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="showOnFrontOfCard" value="true"><input type="hidden" name="showOnFrontOfCard" value="false"><i aria-hidden="true"></i></span> Show on card</label>
+      <button class="primary">Add field</button>
+    </form>{{end}}
+    {{end}}
+  </section>
+  {{end}}
+</div>
+
+{{if .CanEdit}}<div class="bs-addgroup-bar">
+  <h3 class="bs-sub">New field group</h3>
+  <p class="bs-desc">Group related fields together, or enable <b>Repeatable table</b> so each card can hold multiple rows.</p>
+  <form class="bs-add" data-cap="board-fields-edit" hx-post="/ui/custom-field-groups" hx-target="#set-fields-in" hx-swap="innerHTML">
+    <input type="hidden" name="boardId" value="{{.BoardID}}"><input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{.BoardID}}">
+    <label class="sr-only" for="bs-newcfg">New group name</label>
+    <input id="bs-newcfg" name="name" placeholder="New group name" required>
+    <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="repeatable" value="true"><input type="hidden" name="repeatable" value="false"><i aria-hidden="true"></i></span> Repeatable table</label>
+    <button>Add group</button>
+  </form>
+  {{if .BaseGroups}}
+  <h3 class="bs-sub">Attach project field group</h3>
+  <form class="bs-add" hx-post="/ui/custom-field-groups" hx-target="#set-fields-in" hx-swap="innerHTML">
+    <input type="hidden" name="boardId" value="{{.BoardID}}"><input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{.BoardID}}">
+    <label class="sr-only" for="bs-attachcfg">Project field group</label>
+    <select id="bs-attachcfg" name="baseGroupId" required>{{range .BaseGroups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+    <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="repeatable" value="true"><input type="hidden" name="repeatable" value="false"><i aria-hidden="true"></i></span> Repeatable table</label>
+    <button>Attach group</button>
+  </form>
+  {{end}}
+</div>{{end}}{{end}}

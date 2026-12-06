@@ -179,9 +179,10 @@ type CalendarIn struct {
 type CalendarCard struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
+	StartDate      string   `json:"startDate,omitempty"`
 	DueDate        string   `json:"dueDate"`
 	ClosedAt       string   `json:"closedAt,omitempty" desc:"when the card was closed (UTC)"`
-	CalendarDate   string   `json:"calendarDate" desc:"date plotted on the calendar: closedAt when closed, otherwise dueDate"`
+	CalendarDate   string   `json:"calendarDate" desc:"date plotted on the calendar: closedAt when closed, otherwise dueDate or startDate"`
 	IsDueCompleted bool     `json:"isDueCompleted"`
 	IsClosed       bool     `json:"isClosed" desc:"the card is closed (done)"`
 	IsArchived     bool     `json:"isArchived,omitempty" desc:"the card is archived on this board"`
@@ -263,11 +264,14 @@ func calendar(e *ops.Env, in CalendarIn) (CalendarOut, error) {
 		}
 		for rows.Next() {
 			var c CalendarCard
-			var due, closedAt, calDate *string
+			var start, due, closedAt, calDate *string
 			var done *bool
-			if err := rows.Scan(&c.ID, &c.Name, &due, &closedAt, &calDate, &done, &c.IsClosed, &c.IsArchived, &c.ListID); err != nil {
+			if err := rows.Scan(&c.ID, &c.Name, &start, &due, &closedAt, &calDate, &done, &c.IsClosed, &c.IsArchived, &c.ListID); err != nil {
 				rows.Close()
 				return nil, err
+			}
+			if start != nil {
+				c.StartDate = *start
 			}
 			if due != nil {
 				c.DueDate = *due
@@ -326,16 +330,15 @@ func calendar(e *ops.Env, in CalendarIn) (CalendarOut, error) {
 		}
 		return res, nil
 	}
-	// Closed cards plot on their closed date; open cards plot on their due date. Archived cards are included
-	// when show is "archived" or "all", while trashed cards are always excluded.
-	const calExpr = `CASE WHEN c.is_closed=1 AND c.closed_at IS NOT NULL THEN c.closed_at ELSE c.due_date END`
-	out.Cards, err = load(`SELECT c.id,c.name,c.due_date,c.closed_at,`+calExpr+` AS cal_date,c.is_due_completed,c.is_closed,(l.type='archive'),p.list_id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
+	// Closed cards plot on their closed date; open cards plot on their due date, or start date when no due date is set.
+	// Archived cards are included when show is "archived" or "all", while trashed cards are always excluded.
+	out.Cards, err = load(`SELECT c.id,c.name,c.start_date,c.due_date,c.closed_at,`+calExpr+` AS cal_date,c.is_due_completed,c.is_closed,(l.type='archive'),p.list_id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
 		WHERE p.board_id=? AND `+calExpr+`>=? AND `+calExpr+`<? AND c.is_draft=0 AND c.is_template=0 AND `+calListTypePred(show)+` ORDER BY cal_date, c.id`,
 		in.BoardID, from.Format("2006-01-02"), to.AddDate(0, 0, 1).Format("2006-01-02"))
 	if err != nil {
 		return CalendarOut{}, err
 	}
-	out.Unscheduled, err = load(`SELECT c.id,c.name,c.due_date,c.closed_at,NULL,c.is_due_completed,c.is_closed,(l.type='archive'),p.list_id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
+	out.Unscheduled, err = load(`SELECT c.id,c.name,c.start_date,c.due_date,c.closed_at,NULL,c.is_due_completed,c.is_closed,(l.type='archive'),p.list_id FROM card_placements p JOIN cards c ON c.id=p.card_id JOIN lists l ON l.id=p.list_id
 		WHERE p.board_id=? AND `+calUnschedPred(show)+` AND c.is_draft=0 AND c.is_template=0 ORDER BY (l.type='archive') ASC, c.updated_at DESC, c.id DESC LIMIT 50`, in.BoardID)
 	if err != nil {
 		return CalendarOut{}, err

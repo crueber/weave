@@ -66,6 +66,8 @@ type Tile struct {
 	HasDescription             bool
 	Labels                     []TileLabel
 	Members                    []TileMember
+	Start                      string // display
+	StartRaw                   string
 	Due                        string // display
 	DueRaw                     string
 	DueState                   string // overdue|soon|done|""

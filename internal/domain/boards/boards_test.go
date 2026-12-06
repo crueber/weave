@@ -464,7 +464,7 @@ func TestImportExport(t *testing.T) {
 
 	// CSV export + import
 	csvOut := call[*ops.Stream](t, e, "board.export", boards.ExportIn{ID: b.ID, Format: "csv"})
-	if !strings.HasPrefix(string(csvOut.Data), "list,name,description,due,completed,labels,members") || !strings.Contains(string(csvOut.Data), "Todo,First,hello") {
+	if !strings.HasPrefix(string(csvOut.Data), "list,name,description,start,due,completed,labels,members") || !strings.Contains(string(csvOut.Data), "Todo,First,hello") {
 		t.Fatalf("csv:\n%s", csvOut.Data)
 	}
 	csvIn := "List,Title,Due,Labels\nBacklog,One,2025-05-01,\"bug;ui\"\nBacklog,Two,,\nDone,Three,01/02/2025,bug\n"

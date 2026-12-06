@@ -259,8 +259,103 @@ func renderSection(c *web.Ctx, section, cardID string) error {
 	return c.RenderBlock("extras_card.html", section, d)
 }
 
+type boardFieldView struct {
+	Field          FieldItem
+	GroupID        string
+	PrevID, NextID string
+}
+
+type boardFieldGroupView struct {
+	Group          GroupItem
+	PrevID, NextID string
+	Fields         []boardFieldView
+}
+
+type availBaseGroup struct {
+	ID, Name string
+}
+
+type boardFieldsData struct {
+	BoardID    string
+	ProjectID  string
+	CanEdit    bool
+	Types      []string
+	Groups     []boardFieldGroupView
+	Standalone []boardFieldView
+	MoveGroups []GroupItem
+	BaseGroups []availBaseGroup
+}
+
+func makeFieldViews(fs []FieldItem) []boardFieldView {
+	out := make([]boardFieldView, len(fs))
+	for i, f := range fs {
+		v := boardFieldView{Field: f}
+		if f.GroupID != nil {
+			v.GroupID = *f.GroupID
+		}
+		if i > 0 {
+			v.PrevID = fs[i-1].ID
+		}
+		if i+1 < len(fs) {
+			v.NextID = fs[i+1].ID
+		}
+		out[i] = v
+	}
+	return out
+}
+
+func renderBoardFields(c *web.Ctx, boardID string) error {
+	out, err := ops.Typed[BoardFieldsOut](c.Env, "customfield.list", BoardFieldsIn{BoardID: boardID})
+	if err != nil {
+		return err
+	}
+	bc := authz.Board(c.Env, boardID)
+	d := boardFieldsData{
+		BoardID:    boardID,
+		ProjectID:  bc.ProjectID,
+		CanEdit:    bc.CanEditFields,
+		Types:      []string{"text", "number", "date", "checkbox", "select", "url"},
+		Standalone: makeFieldViews(out.Fields),
+		Groups:     make([]boardFieldGroupView, len(out.Groups)),
+	}
+	for i, g := range out.Groups {
+		gv := boardFieldGroupView{
+			Group:  g,
+			Fields: makeFieldViews(g.Fields),
+		}
+		if i > 0 {
+			gv.PrevID = out.Groups[i-1].ID
+		}
+		if i+1 < len(out.Groups) {
+			gv.NextID = out.Groups[i+1].ID
+		}
+		d.Groups[i] = gv
+		if g.BaseGroupID == nil {
+			d.MoveGroups = append(d.MoveGroups, g)
+		}
+	}
+	if d.CanEdit && d.ProjectID != "" {
+		bgs, _ := query(c.Env.Ctx, c.Env.DB, func(r *sql.Rows) (availBaseGroup, error) {
+			var bg availBaseGroup
+			return bg, r.Scan(&bg.ID, &bg.Name)
+		}, `SELECT b.id, COALESCE(b.name,'') FROM base_custom_field_groups b
+			WHERE b.project_id=? AND NOT EXISTS (SELECT 1 FROM custom_field_groups g WHERE g.board_id=? AND g.base_group_id=b.id)
+			ORDER BY b.created_at, b.id`, d.ProjectID, boardID)
+		d.BaseGroups = bgs
+	}
+	return c.RenderBlock("extras_board_fields.html", "extras_board_fields", d)
+}
+
 // cardOf extracts the card id from an op result (CardID string or *string).
 func cardOf(out any) string {
+	return strField(out, "CardID")
+}
+
+func boardOf(out any) string {
+	return strField(out, "BoardID")
+}
+
+func strField(out any, name string) string {
 	v := reflect.ValueOf(out)
 	for v.Kind() == reflect.Ptr && !v.IsNil() {
 		v = v.Elem()
@@ -268,7 +363,7 @@ func cardOf(out any) string {
 	if v.Kind() != reflect.Struct {
 		return ""
 	}
-	f := v.FieldByName("CardID")
+	f := v.FieldByName(name)
 	if !f.IsValid() {
 		return ""
 	}
@@ -282,6 +377,19 @@ func cardOf(out any) string {
 }
 
 func afterMutation(c *web.Ctx, section string, out any) error {
+	if section == "fields" && (c.R.FormValue("_ctx") == "settings" || c.R.URL.Query().Get("_ctx") == "settings") {
+		board := c.R.FormValue("_board")
+		if board == "" {
+			board = c.R.FormValue("boardId")
+		}
+		if board == "" {
+			board = boardOf(out)
+		}
+		if board == "" {
+			return ops.Invalid("board context missing")
+		}
+		return renderBoardFields(c, board)
+	}
 	card := c.R.FormValue("_card")
 	if card == "" {
 		card = cardOf(out)
@@ -371,6 +479,66 @@ func registerUI() {
 		})
 	}
 
+	// Board settings custom-fields fragment + drag-drop / group move.
+	web.Route("GET /ui/boards/{boardId}/custom-fields", func(c *web.Ctx) error {
+		return renderBoardFields(c, c.R.PathValue("boardId"))
+	})
+	web.Route("POST /ui/boards/{boardId}/custom-fields/drop", func(c *web.Ctx) error {
+		c.R.Body = http.MaxBytesReader(c.W, c.R.Body, ops.DefaultMaxBody)
+		if err := c.R.ParseForm(); err != nil {
+			return ops.Invalid("invalid form data")
+		}
+		boardID := c.R.PathValue("boardId")
+		if err := authz.RequireBoard(c.Env, boardID, authz.Edit); err != nil {
+			return err
+		}
+		id := c.R.FormValue("id")
+		var curBoard, curGroup string
+		if err := c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT COALESCE(board_id,''), COALESCE(group_id,'') FROM custom_fields WHERE id=?`, id).Scan(&curBoard, &curGroup); err != nil || curBoard != boardID {
+			return ops.NotFound("custom field")
+		}
+		in := &FieldUpdateIn{
+			ID:       id,
+			AfterID:  c.R.FormValue("afterId"),
+			BeforeID: c.R.FormValue("beforeId"),
+		}
+		if c.R.Form.Has("container") {
+			wantGroup := c.R.FormValue("container")
+			if wantGroup != curGroup {
+				in.GroupID = &wantGroup
+			}
+		}
+		if _, err := ops.Call(c.Env, "customfield.update", in); err != nil {
+			return err
+		}
+		c.W.Header().Set("HX-Retarget", "#set-fields-in")
+		c.W.Header().Set("HX-Reswap", "innerHTML")
+		return renderBoardFields(c, boardID)
+	})
+	web.Route("POST /ui/boards/{boardId}/custom-field-groups/{id}/move", func(c *web.Ctx) error {
+		c.R.Body = http.MaxBytesReader(c.W, c.R.Body, ops.DefaultMaxBody)
+		if err := c.R.ParseForm(); err != nil {
+			return ops.Invalid("invalid form data")
+		}
+		boardID := c.R.PathValue("boardId")
+		if err := authz.RequireBoard(c.Env, boardID, authz.Edit); err != nil {
+			return err
+		}
+		id := c.R.PathValue("id")
+		g, err := loadGroup(c.Env, c.Env.DB, id)
+		if err != nil || !g.Board.Valid || g.Board.String != boardID {
+			return ops.NotFound("custom field group")
+		}
+		if _, err := ops.Call(c.Env, "customfieldgroup.update", &GroupUpdateIn{
+			ID:       id,
+			AfterID:  c.R.FormValue("afterId"),
+			BeforeID: c.R.FormValue("beforeId"),
+		}); err != nil {
+			return err
+		}
+		return renderBoardFields(c, boardID)
+	})
+
 	// Custom fields take a textarea of options, so bind them by hand.
 	web.Route("POST /ui/custom-fields", func(c *web.Ctx) error {
 		c.R.Body = http.MaxBytesReader(c.W, c.R.Body, ops.DefaultMaxBody)
@@ -378,7 +546,7 @@ func registerUI() {
 			return ops.Invalid("invalid form data")
 		}
 		f := c.R.Form
-		out, err := ops.Call(c.Env, "customfield.create", &FieldCreateIn{GroupID: f.Get("groupId"), BaseGroupID: f.Get("baseGroupId"),
+		out, err := ops.Call(c.Env, "customfield.create", &FieldCreateIn{BoardID: f.Get("boardId"), GroupID: f.Get("groupId"), BaseGroupID: f.Get("baseGroupId"),
 			Name: f.Get("name"), Type: f.Get("type"), Options: splitOptions(f.Get("options")), ShowOnFrontOfCard: formBool(f.Get("showOnFrontOfCard"))})
 		if err != nil {
 			return err
@@ -391,7 +559,11 @@ func registerUI() {
 			return ops.Invalid("invalid form data")
 		}
 		f := c.R.Form
-		in := &FieldUpdateIn{ID: c.R.PathValue("id")}
+		in := &FieldUpdateIn{ID: c.R.PathValue("id"), AfterID: f.Get("afterId"), BeforeID: f.Get("beforeId")}
+		if f.Has("groupId") {
+			v := f.Get("groupId")
+			in.GroupID = &v
+		}
 		if f.Has("name") {
 			v := f.Get("name")
 			in.Name = &v

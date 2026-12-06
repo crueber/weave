@@ -60,12 +60,48 @@ func init() {
 			}
 			return v
 		},
+		"cards_when_date": func(s any) string {
+			var v string
+			switch x := s.(type) {
+			case *string:
+				if x != nil {
+					v = *x
+				}
+			case string:
+				v = x
+			}
+			v = strings.TrimSpace(v)
+			if len(v) == 10 {
+				if t, err := time.Parse("2006-01-02", v); err == nil {
+					return t.Format("Jan 2, 2006")
+				}
+			}
+			if t, err := parseTime(v); err == nil {
+				return t.Format("Jan 2, 2006 15:04")
+			}
+			return v
+		},
 		"cards_dt": func(s *string) string {
 			if s == nil {
 				return ""
 			}
 			if t, err := parseTime(*s); err == nil {
 				return t.Format("2006-01-02T15:04")
+			}
+			return ""
+		},
+		"cards_date_ptr": func(s *string) string {
+			if s == nil {
+				return ""
+			}
+			v := strings.TrimSpace(*s)
+			if len(v) == 10 {
+				if _, err := time.Parse("2006-01-02", v); err == nil {
+					return v
+				}
+			}
+			if t, err := parseTime(v); err == nil {
+				return t.Format("2006-01-02")
 			}
 			return ""
 		},
@@ -91,9 +127,9 @@ func init() {
 			}
 			return false
 		},
-		"cards_rec":      func(s *string) *Recurrence { return parseRecurrence(s) },
-		"cards_freqs":    func() []string { return []string{"daily", "weekly", "monthly", "yearly"} },
-		"cards_weekdays": func() []string { return weekdayNames },
+		"cards_rec":        func(s *string) *Recurrence { return parseRecurrence(s) },
+		"cards_freqs":      func() []string { return []string{"daily", "weekly", "monthly", "yearly"} },
+		"cards_weekdays":   func() []string { return weekdayNames },
 		"cards_valid_icon": boards.ValidLabelIcon,
 		"cards_valid_pat":  boards.ValidLabelPattern,
 		"cards_label_class": func(c string) string {
@@ -187,6 +223,21 @@ func init() {
 	})
 
 	web.Route("POST /ui/cards/{id}/update", uiUpdate)
+	web.Route("POST /ui/cards/{id}/start", func(c *web.Ctx) error {
+		c.R.Body = http.MaxBytesReader(c.W, c.R.Body, ops.DefaultMaxBody)
+		if err := c.R.ParseForm(); err != nil {
+			return ops.Invalid("invalid form data")
+		}
+		id := c.R.PathValue("id")
+		if _, err := c.Do("card.start.set"); err != nil {
+			return err
+		}
+		if c.R.Form.Get("_part") == "none" {
+			c.W.WriteHeader(http.StatusNoContent)
+			return nil
+		}
+		return renderModal(c, id, "view", nil)
+	})
 	web.Route("POST /ui/cards/{id}/due", func(c *web.Ctx) error {
 		c.R.Body = http.MaxBytesReader(c.W, c.R.Body, ops.DefaultMaxBody)
 		if err := c.R.ParseForm(); err != nil {
@@ -242,11 +293,13 @@ func init() {
 		if c.R.Form.Get("listId") == "" && c.R.Form.Get("container") != "" { // weave.js sortable posts "container"
 			c.R.Form.Set("listId", c.R.Form.Get("container"))
 		}
-		if _, err := doOn(c, "card.move"); err != nil {
+		out, err := doOn(c, "card.move")
+		if err != nil {
 			return err
 		}
 		if c.R.Form.Get("_part") == "modal" {
-			return renderModal(c, c.R.PathValue("id"), "view", nil)
+			moved := out.(Card)
+			return renderModalOn(c, c.R.PathValue("id"), moved.BoardID, "view", nil)
 		}
 		c.W.WriteHeader(http.StatusNoContent)
 		return nil
@@ -399,10 +452,15 @@ type modalData struct {
 	// Caps: the card's capabilities (authz.CardPlacing: CanPlace, CanRemoveFromBoard). ShowBoards: the Boards row
 	// shows (several visible boards, or the caller may add the card to one). Others: the other boards the caller can
 	// see (the "also on N other boards" wording of archive and delete). CanRemoveHere: "Remove from this board".
-	Caps          authz.CardCaps
-	ShowBoards    bool
-	Others        int
-	CanRemoveHere bool
+	Caps            authz.CardCaps
+	ShowBoards      bool
+	Others          int
+	CanRemoveHere   bool
+	CanMove         bool
+	BoardLists      []ListOpt
+	OtherBoardLists []ListOpt
+	PrevList        *ListOpt
+	NextList        *ListOpt
 }
 
 // sheetBoard is one visible placement as the card sheet shows it.
@@ -421,13 +479,40 @@ func cardGetOn(c *web.Ctx, id string) (Card, error) {
 }
 
 func buildModal(c *web.Ctx, id, mode string, locker *EditHolder) (modalData, error) {
+	return buildModalOn(c, id, c.BoardHint(), mode, locker)
+}
+
+func buildModalOn(c *web.Ctx, id, boardID, mode string, locker *EditHolder) (modalData, error) {
 	d := modalData{DescMode: mode, Locker: locker}
 	var err error
-	if d.Card, err = cardGetOn(c, id); err != nil {
+	if d.Card, err = ops.Typed[Card](c.Env, "card.get", GetIn{ID: id, BoardID: boardID}); err != nil {
 		return d, err
 	}
 	if d.Opts, err = ops.Typed[Options](c.Env, "card.options", OptionsIn{ID: id, BoardID: d.Card.BoardID}); err != nil {
 		return d, err
+	}
+	d.CanMove = d.Opts.CanEditHere && !d.Card.IsTemplate && !d.Card.IsDraft && len(d.Opts.Lists) > 0
+	for _, l := range d.Opts.Lists {
+		if l.BoardID == d.Card.BoardID {
+			d.BoardLists = append(d.BoardLists, l)
+		} else {
+			d.OtherBoardLists = append(d.OtherBoardLists, l)
+		}
+	}
+	if d.CanMove {
+		for i := range d.BoardLists {
+			if d.BoardLists[i].ID == d.Card.ListID {
+				if i > 0 {
+					l := d.BoardLists[i-1]
+					d.PrevList = &l
+				}
+				if i+1 < len(d.BoardLists) {
+					l := d.BoardLists[i+1]
+					d.NextList = &l
+				}
+				break
+			}
+		}
 	}
 	// Partition board labels & selected card labels into first-class LabelGroups (Option 1) + ungrouped.
 	optsByGroup := make(map[string][]LabelOpt, len(d.Opts.LabelGroups)+1)
@@ -512,7 +597,11 @@ func sheetBoards(card Card, caps authz.CardCaps) []sheetBoard {
 }
 
 func renderModal(c *web.Ctx, id, mode string, locker *EditHolder) error {
-	d, err := buildModal(c, id, mode, locker)
+	return renderModalOn(c, id, c.BoardHint(), mode, locker)
+}
+
+func renderModalOn(c *web.Ctx, id, boardID, mode string, locker *EditHolder) error {
+	d, err := buildModalOn(c, id, boardID, mode, locker)
 	if err != nil {
 		return err
 	}
@@ -620,7 +709,7 @@ func uiCalendar(c *web.Ctx) error {
 		prevDayStr := dayDate.AddDate(0, 0, -1).Format("2006-01-02")
 		monthStr := dayDate.Format("2006-01")
 		bmeta := map[string]projBoardMeta{board: {ID: board, Name: cr.Board.Name, Color: col}}
-		items, total, truncated, err := loadProjectDayCards(c.Env, []string{board}, bmeta, dayStr, loc, today, false, show)
+		items, total, truncated, err := loadProjectDayCards(c.Env, []string{board}, bmeta, dayStr, loc, today, false, show, "all")
 		if err != nil {
 			return err
 		}
@@ -639,7 +728,7 @@ func uiCalendar(c *web.Ctx) error {
 	}
 	out, err := loadProjectCalendar(c.Env, "", cr.ProjectName,
 		[]projBoardMeta{{ID: board, Name: cr.Board.Name, Color: col, CanEdit: authz.BoardLevel(c.Env, board) >= authz.Edit}},
-		[]string{board}, strings.TrimSpace(q.Get("month")), show, loc)
+		[]string{board}, strings.TrimSpace(q.Get("month")), show, "all", loc)
 	if err != nil {
 		return err
 	}
@@ -649,10 +738,10 @@ func uiCalendar(c *web.Ctx) error {
 	toCalChip := func(p ProjectCalCard) calChip {
 		return calChip{
 			CalendarCard: CalendarCard{
-				ID: p.ID, Name: p.Name, DueDate: p.DueDate, ClosedAt: p.ClosedAt, CalendarDate: p.CalendarDate,
+				ID: p.ID, Name: p.Name, StartDate: p.StartDate, DueDate: p.DueDate, ClosedAt: p.ClosedAt, CalendarDate: p.CalendarDate,
 				IsDueCompleted: p.IsDueCompleted, IsClosed: p.IsClosed, IsArchived: p.IsArchived, ListID: p.ListID, Colors: p.Colors,
 			},
-			Tip: buildCalTiming(p.IsClosed, p.IsArchived, p.DueDate, p.ClosedAt, today, loc, "", p.Name),
+			Tip: buildCalTiming(p.IsClosed, p.IsArchived, p.StartDate, p.DueDate, p.ClosedAt, today, loc, "", p.Name),
 		}
 	}
 	byDay := map[string][]calChip{}

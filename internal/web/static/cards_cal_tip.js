@@ -98,6 +98,7 @@
     var board = d.tipBoard || '';
     var status = d.tipStatus || '';
     var title = d.tipTitle || '';
+    var start = d.tipStart || '';
     var due = d.tipDue || '';
     var closed = d.tipClosed || '';
     var delta = d.tipDelta || '';
@@ -137,6 +138,9 @@
 
     var dates = document.createElement('div');
     dates.className = 'cal-tip-dates';
+    if (start) {
+      dates.appendChild(buildRow('Starts', start, '', ''));
+    }
     if (closed) {
       if (due) {
         dates.appendChild(buildRow('Due', due, '', ''));
@@ -144,7 +148,7 @@
       dates.appendChild(buildRow('Closed', closed, delta, tone));
     } else if (due) {
       dates.appendChild(buildRow('Due', due, delta, tone));
-    } else if (delta) {
+    } else if (delta && !start) {
       var empty = document.createElement('div');
       empty.className = 'cal-tip-empty';
       empty.textContent = delta;

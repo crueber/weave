@@ -762,6 +762,7 @@ Create a card at the end (or given position) of a list
 | `--listId` | path | string | yes | list to create the card in (active or closed list) |
 | `--name` | body | string | yes | card title |
 | `--description` | body | string |  |  |
+| `--startDate` | body | string |  | Start date (YYYY-MM-DD, YYYY-MM-DDTHH:MM, or RFC3339) |
 | `--dueDate` | body | string |  | RFC3339, YYYY-MM-DD or YYYY-MM-DDTHH:MM |
 | `--position` | body | number |  | explicit position; default end of list |
 | `--labelIds` | body | array<string> |  | label ids on this board to attach on creation (single-select groups keep the last one) |
@@ -1163,6 +1164,16 @@ Read a shared card anonymously
 |---|---|---|---|---|
 | `--token` | path | string | yes |  |
 
+### `weave card start.set`
+
+Set or clear the start date  
+`PUT /cards/{id}/start` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes |  |
+| `--startDate` | body | string |  | empty clears the start date |
+
 ### `weave card subscribe`
 
 Watch a card: get notified when it is moved, closed or re-opened, commented on or its due date changes (also clears a mute)  
@@ -1212,7 +1223,7 @@ Stop watching a card and mute it: no notifications about it even through a watch
 
 ### `weave card update`
 
-Update card title, description, due date or completion  
+Update card title, description, start date, due date or completion  
 `PATCH /cards/{id}` (auth: user)
 
 | flag | in | type | required | description |
@@ -1220,6 +1231,7 @@ Update card title, description, due date or completion
 | `--id` | path | string | yes |  |
 | `--name` | body | string |  |  |
 | `--description` | body | string |  | markdown-lite; empty string clears |
+| `--startDate` | body | string |  | Start date; empty string clears |
 | `--dueDate` | body | string |  | empty string clears |
 | `--isDueCompleted` | body | bool |  |  |
 
@@ -1401,12 +1413,13 @@ Update admin configuration (branding, SMTP, OIDC, registration, terms, board tem
 
 ### `weave customfield create`
 
-Add a field to a custom-field group or a project base group  
+Add a standalone field to a board, a group, or a project base group  
 `POST /custom-fields` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
-| `--groupId` | body | string |  | Add the field to this group |
+| `--boardId` | body | string |  | Add a standalone field to this board |
+| `--groupId` | body | string |  | or add the field to this group |
 | `--baseGroupId` | body | string |  | or add it to this project base group |
 | `--name` | body | string | yes |  |
 | `--type` | body | string |  | text\|number\|date\|checkbox\|select\|url (default text) |
@@ -1422,14 +1435,24 @@ Delete a custom field and its values
 |---|---|---|---|---|
 | `--id` | path | string | yes |  |
 
+### `weave customfield list`
+
+List a board's custom-field groups and standalone custom fields  
+`GET /boards/{boardId}/custom-fields` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--boardId` | path | string | yes |  |
+
 ### `weave customfield update`
 
-Edit a custom field (name, type, options, front-of-card, position)  
+Edit a custom field (name, type, options, group, front-of-card, position)  
 `PATCH /custom-fields/{id}` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--id` | path | string | yes |  |
+| `--groupId` | body | string |  | Move field to a group on the same board, or empty string for standalone |
 | `--name` | body | string |  |  |
 | `--type` | body | string |  | Changing the type clears the field's existing values |
 | `--options` | body | array<string> |  |  |
@@ -1442,20 +1465,20 @@ Edit a custom field (name, type, options, front-of-card, position)
 
 ### `weave customfieldgroup create`
 
-Create a custom-field group for a board (all cards) or a single card  
+Create a custom-field group for a board  
 `POST /custom-field-groups` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
-| `--boardId` | body | string |  | Create a board-wide group (applies to every card of the board) |
-| `--cardId` | body | string |  | Create a group for this card only |
+| `--boardId` | body | string |  | Board id for the custom-field group |
+| `--cardId` | body | string |  | Deprecated: custom field groups belong to a board, not a card |
 | `--baseGroupId` | body | string |  | Derive fields from a project base custom-field group |
 | `--name` | body | string |  | Group name (defaults to the base group name) |
 | `--repeatable` | body | bool |  | Repeatable groups are a table: each card can hold many rows |
 
 ### `weave customfieldgroup delete`
 
-Delete a custom-field group with its fields and values  
+Delete a custom-field group (non-repeatable fields become standalone board fields)  
 `DELETE /custom-field-groups/{id}` (auth: user)
 
 | flag | in | type | required | description |
@@ -1464,7 +1487,7 @@ Delete a custom-field group with its fields and values
 
 ### `weave customfieldgroup list`
 
-Custom-field groups applying to a card (board-wide + card-level) with fields, rows and values  
+Custom-field groups and standalone fields applying to a card on a board, with rows and values  
 `GET /cards/{cardId}/custom-field-groups` (auth: public)
 
 | flag | in | type | required | description |
@@ -1529,7 +1552,7 @@ Remove a card's value for a custom field
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--cardId` | path | string | yes |  |
-| `--groupId` | body | string | yes |  |
+| `--groupId` | body | string |  | Group id (empty for standalone board fields) |
 | `--fieldId` | body | string | yes |  |
 | `--rowId` | body | string |  |  |
 
@@ -1541,7 +1564,7 @@ Set a card's value for a custom field (validated by field type); empty clears
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--cardId` | path | string | yes |  |
-| `--groupId` | body | string | yes |  |
+| `--groupId` | body | string |  | Group id (empty for standalone board fields) |
 | `--fieldId` | body | string | yes |  |
 | `--rowId` | body | string |  | Row id for repeatable groups; empty otherwise |
 | `--content` | body | string |  | Value; empty clears (checkbox: true\|false) |
@@ -1948,13 +1971,13 @@ Move all cards of a list into another list of the same board
 
 ### `weave list sort`
 
-Sort a list's cards by name, due date or creation time  
+Sort a list's cards by name, start date, due date or creation time  
 `POST /lists/{id}/sort` (auth: user)
 
 | flag | in | type | required | description |
 |---|---|---|---|---|
 | `--id` | path | string | yes |  |
-| `--field` | body | string | yes | name \| dueDate \| createdAt |
+| `--field` | body | string | yes | name \| startDate \| dueDate \| createdAt |
 | `--order` | body | string |  | asc (default) \| desc |
 
 ### `weave list subscribe`
@@ -2134,6 +2157,7 @@ Completed cards across viewable boards of a project between two dates (YYYY-MM-D
 | `--to` | query | string |  | end date YYYY-MM-DD (inclusive, default today) |
 | `--boardId` | query | string |  | optional comma-separated board ids to filter |
 | `--show` | query | string |  | which cards to include: active (default), archived, or all |
+| `--includeSubprojects` | query | bool |  | include boards from all sub-projects (every descendant project the caller can view) |
 
 ### `weave project background.delete`
 
@@ -2178,7 +2202,7 @@ Upload a background image (thumbnail generated)
 
 ### `weave project calendar`
 
-Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date; active by default, or archived/all via show)  
+Unified calendar of all viewable boards in a project (open cards by due date, closed cards by closed date; active by default, or archived/all via show; card state open by default, or closed/all via state)  
 `GET /projects/{projectId}/calendar` (auth: user)
 
 | flag | in | type | required | description |
@@ -2187,6 +2211,8 @@ Unified calendar of all viewable boards in a project (open cards by due date, cl
 | `--month` | query | string |  | YYYY-MM, default current month |
 | `--boardId` | query | string |  | optional comma-separated board ids to filter |
 | `--show` | query | string |  | which cards to include: active (default), archived, or all |
+| `--state` | query | string |  | which cards: open (default), closed, or all |
+| `--includeSubprojects` | query | bool |  | include boards from all sub-projects (every descendant project the caller can view) |
 
 ### `weave project children`
 

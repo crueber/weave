@@ -19,6 +19,7 @@ var fieldTypes = map[string]bool{"text": true, "number": true, "date": true, "ch
 
 type FieldItem struct {
 	ID                string   `json:"id"`
+	BoardID           *string  `json:"boardId,omitempty"`
 	GroupID           *string  `json:"groupId"`
 	BaseGroupID       *string  `json:"baseGroupId"`
 	Name              string   `json:"name"`
@@ -26,6 +27,15 @@ type FieldItem struct {
 	Options           []string `json:"options"`
 	Position          float64  `json:"position"`
 	ShowOnFrontOfCard bool     `json:"showOnFrontOfCard"`
+}
+
+type BoardFieldsIn struct {
+	BoardID string `path:"boardId"`
+}
+
+type BoardFieldsOut struct {
+	Groups []GroupItem `json:"groups"`
+	Fields []FieldItem `json:"fields"`
 }
 
 // RowItem is one row of a group's table for a card. Non-repeatable groups have a single row with id "".
@@ -64,8 +74,8 @@ type GroupListIn struct {
 	BoardID string `query:"boardId" desc:"context board when the card is on several boards: its board-wide groups are shown (card-level groups always are); default as card.get"`
 }
 type GroupCreateIn struct {
-	BoardID     string `json:"boardId" desc:"Create a board-wide group (applies to every card of the board)"`
-	CardID      string `json:"cardId" desc:"Create a group for this card only"`
+	BoardID     string `json:"boardId" desc:"Board id for the custom-field group"`
+	CardID      string `json:"cardId" desc:"Deprecated: custom field groups belong to a board, not a card"`
 	BaseGroupID string `json:"baseGroupId" desc:"Derive fields from a project base custom-field group"`
 	Name        string `json:"name" desc:"Group name (defaults to the base group name)"`
 	Repeatable  bool   `json:"repeatable" desc:"Repeatable groups are a table: each card can hold many rows"`
@@ -79,7 +89,8 @@ type GroupUpdateIn struct {
 	BeforeID   string   `json:"beforeId"`
 }
 type FieldCreateIn struct {
-	GroupID           string   `json:"groupId" desc:"Add the field to this group"`
+	BoardID           string   `json:"boardId" desc:"Add a standalone field to this board"`
+	GroupID           string   `json:"groupId" desc:"or add the field to this group"`
 	BaseGroupID       string   `json:"baseGroupId" desc:"or add it to this project base group"`
 	Name              string   `json:"name" required:"true"`
 	Type              string   `json:"type" desc:"text|number|date|checkbox|select|url (default text)"`
@@ -88,6 +99,7 @@ type FieldCreateIn struct {
 }
 type FieldUpdateIn struct {
 	ID                string    `path:"id"`
+	GroupID           *string   `json:"groupId" desc:"Move field to a group on the same board, or empty string for standalone"`
 	Name              *string   `json:"name"`
 	Type              *string   `json:"type" desc:"Changing the type clears the field's existing values"`
 	Options           *[]string `json:"options"`
@@ -98,14 +110,14 @@ type FieldUpdateIn struct {
 }
 type ValueSetIn struct {
 	CardID  string `path:"cardId"`
-	GroupID string `json:"groupId" required:"true"`
+	GroupID string `json:"groupId" desc:"Group id (empty for standalone board fields)"`
 	FieldID string `json:"fieldId" required:"true"`
 	RowID   string `json:"rowId" desc:"Row id for repeatable groups; empty otherwise"`
 	Content string `json:"content" desc:"Value; empty clears (checkbox: true|false)"`
 }
 type ValueClearIn struct {
 	CardID  string `path:"cardId"`
-	GroupID string `json:"groupId" required:"true"`
+	GroupID string `json:"groupId" desc:"Group id (empty for standalone board fields)"`
 	FieldID string `json:"fieldId" required:"true"`
 	RowID   string `json:"rowId"`
 }
@@ -149,10 +161,10 @@ func (g groupRow) scope() (string, []any) {
 
 func scanField(r *sql.Rows) (FieldItem, error) {
 	var f FieldItem
-	var gid, bid, opts sql.NullString
+	var boardID, gid, bid, opts sql.NullString
 	var front int
-	err := r.Scan(&f.ID, &gid, &bid, &f.Name, &f.Type, &opts, &f.Position, &front)
-	f.GroupID, f.BaseGroupID, f.ShowOnFrontOfCard = strp(gid), strp(bid), front != 0
+	err := r.Scan(&f.ID, &boardID, &gid, &bid, &f.Name, &f.Type, &opts, &f.Position, &front)
+	f.BoardID, f.GroupID, f.BaseGroupID, f.ShowOnFrontOfCard = strp(boardID), strp(gid), strp(bid), front != 0
 	f.Options = []string{}
 	if opts.Valid {
 		_ = json.Unmarshal([]byte(opts.String), &f.Options)
@@ -160,7 +172,7 @@ func scanField(r *sql.Rows) (FieldItem, error) {
 	return f, err
 }
 
-const fieldSelect = `SELECT id,group_id,base_group_id,name,type,options,position,show_on_front_of_card FROM custom_fields`
+const fieldSelect = `SELECT id,board_id,group_id,base_group_id,name,type,options,position,show_on_front_of_card FROM custom_fields`
 
 func groupFields(e *ops.Env, q querier, g groupRow) ([]FieldItem, error) {
 	if g.BaseGroup.Valid {
@@ -247,10 +259,9 @@ func cleanOptions(in []string) []string {
 	return out
 }
 
-// cardFields assembles every group applying to a card as seen on board (the context board: the caller can view the
-// card there) with fields, rows and values: that board's board-wide groups plus the card's own groups. Another
-// board's board-wide groups are not shown (their values stay stored). Runs in at most 4 constant queries.
-func cardFields(e *ops.Env, cardID, board string) ([]GroupItem, error) {
+// loadBoardGroupsWithFields loads a board's custom-field groups (with their merged own + base fields)
+// and its standalone board fields (group_id IS NULL).
+func loadBoardGroupsWithFields(e *ops.Env, board string) ([]groupRow, map[string][]FieldItem, []FieldItem, bool, error) {
 	groups, err := query(e.Ctx, e.DB, func(r *sql.Rows) (groupRow, error) {
 		var g groupRow
 		var rep int
@@ -259,44 +270,108 @@ func cardFields(e *ops.Env, cardID, board string) ([]GroupItem, error) {
 		return g, err
 	}, `SELECT g.id,g.board_id,g.card_id,g.base_group_id,COALESCE(g.name,b.name,''),g.repeatable,g.position
 		FROM custom_field_groups g LEFT JOIN base_custom_field_groups b ON b.id=g.base_group_id
-		WHERE g.board_id=? OR g.card_id=? ORDER BY (g.board_id IS NULL), g.position, g.id`, board, cardID)
-	if err != nil || len(groups) == 0 {
-		return []GroupItem{}, err
+		WHERE g.board_id=? ORDER BY g.position, g.id`, board)
+	if err != nil {
+		return nil, nil, nil, false, err
 	}
-	gIDs := make([]any, 0, len(groups))
-	var bIDs []any
-	seenBase := map[string]bool{}
+	standalone, err := query(e.Ctx, e.DB, scanField, fieldSelect+` WHERE board_id=? AND group_id IS NULL ORDER BY position, id`, board)
+	if err != nil {
+		return nil, nil, nil, false, err
+	}
+	mergedByGroup := map[string][]FieldItem{}
 	hasRepeatable := false
+	if len(groups) > 0 {
+		gIDs := make([]any, 0, len(groups))
+		var bIDs []any
+		seenBase := map[string]bool{}
+		for _, g := range groups {
+			gIDs = append(gIDs, g.ID)
+			if g.BaseGroup.Valid && g.BaseGroup.String != "" && !seenBase[g.BaseGroup.String] {
+				seenBase[g.BaseGroup.String] = true
+				bIDs = append(bIDs, g.BaseGroup.String)
+			}
+			if g.Repeatable {
+				hasRepeatable = true
+			}
+		}
+		fq := fieldSelect + ` WHERE group_id IN (` + inPlaceholders(len(gIDs)) + `)`
+		fargs := gIDs
+		if len(bIDs) > 0 {
+			fq += ` OR base_group_id IN (` + inPlaceholders(len(bIDs)) + `)`
+			fargs = append(fargs, bIDs...)
+		}
+		fq += ` ORDER BY position,id`
+		allFields, err := query(e.Ctx, e.DB, scanField, fq, fargs...)
+		if err != nil {
+			return nil, nil, nil, false, err
+		}
+		fieldsByGroup := map[string][]FieldItem{}
+		fieldsByBase := map[string][]FieldItem{}
+		for _, f := range allFields {
+			if f.GroupID != nil {
+				fieldsByGroup[*f.GroupID] = append(fieldsByGroup[*f.GroupID], f)
+			}
+			if f.BaseGroupID != nil {
+				fieldsByBase[*f.BaseGroupID] = append(fieldsByBase[*f.BaseGroupID], f)
+			}
+		}
+		for _, g := range groups {
+			own := fieldsByGroup[g.ID]
+			var fields []FieldItem
+			if g.BaseGroup.Valid && g.BaseGroup.String != "" {
+				base := fieldsByBase[g.BaseGroup.String]
+				if len(own) == 0 {
+					fields = append([]FieldItem{}, base...)
+				} else if len(base) == 0 {
+					fields = append([]FieldItem{}, own...)
+				} else {
+					fields = make([]FieldItem, 0, len(own)+len(base))
+					fields = append(fields, own...)
+					fields = append(fields, base...)
+					sort.Slice(fields, func(i, j int) bool {
+						if fields[i].Position != fields[j].Position {
+							return fields[i].Position < fields[j].Position
+						}
+						return fields[i].ID < fields[j].ID
+					})
+				}
+			} else {
+				fields = append([]FieldItem{}, own...)
+			}
+			mergedByGroup[g.ID] = fields
+		}
+	}
+	return groups, mergedByGroup, standalone, hasRepeatable, nil
+}
+
+func boardFields(e *ops.Env, board string) (BoardFieldsOut, error) {
+	groups, mergedByGroup, standalone, _, err := loadBoardGroupsWithFields(e, board)
+	if err != nil {
+		return BoardFieldsOut{}, err
+	}
+	outGroups := make([]GroupItem, 0, len(groups))
 	for _, g := range groups {
-		gIDs = append(gIDs, g.ID)
-		if g.BaseGroup.Valid && g.BaseGroup.String != "" && !seenBase[g.BaseGroup.String] {
-			seenBase[g.BaseGroup.String] = true
-			bIDs = append(bIDs, g.BaseGroup.String)
+		fields := mergedByGroup[g.ID]
+		if fields == nil {
+			fields = []FieldItem{}
 		}
-		if g.Repeatable {
-			hasRepeatable = true
-		}
+		outGroups = append(outGroups, groupItem(g, fields))
 	}
-	fq := fieldSelect + ` WHERE group_id IN (` + inPlaceholders(len(gIDs)) + `)`
-	fargs := gIDs
-	if len(bIDs) > 0 {
-		fq += ` OR base_group_id IN (` + inPlaceholders(len(bIDs)) + `)`
-		fargs = append(fargs, bIDs...)
+	if standalone == nil {
+		standalone = []FieldItem{}
 	}
-	fq += ` ORDER BY position,id`
-	allFields, err := query(e.Ctx, e.DB, scanField, fq, fargs...)
+	return BoardFieldsOut{Groups: outGroups, Fields: standalone}, nil
+}
+
+// cardFields assembles every group and standalone field applying to a card as seen on board (the context board:
+// the caller can view the card there) with fields, rows and values. Another board's fields are not shown.
+func cardFields(e *ops.Env, cardID, board string) ([]GroupItem, error) {
+	groups, mergedByGroup, standalone, hasRepeatable, err := loadBoardGroupsWithFields(e, board)
 	if err != nil {
 		return nil, err
 	}
-	fieldsByGroup := map[string][]FieldItem{}
-	fieldsByBase := map[string][]FieldItem{}
-	for _, f := range allFields {
-		if f.GroupID != nil {
-			fieldsByGroup[*f.GroupID] = append(fieldsByGroup[*f.GroupID], f)
-		}
-		if f.BaseGroupID != nil {
-			fieldsByBase[*f.BaseGroupID] = append(fieldsByBase[*f.BaseGroupID], f)
-		}
+	if len(groups) == 0 && len(standalone) == 0 {
+		return []GroupItem{}, nil
 	}
 	rowsByGroup := map[string][]RowItem{}
 	if hasRepeatable {
@@ -319,36 +394,35 @@ func cardFields(e *ops.Env, cardID, board string) ([]GroupItem, error) {
 		err := r.Scan(&v.GroupID, &v.FieldID, &v.RowID, &c)
 		v.Content = c.String
 		return v, err
-	}, `SELECT group_id,field_id,row_id,content FROM custom_field_values WHERE card_id=?`, cardID)
+	}, `SELECT COALESCE(group_id,''),field_id,row_id,content FROM custom_field_values WHERE card_id=?`, cardID)
 	if err != nil {
 		return nil, err
 	}
 	for _, v := range vs {
 		vals[vk{v.GroupID, v.FieldID, v.RowID}] = v.Content
 	}
-	out := make([]GroupItem, 0, len(groups))
-	for _, g := range groups {
-		own := fieldsByGroup[g.ID]
-		var fields []FieldItem
-		if g.BaseGroup.Valid && g.BaseGroup.String != "" {
-			base := fieldsByBase[g.BaseGroup.String]
-			if len(own) == 0 {
-				fields = append([]FieldItem{}, base...)
-			} else if len(base) == 0 {
-				fields = append([]FieldItem{}, own...)
-			} else {
-				fields = make([]FieldItem, 0, len(own)+len(base))
-				fields = append(fields, own...)
-				fields = append(fields, base...)
-				sort.Slice(fields, func(i, j int) bool {
-					if fields[i].Position != fields[j].Position {
-						return fields[i].Position < fields[j].Position
-					}
-					return fields[i].ID < fields[j].ID
-				})
+	out := make([]GroupItem, 0, len(groups)+1)
+	if len(standalone) > 0 {
+		ri := RowItem{ID: "", CardID: cardID, GroupID: "", Values: map[string]string{}}
+		for _, f := range standalone {
+			if c, ok := vals[vk{"", f.ID, ""}]; ok {
+				ri.Values[f.ID] = c
 			}
-		} else {
-			fields = append([]FieldItem{}, own...)
+		}
+		b := board
+		out = append(out, GroupItem{
+			ID:      "",
+			Scope:   "board",
+			BoardID: &b,
+			Name:    "",
+			Fields:  standalone,
+			Rows:    []RowItem{ri},
+		})
+	}
+	for _, g := range groups {
+		fields := mergedByGroup[g.ID]
+		if fields == nil {
+			fields = []FieldItem{}
 		}
 		it := groupItem(g, fields)
 		rowIDs := []RowItem{{ID: "", CardID: cardID, GroupID: g.ID}}
@@ -370,7 +444,16 @@ func cardFields(e *ops.Env, cardID, board string) ([]GroupItem, error) {
 }
 
 func init() {
-	ops.Register(ops.Op{Name: "customfieldgroup.list", Summary: "Custom-field groups applying to a card (board-wide + card-level) with fields, rows and values",
+	ops.Register(ops.Op{Name: "customfield.list", Summary: "List a board's custom-field groups and standalone custom fields",
+		Method: "GET", Path: "/boards/{boardId}/custom-fields", Auth: ops.AuthUser, UI: "GET /ui/boards/{boardId}/custom-fields"},
+		func(e *ops.Env, in BoardFieldsIn) (BoardFieldsOut, error) {
+			if err := authz.RequireBoard(e, in.BoardID, authz.View); err != nil {
+				return BoardFieldsOut{}, err
+			}
+			return boardFields(e, in.BoardID)
+		})
+
+	ops.Register(ops.Op{Name: "customfieldgroup.list", Summary: "Custom-field groups and standalone fields applying to a card on a board, with rows and values",
 		Method: "GET", Path: "/cards/{cardId}/custom-field-groups", Auth: ops.AuthPublic, UI: "GET /ui/cards/{id}/fields"},
 		func(e *ops.Env, in GroupListIn) ([]GroupItem, error) {
 			a, err := authz.CardAccessFor(e, in.CardID, in.BoardID)
@@ -380,18 +463,16 @@ func init() {
 			return cardFields(e, in.CardID, a.BoardID)
 		})
 
-	ops.Register(ops.Op{Name: "customfieldgroup.create", Summary: "Create a custom-field group for a board (all cards) or a single card", Method: "POST", Path: "/custom-field-groups",
+	ops.Register(ops.Op{Name: "customfieldgroup.create", Summary: "Create a custom-field group for a board", Method: "POST", Path: "/custom-field-groups",
 		UI: "POST /ui/custom-field-groups"}, func(e *ops.Env, in GroupCreateIn) (GroupItem, error) {
-		if (in.BoardID == "") == (in.CardID == "") {
-			return GroupItem{}, ops.Invalid("exactly one of boardId or cardId is required")
+		if in.CardID != "" {
+			return GroupItem{}, ops.Invalid("custom field groups belong to a board, not a card")
 		}
-		board, cardID := in.BoardID, in.CardID
-		if cardID != "" {
-			var err error
-			if board, err = authz.RequireCard(e, cardID, authz.Edit); err != nil {
-				return GroupItem{}, err
-			}
-		} else if err := authz.RequireBoard(e, board, authz.Edit); err != nil {
+		if in.BoardID == "" {
+			return GroupItem{}, ops.Invalid("boardId is required")
+		}
+		board := in.BoardID
+		if err := authz.RequireBoard(e, board, authz.Edit); err != nil {
 			return GroupItem{}, err
 		}
 		name := strings.TrimSpace(in.Name)
@@ -410,14 +491,9 @@ func init() {
 		}
 		id := db.NewID()
 		err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-			var pos float64
-			if cardID != "" {
-				pos = endPosition(e.Ctx, tx, "custom_field_groups", "card_id=?", cardID)
-			} else {
-				pos = endPosition(e.Ctx, tx, "custom_field_groups", "board_id=?", board)
-			}
-			_, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_field_groups(id,board_id,card_id,base_group_id,name,repeatable,position,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-				id, nz(in.BoardID), nz(cardID), base, nz(name), b2i(in.Repeatable), pos, db.Now())
+			pos := endPosition(e.Ctx, tx, "custom_field_groups", "board_id=?", board)
+			_, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_field_groups(id,board_id,card_id,base_group_id,name,repeatable,position,created_at) VALUES(?,?,NULL,?,?,?,?,?)`,
+				id, board, base, nz(name), b2i(in.Repeatable), pos, db.Now())
 			return err
 		})
 		if err != nil {
@@ -425,7 +501,7 @@ func init() {
 		}
 		g, _ := loadGroup(e, e.DB, id)
 		fields, _ := groupFields(e, e.DB, g)
-		emit(e, "customFieldGroupCreate", board, cardID, "customfieldgroup.created", map[string]any{"groupId": id, "name": g.Name})
+		emit(e, "customFieldGroupCreate", board, "", "customfieldgroup.created", map[string]any{"groupId": id, "name": g.Name})
 		return groupItem(g, fields), nil
 	})
 
@@ -492,23 +568,43 @@ func init() {
 		return groupItem(g, fields), nil
 	})
 
-	ops.Register(ops.Op{Name: "customfieldgroup.delete", Summary: "Delete a custom-field group with its fields and values", Method: "DELETE", Path: "/custom-field-groups/{id}",
+	ops.Register(ops.Op{Name: "customfieldgroup.delete", Summary: "Delete a custom-field group (non-repeatable fields become standalone board fields)", Method: "DELETE", Path: "/custom-field-groups/{id}",
 		UI: "POST /ui/custom-field-groups/{id}/delete"}, func(e *ops.Env, in IDIn) (DeletedOut, error) {
 		g, board, err := groupAuth(e, in.ID, authz.Edit)
 		if err != nil {
 			return DeletedOut{}, err
 		}
-		if _, err := e.DB.ExecContext(e.Ctx, `DELETE FROM custom_field_groups WHERE id=?`, in.ID); err != nil {
+		err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+			if g.Repeatable || g.BaseGroup.Valid || !g.Board.Valid {
+				if _, err := tx.ExecContext(e.Ctx, `DELETE FROM custom_field_values WHERE group_id=?`, in.ID); err != nil {
+					return err
+				}
+			}
+			if !g.Board.Valid {
+				if _, err := tx.ExecContext(e.Ctx, `DELETE FROM custom_fields WHERE group_id=?`, in.ID); err != nil {
+					return err
+				}
+			}
+			_, err := tx.ExecContext(e.Ctx, `DELETE FROM custom_field_groups WHERE id=?`, in.ID)
+			return err
+		})
+		if err != nil {
 			return DeletedOut{}, err
 		}
 		emit(e, "customFieldGroupDelete", board, g.Card.String, "customfieldgroup.deleted", map[string]any{"groupId": in.ID, "name": g.Name})
 		return DeletedOut{ID: in.ID, CardID: g.Card.String}, nil
 	})
 
-	ops.Register(ops.Op{Name: "customfield.create", Summary: "Add a field to a custom-field group or a project base group", Method: "POST", Path: "/custom-fields",
+	ops.Register(ops.Op{Name: "customfield.create", Summary: "Add a standalone field to a board, a group, or a project base group", Method: "POST", Path: "/custom-fields",
 		UI: "POST /ui/custom-fields"}, func(e *ops.Env, in FieldCreateIn) (FieldItem, error) {
-		if (in.GroupID == "") == (in.BaseGroupID == "") {
-			return FieldItem{}, ops.Invalid("exactly one of groupId or baseGroupId is required")
+		targets := 0
+		for _, s := range []string{in.BoardID, in.GroupID, in.BaseGroupID} {
+			if s != "" {
+				targets++
+			}
+		}
+		if targets != 1 {
+			return FieldItem{}, ops.Invalid("exactly one of boardId, groupId, or baseGroupId is required")
 		}
 		typ := in.Type
 		if typ == "" {
@@ -528,8 +624,14 @@ func init() {
 		if err := ops.CheckLen("name", name, ops.MaxNameLen); err != nil {
 			return FieldItem{}, err
 		}
-		var board, cardID string
-		if in.GroupID != "" {
+		var board, fieldBoardID, cardID string
+		switch {
+		case in.BoardID != "":
+			if err := authz.RequireBoard(e, in.BoardID, authz.Edit); err != nil {
+				return FieldItem{}, err
+			}
+			board, fieldBoardID = in.BoardID, in.BoardID
+		case in.GroupID != "":
 			g, b, err := groupAuth(e, in.GroupID, authz.Edit)
 			if err != nil {
 				return FieldItem{}, err
@@ -538,7 +640,10 @@ func init() {
 				return FieldItem{}, ops.Invalid("fields of a base-derived group are managed on the base group")
 			}
 			board, cardID = b, g.Card.String
-		} else {
+			if g.Board.Valid {
+				fieldBoardID = g.Board.String
+			}
+		default:
 			var project string
 			if e.DB.QueryRowContext(e.Ctx, `SELECT project_id FROM base_custom_field_groups WHERE id=?`, in.BaseGroupID).Scan(&project) != nil {
 				return FieldItem{}, ops.NotFound("base custom field group")
@@ -551,13 +656,16 @@ func init() {
 		id := db.NewID()
 		err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 			var pos float64
-			if in.GroupID != "" {
+			switch {
+			case in.BoardID != "":
+				pos = endPosition(e.Ctx, tx, "custom_fields", "board_id=? AND group_id IS NULL", in.BoardID)
+			case in.GroupID != "":
 				pos = endPosition(e.Ctx, tx, "custom_fields", "group_id=?", in.GroupID)
-			} else {
+			default:
 				pos = endPosition(e.Ctx, tx, "custom_fields", "base_group_id=?", in.BaseGroupID)
 			}
-			_, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_fields(id,group_id,base_group_id,name,type,options,position,show_on_front_of_card) VALUES(?,?,?,?,?,?,?,?)`,
-				id, nz(in.GroupID), nz(in.BaseGroupID), name, typ, string(ob), pos, b2i(in.ShowOnFrontOfCard))
+			_, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_fields(id,board_id,group_id,base_group_id,name,type,options,position,show_on_front_of_card) VALUES(?,?,?,?,?,?,?,?,?)`,
+				id, nz(fieldBoardID), nz(in.GroupID), nz(in.BaseGroupID), name, typ, string(ob), pos, b2i(in.ShowOnFrontOfCard))
 			return err
 		})
 		if err != nil {
@@ -573,7 +681,7 @@ func init() {
 		return fs[0], nil
 	})
 
-	// fieldAuth resolves a field to its group/base group and authorizes the caller.
+	// fieldAuth resolves a field to its board, group, or base group and authorizes the caller.
 	fieldAuth := func(e *ops.Env, id string) (f FieldItem, board, cardID string, err error) {
 		fs, err := query(e.Ctx, e.DB, scanField, fieldSelect+` WHERE id=?`, id)
 		if err != nil {
@@ -592,13 +700,22 @@ func init() {
 			cardID = g.Card.String
 			return
 		}
+		if f.BoardID != nil {
+			board = *f.BoardID
+			err = authz.RequireBoard(e, board, authz.Edit)
+			return
+		}
+		if f.BaseGroupID == nil {
+			err = ops.NotFound("custom field")
+			return
+		}
 		var project string
 		_ = e.DB.QueryRowContext(e.Ctx, `SELECT project_id FROM base_custom_field_groups WHERE id=?`, *f.BaseGroupID).Scan(&project)
 		err = authz.RequireProject(e, project, authz.Manage)
 		return
 	}
 
-	ops.Register(ops.Op{Name: "customfield.update", Summary: "Edit a custom field (name, type, options, front-of-card, position)", Method: "PATCH", Path: "/custom-fields/{id}",
+	ops.Register(ops.Op{Name: "customfield.update", Summary: "Edit a custom field (name, type, options, group, front-of-card, position)", Method: "PATCH", Path: "/custom-fields/{id}",
 		UI: "POST /ui/custom-fields/{id}"}, func(e *ops.Env, in FieldUpdateIn) (FieldItem, error) {
 		f, board, cardID, err := fieldAuth(e, in.ID)
 		if err != nil {
@@ -618,6 +735,41 @@ func init() {
 		if typ == "select" && len(opts) == 0 {
 			return FieldItem{}, ops.Invalid("select fields need at least one option")
 		}
+
+		curGroup := ""
+		if f.GroupID != nil {
+			curGroup = *f.GroupID
+		}
+		wantGroup := curGroup
+		movingGroup := false
+		var srcRep, dstRep bool
+		if in.GroupID != nil {
+			if f.BaseGroupID != nil || f.BoardID == nil {
+				return FieldItem{}, ops.Invalid("only board custom fields can move between groups and standalone")
+			}
+			wantGroup = strings.TrimSpace(*in.GroupID)
+			if wantGroup != curGroup {
+				movingGroup = true
+				if curGroup != "" {
+					srcG, err := loadGroup(e, e.DB, curGroup)
+					if err != nil {
+						return FieldItem{}, err
+					}
+					srcRep = srcG.Repeatable
+				}
+				if wantGroup != "" {
+					dstG, err := loadGroup(e, e.DB, wantGroup)
+					if err != nil || !dstG.Board.Valid || dstG.Board.String != *f.BoardID {
+						return FieldItem{}, ops.NotFound("custom field group")
+					}
+					if dstG.BaseGroup.Valid {
+						return FieldItem{}, ops.Invalid("fields of a base-derived group are managed on the base group")
+					}
+					dstRep = dstG.Repeatable
+				}
+			}
+		}
+
 		err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 			ob, _ := json.Marshal(opts)
 			sets := []string{"type=?", "options=?"}
@@ -637,21 +789,49 @@ func init() {
 					return err
 				}
 			}
+			if movingGroup {
+				if srcRep || dstRep {
+					var n int
+					if err := tx.QueryRowContext(e.Ctx, `SELECT COUNT(*) FROM custom_field_values WHERE field_id=?`, in.ID).Scan(&n); err != nil {
+						return err
+					}
+					if n > 0 {
+						return ops.Conflict("cannot move a field with existing values into or out of a repeatable group")
+					}
+				}
+				sets, args = append(sets, "group_id=?"), append(args, nz(wantGroup))
+				if _, err := tx.ExecContext(e.Ctx, `UPDATE custom_field_values SET group_id=? WHERE field_id=?`, nz(wantGroup), in.ID); err != nil {
+					return err
+				}
+			}
 			if in.ShowOnFrontOfCard != nil {
 				sets, args = append(sets, "show_on_front_of_card=?"), append(args, b2i(*in.ShowOnFrontOfCard))
 			}
-			scope, scopeArgs := "group_id=?", []any{""}
-			if f.GroupID != nil {
-				scopeArgs[0] = *f.GroupID
-			} else {
-				scope, scopeArgs[0] = "base_group_id=?", *f.BaseGroupID
+			var scope string
+			var scopeArgs []any
+			switch {
+			case movingGroup && wantGroup != "":
+				scope, scopeArgs = "group_id=?", []any{wantGroup}
+			case movingGroup && wantGroup == "":
+				scope, scopeArgs = "board_id=? AND group_id IS NULL", []any{*f.BoardID}
+			case f.GroupID != nil:
+				scope, scopeArgs = "group_id=?", []any{*f.GroupID}
+			case f.BoardID != nil:
+				scope, scopeArgs = "board_id=? AND group_id IS NULL", []any{*f.BoardID}
+			default:
+				scope, scopeArgs = "base_group_id=?", []any{*f.BaseGroupID}
 			}
-			pos, ok, err := place(e.Ctx, tx, "custom_fields", scope, scopeArgs, in.ID, in.AfterID, in.BeforeID, in.Position)
-			if err != nil {
-				return err
-			}
-			if ok {
+			if movingGroup && in.AfterID == "" && in.BeforeID == "" && in.Position == nil {
+				pos := endPosition(e.Ctx, tx, "custom_fields", scope, scopeArgs...)
 				sets, args = append(sets, "position=?"), append(args, pos)
+			} else {
+				pos, ok, err := place(e.Ctx, tx, "custom_fields", scope, scopeArgs, in.ID, in.AfterID, in.BeforeID, in.Position)
+				if err != nil {
+					return err
+				}
+				if ok {
+					sets, args = append(sets, "position=?"), append(args, pos)
+				}
 			}
 			args = append(args, in.ID)
 			_, err = tx.ExecContext(e.Ctx, `UPDATE custom_fields SET `+strings.Join(sets, ",")+` WHERE id=?`, args...)
@@ -686,10 +866,31 @@ func init() {
 	})
 
 	// valueTarget validates (card, group, field, row) and returns the field and board.
+	// When groupID == "", the field must be a standalone board field on a placement board the caller can edit.
 	valueTarget := func(e *ops.Env, cardID, groupID, fieldID, rowID string) (FieldItem, groupRow, string, error) {
 		board, err := authz.RequireCard(e, cardID, authz.Edit)
 		if err != nil {
 			return FieldItem{}, groupRow{}, "", err
+		}
+		if groupID == "" {
+			fs, err := query(e.Ctx, e.DB, scanField, fieldSelect+` WHERE id=?`, fieldID)
+			if err != nil {
+				return FieldItem{}, groupRow{}, "", err
+			}
+			if len(fs) == 0 || fs[0].BoardID == nil {
+				return FieldItem{}, groupRow{}, "", ops.NotFound("custom field")
+			}
+			f := fs[0]
+			if authz.RequireCardOn(e, cardID, *f.BoardID, authz.Edit) != nil {
+				return f, groupRow{}, "", ops.NotFound("custom field")
+			}
+			if f.GroupID != nil {
+				return f, groupRow{}, "", ops.Invalid("groupId is required for grouped custom fields")
+			}
+			if rowID != "" {
+				return f, groupRow{}, "", ops.Invalid("rowId is only valid for repeatable groups")
+			}
+			return f, groupRow{Board: sql.NullString{String: *f.BoardID, Valid: true}}, *f.BoardID, nil
 		}
 		g, err := loadGroup(e, e.DB, groupID)
 		if err != nil || !appliesTo(e, g, cardID) {
@@ -730,7 +931,12 @@ func init() {
 		board, scope := groupScope(g, board)
 		out := ValueItem{CardID: in.CardID, GroupID: in.GroupID, FieldID: in.FieldID, RowID: in.RowID}
 		if in.Content == "" {
-			if _, err := e.DB.ExecContext(e.Ctx, `DELETE FROM custom_field_values WHERE card_id=? AND group_id=? AND field_id=? AND row_id=?`, in.CardID, in.GroupID, in.FieldID, in.RowID); err != nil {
+			if in.GroupID == "" {
+				_, err = e.DB.ExecContext(e.Ctx, `DELETE FROM custom_field_values WHERE card_id=? AND group_id IS NULL AND field_id=? AND row_id=?`, in.CardID, in.FieldID, in.RowID)
+			} else {
+				_, err = e.DB.ExecContext(e.Ctx, `DELETE FROM custom_field_values WHERE card_id=? AND group_id=? AND field_id=? AND row_id=?`, in.CardID, in.GroupID, in.FieldID, in.RowID)
+			}
+			if err != nil {
 				return out, err
 			}
 			emitScoped(e, "customFieldValueDelete", board, in.CardID, "customfieldvalue.updated", map[string]any{"fieldId": in.FieldID, "name": f.Name}, scope)
@@ -740,8 +946,13 @@ func init() {
 		if err != nil {
 			return out, err
 		}
-		_, err = e.DB.ExecContext(e.Ctx, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(card_id,group_id,field_id,row_id) DO UPDATE SET content=excluded.content`, db.NewID(), in.CardID, in.GroupID, in.FieldID, in.RowID, content)
+		if in.GroupID == "" {
+			_, err = e.DB.ExecContext(e.Ctx, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES(?,?,NULL,?,?,?)
+				ON CONFLICT(card_id,field_id,row_id) WHERE group_id IS NULL DO UPDATE SET content=excluded.content`, db.NewID(), in.CardID, in.FieldID, in.RowID, content)
+		} else {
+			_, err = e.DB.ExecContext(e.Ctx, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES(?,?,?,?,?,?)
+				ON CONFLICT(card_id,group_id,field_id,row_id) WHERE group_id IS NOT NULL DO UPDATE SET content=excluded.content`, db.NewID(), in.CardID, in.GroupID, in.FieldID, in.RowID, content)
+		}
 		if err != nil {
 			return out, err
 		}
@@ -757,7 +968,12 @@ func init() {
 			return ValueItem{}, err
 		}
 		board, scope := groupScope(g, board)
-		if _, err := e.DB.ExecContext(e.Ctx, `DELETE FROM custom_field_values WHERE card_id=? AND group_id=? AND field_id=? AND row_id=?`, in.CardID, in.GroupID, in.FieldID, in.RowID); err != nil {
+		if in.GroupID == "" {
+			_, err = e.DB.ExecContext(e.Ctx, `DELETE FROM custom_field_values WHERE card_id=? AND group_id IS NULL AND field_id=? AND row_id=?`, in.CardID, in.FieldID, in.RowID)
+		} else {
+			_, err = e.DB.ExecContext(e.Ctx, `DELETE FROM custom_field_values WHERE card_id=? AND group_id=? AND field_id=? AND row_id=?`, in.CardID, in.GroupID, in.FieldID, in.RowID)
+		}
+		if err != nil {
 			return ValueItem{}, err
 		}
 		emitScoped(e, "customFieldValueDelete", board, in.CardID, "customfieldvalue.updated", map[string]any{"fieldId": in.FieldID, "name": f.Name}, scope)

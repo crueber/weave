@@ -147,6 +147,7 @@ type BoardCaps struct {
 	// Settings page and its sections.
 	CanOpenSettings        bool // GET /boards/{id}/settings (IsBoardMember)
 	CanEditLabels          bool // label.create / labelgroup.create and editing the listed labels (RequireBoardLabels)
+	CanEditFields          bool // customfield.* / customfieldgroup.* on this board (RequireBoard Edit)
 	CanManageMembers       bool // board.member.add/update/remove
 	CanShare               bool // board.setPublic (public link)
 	CanTogglePublicExclude bool // board.update publicExcluded (project Manage: project managers decide which boards appear on the project's public link)
@@ -263,6 +264,7 @@ func Board(e *ops.Env, boardID string) BoardCaps {
 	bc.IsMember, bc.IsOwner = f.isMember, f.isOwner
 	bc.CanOpenSettings = bc.IsMember
 	bc.CanEditLabels = canEditBoardLabels(l, f.useProjectLabels, f.isPM)
+	bc.CanEditFields = l >= Edit
 	bc.CanManageMembers, bc.CanShare, bc.CanPublishTemplate = bc.CanManage, bc.CanManage, bc.CanManage
 	bc.CanApplyTemplate = bc.CanManage
 	bc.CanManageAgents = bc.CanManage && signedIn && !e.User.IsAgent

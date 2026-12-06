@@ -34,7 +34,7 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 		joinLists, whereLists = "", ""
 	}
 	// the cards placed on this board (each exactly once: one placement per card and board), in this board's columns
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT c.id,p.list_id,c.name,COALESCE(c.description,''),COALESCE(c.due_date,''),COALESCE(c.is_due_completed,0),
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT c.id,p.list_id,c.name,COALESCE(c.description,''),COALESCE(c.start_date,''),COALESCE(c.due_date,''),COALESCE(c.is_due_completed,0),
 		c.comments_total,c.is_closed,COALESCE(c.updated_at,c.created_at),
 		COALESCE(c.cover_attachment_id,''),
 		COALESCE(cu.name,''), COALESCE(c.claimed_until,''),
@@ -53,7 +53,7 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 		var t Tile
 		var done bool
 		var upd string
-		if err := rows.Scan(&t.ID, &t.ListID, &t.Name, &t.desc, &t.DueRaw, &done, &t.Comments, &t.Closed, &upd,
+		if err := rows.Scan(&t.ID, &t.ListID, &t.Name, &t.desc, &t.StartRaw, &t.DueRaw, &done, &t.Comments, &t.Closed, &upd,
 			&t.CoverID, &t.ClaimedBy, &t.ClaimedUntilRaw, &t.Running, &t.Place); err != nil {
 			rows.Close()
 			return nil, err
@@ -68,6 +68,9 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 		}
 		t.ListName = names[t.ListID]
 		t.HasDescription = strings.TrimSpace(t.desc) != ""
+		if d, ok := parseTime(t.StartRaw); ok {
+			t.Start = d.Format("Jan 2")
+		}
 		if d, ok := parseTime(t.DueRaw); ok {
 			t.Due = d.Format("Jan 2")
 			switch {

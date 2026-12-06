@@ -97,6 +97,81 @@ func TestLogoutOnlyOnPost(t *testing.T) {
 	}
 }
 
+func TestLogoutPresenceBeaconDoesNotBreakNextSSOLogin(t *testing.T) {
+	c, idp := newClient(t)
+	if w := c.signIn(idp, userClaims("beacon@x.io", "weave-users")); w.Code != 303 || w.Header().Get("Location") != "/" {
+		t.Fatalf("initial signIn: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if w := c.do("POST", "/logout", nil, nil); w.Code != 303 {
+		t.Fatalf("POST /logout: %d", w.Code)
+	} else {
+		var clearedNext bool
+		for _, ck := range w.Result().Cookies() {
+			if ck.Name == oidcNextCk && ck.MaxAge < 0 {
+				clearedNext = true
+			}
+		}
+		if !clearedNext {
+			t.Fatal("POST /logout must clear weave_oidc_next cookie")
+		}
+	}
+
+	// Logged-out sendBeacon POST /ui/presence (no HX-Request): 401 with no Location or Set-Cookie.
+	w := c.do("POST", "/ui/presence", url.Values{"state": {"offline"}}, nil)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("logged-out POST /ui/presence: got %d, want 401", w.Code)
+	}
+	if loc := w.Header().Get("Location"); loc != "" {
+		t.Fatalf("logged-out POST /ui/presence must not redirect: Location=%q", loc)
+	}
+	if cks := w.Result().Cookies(); len(cks) != 0 {
+		t.Fatalf("logged-out POST /ui/presence must not set cookies: %+v", cks)
+	}
+
+	// HTMX POST /ui/presence while logged out still gets 401 + HX-Redirect: /login.
+	hxW := c.do("POST", "/ui/presence", url.Values{"state": {"offline"}}, map[string]string{"HX-Request": "true"})
+	if hxW.Code != http.StatusUnauthorized || hxW.Header().Get("HX-Redirect") != "/login" {
+		t.Fatalf("logged-out HTMX POST /ui/presence: code=%d HX-Redirect=%q", hxW.Code, hxW.Header().Get("HX-Redirect"))
+	}
+
+	// Fresh SSO login from /login?loggedout=1 redirects to "/" and never /ui/presence.
+	w = c.signIn(idp, userClaims("beacon@x.io", "weave-users"))
+	if w.Code != 303 || w.Header().Get("Location") != "/" {
+		t.Fatalf("fresh SSO callback after logout: %d Location=%q", w.Code, w.Header().Get("Location"))
+	}
+}
+
+func TestOIDCStartClearsStaleNextCookie(t *testing.T) {
+	c, idp := newClient(t)
+	for _, stale := range []string{"/boards/1", "/ui/presence"} {
+		c.cookies = []*http.Cookie{{Name: oidcNextCk, Value: url.QueryEscape(stale)}}
+		w := c.do("GET", "/auth/oidc/login", nil, nil)
+		if w.Code != 303 {
+			t.Fatalf("GET /auth/oidc/login (%s): %d", stale, w.Code)
+		}
+		var cleared bool
+		for _, ck := range w.Result().Cookies() {
+			if ck.Name == oidcNextCk && ck.MaxAge < 0 && ck.Value == "" {
+				cleared = true
+			}
+		}
+		if !cleared {
+			t.Fatalf("GET /auth/oidc/login without ?next= must clear stale %s cookie (%q)", oidcNextCk, stale)
+		}
+		loc, _ := url.Parse(w.Header().Get("Location"))
+		q := loc.Query()
+		idp.mu.Lock()
+		idp.nonce = q.Get("nonce")
+		idp.challenge = q.Get("code_challenge")
+		idp.claims = userClaims("stale@x.io", "weave-users")
+		idp.mu.Unlock()
+		cb := c.do("GET", "/auth/oidc/callback?code=abc&state="+url.QueryEscape(q.Get("state")), nil, nil)
+		if cb.Code != 303 || cb.Header().Get("Location") != "/" {
+			t.Fatalf("callback after stale %q: %d Location=%q", stale, cb.Code, cb.Header().Get("Location"))
+		}
+	}
+}
+
 func TestOIDCStateSingleUse(t *testing.T) {
 	c, idp := newClient(t)
 	idp.mu.Lock()

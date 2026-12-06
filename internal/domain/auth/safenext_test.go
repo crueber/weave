@@ -16,6 +16,7 @@ func TestSafeNext(t *testing.T) {
 	}
 	bad := []string{"", "x", "//evil.com", "/\\evil.com", "/\\/evil.com", "/a\\b", "http://evil.com", "https://evil.com/",
 		"/\tevil.com", "/\n/evil.com", "/\r\n/evil.com", "/ /evil.com", "/a b", "/\x00x", "/\x7f", "/\u0085x", "/ x", "/login", "/login?next=/",
+		"/ui/presence", "/ui/notifications/badge", "/ui", "/api/v1/auth/me", "/api", "/auth/oidc/login", "/auth/oidc/callback", "/auth", "/logout", "/logout?x=1",
 		"javascript:alert(1)", "/%0a", "/a b"}
 	for _, n := range bad {
 		want := "/"

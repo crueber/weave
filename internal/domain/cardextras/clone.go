@@ -277,8 +277,9 @@ func cloneAttachments(e *ops.Env, tx *sql.Tx, srcID, dstID string, srcCover sql.
 func cloneCustomFields(e *ops.Env, tx *sql.Tx, srcID, dstID string, dstBoards []string, sameProject bool, now string) error {
 	groupMap := map[string]string{}
 	fieldMap := map[string]string{}
+	standaloneFields := map[string]bool{}
 
-	// Board-wide groups on any board dstID is placed on stay shared (identity mapping).
+	// Board-wide groups and standalone board fields on any board dstID is placed on stay shared.
 	if len(dstBoards) > 0 {
 		bArgs := make([]any, len(dstBoards))
 		for i, b := range dstBoards {
@@ -290,6 +291,13 @@ func cloneCustomFields(e *ops.Env, tx *sql.Tx, srcID, dstID string, dstBoards []
 		}
 		for _, gid := range bgIDs {
 			groupMap[gid] = gid
+		}
+		sfIDs, err := query(e.Ctx, tx, scanString, `SELECT id FROM custom_fields WHERE board_id IN (`+inPlaceholders(len(dstBoards))+`) AND group_id IS NULL`, bArgs...)
+		if err != nil {
+			return err
+		}
+		for _, fid := range sfIDs {
+			standaloneFields[fid] = true
 		}
 	}
 
@@ -342,40 +350,44 @@ func cloneCustomFields(e *ops.Env, tx *sql.Tx, srcID, dstID string, dstBoards []
 		}
 	}
 
-	if len(groupMap) == 0 {
+	if len(groupMap) == 0 && len(standaloneFields) == 0 {
 		return nil
 	}
 
 	// Repeatable rows for mapped groups.
-	type rRow struct {
-		id, gid string
-		pos     float64
-	}
-	rRows, err := query(e.Ctx, tx, func(r *sql.Rows) (rRow, error) {
-		var x rRow
-		return x, r.Scan(&x.id, &x.gid, &x.pos)
-	}, `SELECT id,group_id,position FROM custom_field_rows WHERE card_id=? ORDER BY position,id`, srcID)
-	if err != nil {
-		return err
-	}
-	rowMap := make(map[string]string, len(rRows))
-	for _, rr := range rRows {
-		ngid, ok := groupMap[rr.gid]
-		if !ok {
-			continue
+	rowMap := map[string]string{}
+	if len(groupMap) > 0 {
+		type rRow struct {
+			id, gid string
+			pos     float64
 		}
-		nrid := db.NewID()
-		if _, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_field_rows(id,card_id,group_id,position,created_at) VALUES(?,?,?,?,?)`,
-			nrid, dstID, ngid, rr.pos, now); err != nil {
+		rRows, err := query(e.Ctx, tx, func(r *sql.Rows) (rRow, error) {
+			var x rRow
+			return x, r.Scan(&x.id, &x.gid, &x.pos)
+		}, `SELECT id,group_id,position FROM custom_field_rows WHERE card_id=? ORDER BY position,id`, srcID)
+		if err != nil {
 			return err
 		}
-		rowMap[rr.id] = nrid
+		rowMap = make(map[string]string, len(rRows))
+		for _, rr := range rRows {
+			ngid, ok := groupMap[rr.gid]
+			if !ok {
+				continue
+			}
+			nrid := db.NewID()
+			if _, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_field_rows(id,card_id,group_id,position,created_at) VALUES(?,?,?,?,?)`,
+				nrid, dstID, ngid, rr.pos, now); err != nil {
+				return err
+			}
+			rowMap[rr.id] = nrid
+		}
 	}
 
-	// Custom field values for mapped groups.
+	// Custom field values for mapped groups and standalone board fields.
 	type vRow struct {
-		gid, fid, rid string
-		content       sql.NullString
+		gid     sql.NullString
+		fid, rid string
+		content sql.NullString
 	}
 	vRows, err := query(e.Ctx, tx, func(r *sql.Rows) (vRow, error) {
 		var x vRow
@@ -385,7 +397,17 @@ func cloneCustomFields(e *ops.Env, tx *sql.Tx, srcID, dstID string, dstBoards []
 		return err
 	}
 	for _, v := range vRows {
-		ngid, ok := groupMap[v.gid]
+		if !v.gid.Valid {
+			if !standaloneFields[v.fid] || v.rid != "" {
+				continue
+			}
+			if _, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES(?,?,NULL,?,?,?)`,
+				db.NewID(), dstID, v.fid, "", v.content); err != nil {
+				return err
+			}
+			continue
+		}
+		ngid, ok := groupMap[v.gid.String]
 		if !ok {
 			continue
 		}

@@ -410,4 +410,29 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') document.querySelectorAll('details.boards-menu[open], details.boards-dd[open]').forEach(function (d) { d.removeAttribute('open'); var s = d.querySelector('summary'); s && s.focus(); });
   });
+  // keep filter dropdown triggers in sync while checkboxes/radios change inside #board-filter
+  document.addEventListener('change', function (e) {
+    var t = e.target, f = t && t.closest && t.closest('#board-filter');
+    if (!f) return;
+    if (t.name === 'label' || t.name === 'member') {
+      var kind = t.name === 'label' ? 'labels' : 'members';
+      var dd = f.querySelector('[data-filter-dd="' + kind + '"]');
+      if (dd) {
+        var n = dd.querySelectorAll('input[name="' + t.name + '"]:checked').length;
+        dd.classList.toggle('is-active', n > 0);
+        var cnt = dd.querySelector('[data-dd-count]');
+        if (cnt) { cnt.textContent = n; cnt.hidden = n === 0; }
+      }
+    } else if (t.name === 'due') {
+      var dueDd = f.querySelector('[data-filter-dd="due"]');
+      if (dueDd) {
+        var r = dueDd.querySelector('input[name="due"]:checked');
+        dueDd.classList.toggle('is-active', !!(r && r.value));
+        var lbl = dueDd.querySelector('[data-dd-label]');
+        var nameEl = r && r.closest('.boards-dd-opt') && r.closest('.boards-dd-opt').querySelector('.boards-dd-name');
+        if (lbl && nameEl) lbl.textContent = nameEl.textContent;
+        dueDd.open = false;
+      }
+    }
+  });
 })();

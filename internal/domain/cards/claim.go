@@ -508,7 +508,7 @@ func snapshotsOn(e *ops.Env, boardID string, ids []string) []events.CardSnap {
 		// the placement: boardID's, or the home one; ?1 is boardID, the ids follow
 		on := ` JOIN card_placements p ON p.card_id=x.card_id AND (p.board_id=?1 OR (?1='' AND p.is_home=1))`
 		pargs := append([]any{boardID}, args...)
-		rows, err := e.DB.QueryContext(e.Ctx, `SELECT c.id,p.board_id,c.name,COALESCE(c.description,''),p.list_id,p.position,c.due_date,c.is_closed,c.claimed_by,u.name,c.claimed_until
+		rows, err := e.DB.QueryContext(e.Ctx, `SELECT c.id,p.board_id,c.name,COALESCE(c.description,''),p.list_id,p.position,c.start_date,c.due_date,c.is_closed,c.claimed_by,u.name,c.claimed_until
 			FROM cards c JOIN card_placements p ON p.card_id=c.id AND (p.board_id=?1 OR (?1='' AND p.is_home=1)) LEFT JOIN users u ON u.id=c.claimed_by WHERE c.id IN (`+ph+`)`, pargs...)
 		if err != nil {
 			continue
@@ -516,7 +516,7 @@ func snapshotsOn(e *ops.Env, boardID string, ids []string) []events.CardSnap {
 		for rows.Next() {
 			var s events.CardSnap
 			var by, byName, until sql.NullString
-			if rows.Scan(&s.ID, &s.BoardID, &s.Name, &s.Description, &s.ListID, &s.Position, &s.DueDate, &s.IsClosed, &by, &byName, &until) != nil {
+			if rows.Scan(&s.ID, &s.BoardID, &s.Name, &s.Description, &s.ListID, &s.Position, &s.StartDate, &s.DueDate, &s.IsClosed, &by, &byName, &until) != nil {
 				continue
 			}
 			if r := []rune(s.Description); len(r) > snapDescMax {

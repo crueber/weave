@@ -376,3 +376,34 @@ func TestListArchiveAfterMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 0406: cards gain nullable start_date and cards_start partial index.
+func TestCardStartDateMigration(t *testing.T) {
+	d := openWithout(t, map[string]bool{"0406_card_start_date.sql": true})
+	if cols(t, d, "cards")["start_date"] {
+		t.Fatal("start_date exists before migration")
+	}
+	now := Now()
+	for _, q := range []string{
+		`INSERT INTO projects(id,name,created_at) VALUES('p1','Proj','` + now + `')`,
+		`INSERT INTO boards(id,project_id,position,name,created_at) VALUES('b1','p1',1,'B','` + now + `')`,
+		`INSERT INTO lists(id,board_id,type,position,name,created_at) VALUES('l1','b1','active',1,'Todo','` + now + `')`,
+		`INSERT INTO cards(id,board_id,list_id,position,name,list_changed_at,created_at) VALUES('c1','b1','l1',1,'Card','` + now + `','` + now + `')`,
+	} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	if err := d.migrate(); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if !cols(t, d, "cards")["start_date"] {
+		t.Fatal("start_date missing after migration")
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='cards_start'`); n != 1 {
+		t.Fatalf("cards_start index count = %d, want 1", n)
+	}
+	if err := d.migrate(); err != nil { // idempotent
+		t.Fatal(err)
+	}
+}

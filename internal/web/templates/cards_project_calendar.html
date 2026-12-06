@@ -4,12 +4,7 @@
   <li class="crumb-proj"><a href="{{.BasePrefix}}" title="{{.ProjectName}}">{{.ProjectName}}</a></li>
   <li class="crumb-cur"><h1 aria-current="page">{{if eq .View "agenda"}}Agenda{{else if eq .View "day"}}Day{{else}}Calendar{{end}}</h1></li>
 </ol></nav>
-{{if .IsPublic}}<span class="boards-badge pub-ro-badge">Public &middot; Read-only</span>{{end}}
-<nav class="pcal-switch" aria-label="Project calendar views">
-  <a href="{{.CalendarHref}}"{{if eq .View "calendar"}} aria-current="page"{{end}}>Month</a>
-  <a href="{{.DayHref}}"{{if eq .View "day"}} aria-current="page"{{end}}>Day</a>
-  <a href="{{.AgendaHref}}"{{if eq .View "agenda"}} aria-current="page"{{end}}>Agenda</a>
-</nav>{{end}}{{end}}
+{{if .IsPublic}}<span class="boards-badge pub-ro-badge">Public &middot; Read-only</span>{{end}}{{end}}{{end}}
 {{define "page"}}{{$d := .Data}}<link rel="stylesheet" href="/static/cards_modal.css">{{if not $d.IsPublic}}<link rel="stylesheet" href="/static/extras_card.css"><script src="/static/cards_ui.js" defer></script><script src="/static/cards_place.js" defer></script><script src="/static/extras_card.js" defer></script><script src="/static/extras_links.js" defer></script>{{end}}<script src="/static/cards_cal_tip.js" defer></script>
 <div id="cards-cal" class="cards-cal pcal{{if eq $d.View "calendar"}} cards-cal-month{{end}}" data-project="{{$d.ProjectID}}"{{if $d.IsPublic}} data-public="1"{{end}}>
   {{if eq $d.View "day"}}
@@ -23,22 +18,27 @@
       <input type="hidden" name="view" value="day">
       {{if $d.BoardFilter}}<input type="hidden" name="board" value="{{$d.BoardFilter}}">{{end}}
       {{if ne $d.Show "active"}}<input type="hidden" name="show" value="{{$d.Show}}">{{end}}
+      {{if and $d.State (ne $d.State "open")}}<input type="hidden" name="state" value="{{$d.State}}">{{end}}
+      {{if $d.IncludeSubprojects}}<input type="hidden" name="subprojects" value="1">{{end}}
       <input type="date" name="date" value="{{$d.Date}}" aria-label="Jump to date" required>
       <button type="submit" class="btn">Go</button>
     </form>
-    <nav class="cal-filter pcal-mode" aria-label="Card status">
-      {{range $d.ShowFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
-    </nav>
-    <nav class="pcal-mode" aria-label="Switch view">
-      <a href="{{$d.CalendarHref}}">Month</a>
-      <a href="{{$d.DayHref}}" aria-current="page">Day</a>
-      <a href="{{$d.AgendaHref}}">Agenda</a>
-    </nav>
+    <div class="pcal-modes">
+      {{if not $d.IsPublic}}{{template "pcal_board_filter" dict "D" $d "Counts" true "All" $d.AllDayTotal}}{{end}}
+      {{if not $d.IsPublic}}<nav class="cal-filter pcal-mode pcal-state" aria-label="Card state">
+        {{range $d.StateFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+      </nav>{{end}}
+      <nav class="cal-filter pcal-mode" aria-label="Card status">
+        {{range $d.ShowFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+      </nav>
+      <nav class="pcal-mode" aria-label="Switch view">
+        <a href="{{$d.CalendarHref}}">Month</a>
+        <a href="{{$d.DayHref}}" aria-current="page">Day</a>
+        <a href="{{$d.AgendaHref}}">Agenda</a>
+      </nav>
+    </div>
   </div>
-  {{if $d.Boards}}<div class="pcal-boards" role="group" aria-label="Filter by board">
-    <a class="pcal-bpill{{if not $d.BoardFilter}} is-on{{end}}" href="{{$d.AllBoardsHref}}">All boards <span class="pcal-cnt">{{$d.AllDayTotal}}</span></a>
-    {{range $d.Boards}}<a class="pcal-bpill{{if .Selected}} is-on{{end}}" href="{{.Href}}"{{if .Style}} style="{{.Style}}"{{end}}><i class="pcal-bdot" aria-hidden="true"></i>{{.Name}} <span class="pcal-cnt">{{.Count}}</span></a>{{end}}
-  </div>{{end}}
+  {{if $d.IsPublic}}{{template "pcal_board_filter" dict "D" $d "Counts" true "All" $d.AllDayTotal}}{{end}}
   {{if $d.DayItems}}
   {{if $d.Truncated}}<p class="pcal-trunc" role="status">Showing first {{$d.Shown}} of {{$d.Total}} cards — filter by board to see all.</p>{{end}}
   <section class="pcal-day">
@@ -55,6 +55,7 @@
           {{if and .ListName (not .IsArchived)}}<span class="pcal-col-tag">{{.ListName}}</span>{{end}}
           {{range .Labels}}<span class="pcal-lab {{cards_label_class .Color}}"{{cards_label_style .Color}}{{cards_label_pat .Pattern}}>{{if cards_valid_icon .Icon}}<svg class="ico cm-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span>{{end}}
           {{if .Members}}<span class="pcal-mems">{{range .Members}}{{if or .Anon (not .ID)}}<span class="avatar avatar-sm avatar-ph" title="Anonymous" aria-hidden="true">?</span>{{else}}<img class="avatar avatar-sm" src="{{$d.AvatarPrefix}}/{{.ID}}" alt="{{.Name}}" title="{{.Name}}" width="20" height="20" loading="lazy" decoding="async">{{end}}{{end}}</span>{{end}}
+          {{if .Tip.StartLabel}}<span class="pcal-due-ref">Starts {{.Tip.StartLabel}}</span>{{end}}
           {{if and .IsClosed .Tip.DueShort}}<span class="pcal-due-ref">{{.Tip.DueShort}}</span>{{if .Tip.DeltaLabel}}<span class="cal-delta is-{{.Tip.DeltaTone}}">{{.Tip.DeltaLabel}}</span>{{end}}{{else if and (not .IsClosed) (or (eq .Tip.DeltaTone "late") (eq .Tip.DeltaTone "due"))}}<span class="cal-delta is-{{.Tip.DeltaTone}}">{{.Tip.DeltaLabel}}</span>{{end}}
           {{if .TimeLabel}}<time class="pcal-time">{{.TimeLabel}}</time>{{end}}
         </div>
@@ -69,20 +70,24 @@
     <a href="{{$d.BasePrefix}}">&larr; {{$d.ProjectName}}</a>
     <h2>Completed agenda</h2>
     <span class="pcal-summary"><b>{{$d.Total}}</b> {{if eq $d.Total 1}}card{{else}}cards{{end}} completed{{if $d.RangeLabel}} ({{$d.RangeLabel}}){{end}}</span>
-    <nav class="cal-filter pcal-mode" aria-label="Card status">
-      {{range $d.ShowFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
-    </nav>
-    <nav class="pcal-mode" aria-label="Switch view">
-      <a href="{{$d.CalendarHref}}">Month</a>
-      <a href="{{$d.DayHref}}">Day</a>
-      <a href="{{$d.AgendaHref}}" aria-current="page">Agenda</a>
-    </nav>
+    <div class="pcal-modes">
+      {{if not $d.IsPublic}}{{template "pcal_board_filter" dict "D" $d "Counts" true "All" $d.AllCompleted}}{{end}}
+      <nav class="cal-filter pcal-mode" aria-label="Card status">
+        {{range $d.ShowFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+      </nav>
+      <nav class="pcal-mode" aria-label="Switch view">
+        <a href="{{$d.CalendarHref}}">Month</a>
+        <a href="{{$d.DayHref}}">Day</a>
+        <a href="{{$d.AgendaHref}}" aria-current="page">Agenda</a>
+      </nav>
+    </div>
   </div>
   <div class="pcal-controls">
     <form class="pcal-range" method="get" action="{{$d.CalBase}}">
       <input type="hidden" name="view" value="agenda">
       {{if $d.BoardFilter}}<input type="hidden" name="board" value="{{$d.BoardFilter}}">{{end}}
       {{if ne $d.Show "active"}}<input type="hidden" name="show" value="{{$d.Show}}">{{end}}
+      {{if $d.IncludeSubprojects}}<input type="hidden" name="subprojects" value="1">{{end}}
       <label><span>From</span><input type="date" name="from" value="{{$d.From}}" required></label>
       <label><span>To</span><input type="date" name="to" value="{{$d.To}}" required></label>
       <button type="submit" class="btn btn-primary">Apply</button>
@@ -91,10 +96,7 @@
       {{range $d.Presets}}<a class="pcal-pill{{if .Active}} is-on{{end}}" href="{{.Href}}">{{.Label}}</a>{{end}}
     </div>
   </div>
-  {{if $d.Boards}}<div class="pcal-boards" role="group" aria-label="Filter by board">
-    <a class="pcal-bpill{{if not $d.BoardFilter}} is-on{{end}}" href="{{$d.AllBoardsHref}}">All boards <span class="pcal-cnt">{{$d.AllCompleted}}</span></a>
-    {{range $d.Boards}}<a class="pcal-bpill{{if .Selected}} is-on{{end}}" href="{{.Href}}"{{if .Style}} style="{{.Style}}"{{end}}><i class="pcal-bdot" aria-hidden="true"></i>{{.Name}} <span class="pcal-cnt">{{.Count}}</span></a>{{end}}
-  </div>{{end}}
+  {{if $d.IsPublic}}{{template "pcal_board_filter" dict "D" $d "Counts" true "All" $d.AllCompleted}}{{end}}
   {{if $d.Groups}}
   {{if $d.Truncated}}<p class="pcal-trunc" role="status">Showing first {{$d.Shown}} of {{$d.Total}} cards — narrow the date range or filter by board to see all.</p>{{end}}
   <div class="pcal-agenda">
@@ -111,6 +113,7 @@
             <a class="pcal-board-tag" href="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}{{else}}/boards/{{.BoardID}}{{end}}"{{if .BoardStyle}} style="{{.BoardStyle}}"{{end}}><i class="pcal-bdot" aria-hidden="true"></i>{{.BoardName}}</a>
             {{range .Labels}}<span class="pcal-lab {{cards_label_class .Color}}"{{cards_label_style .Color}}{{cards_label_pat .Pattern}}>{{if cards_valid_icon .Icon}}<svg class="ico cm-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span>{{end}}
             {{if .Members}}<span class="pcal-mems">{{range .Members}}{{if or .Anon (not .ID)}}<span class="avatar avatar-sm avatar-ph" title="Anonymous" aria-hidden="true">?</span>{{else}}<img class="avatar avatar-sm" src="{{$d.AvatarPrefix}}/{{.ID}}" alt="{{.Name}}" title="{{.Name}}" width="20" height="20" loading="lazy" decoding="async">{{end}}{{end}}</span>{{end}}
+            {{if .Tip.StartLabel}}<span class="pcal-due-ref">Starts {{.Tip.StartLabel}}</span>{{end}}
             {{if .Tip.DueShort}}<span class="pcal-due-ref">{{.Tip.DueShort}}</span>{{if .Tip.DeltaLabel}}<span class="cal-delta is-{{.Tip.DeltaTone}}">{{.Tip.DeltaLabel}}</span>{{end}}{{end}}
             {{if .TimeLabel}}<time class="pcal-time" datetime="{{.ClosedAt}}">{{.TimeLabel}}</time>{{end}}
           </div>
@@ -128,31 +131,59 @@
     <h2>{{$d.Title}}</h2>
     <a href="{{$d.NextHref}}" aria-label="Next month">&rsaquo;</a>
     <a href="{{$d.TodayHref}}">Today</a>
-    <nav class="cal-filter pcal-mode" aria-label="Card status">
-      {{range $d.ShowFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
-    </nav>
-    <nav class="pcal-mode" aria-label="Switch view">
-      <a href="{{$d.CalendarHref}}" aria-current="page">Month</a>
-      <a href="{{$d.DayHref}}">Day</a>
-      <a href="{{$d.AgendaHref}}">Agenda</a>
-    </nav>
+    <div class="pcal-modes">
+      {{if not $d.IsPublic}}{{template "pcal_board_filter" dict "D" $d "Counts" false "All" 0}}{{end}}
+      {{if not $d.IsPublic}}<nav class="cal-filter pcal-mode pcal-state" aria-label="Card state">
+        {{range $d.StateFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+      </nav>{{end}}
+      <nav class="cal-filter pcal-mode" aria-label="Card status">
+        {{range $d.ShowFilters}}<a href="{{.Href}}"{{if .Selected}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+      </nav>
+      <nav class="pcal-mode" aria-label="Switch view">
+        <a href="{{$d.CalendarHref}}" aria-current="page">Month</a>
+        <a href="{{$d.DayHref}}">Day</a>
+        <a href="{{$d.AgendaHref}}">Agenda</a>
+      </nav>
+    </div>
   </div>
-  {{if $d.Boards}}<div class="pcal-boards" role="group" aria-label="Filter by board">
-    <a class="pcal-bpill{{if not $d.BoardFilter}} is-on{{end}}" href="{{$d.AllBoardsHref}}">All boards</a>
-    {{range $d.Boards}}<a class="pcal-bpill{{if .Selected}} is-on{{end}}" href="{{.Href}}"{{if .Style}} style="{{.Style}}"{{end}}><i class="pcal-bdot" aria-hidden="true"></i>{{.Name}}</a>{{end}}
-  </div>{{end}}
+  {{if $d.IsPublic}}{{template "pcal_board_filter" dict "D" $d "Counts" false "All" 0}}{{end}}
   <div class="cards-cal-body">
     <div class="cards-cal-grid" data-weeks="{{$d.Weeks}}" role="grid">
       {{range $d.Weekdays}}<div class="cards-cal-dow" role="columnheader">{{.}}</div>{{end}}
       {{range $d.Days}}<div class="cards-cal-cell {{if not .InMonth}}cards-cal-out{{end}} {{if .Today}}cards-cal-today{{end}}" data-date="{{.Date}}" role="gridcell">
-        <span class="cards-cal-ch">{{if gt (len .Cards) 4}}<a class="cards-cal-more" href="{{$d.CalBase}}?view=day&amp;date={{.Date}}{{if $d.BoardFilter}}&amp;board={{$d.BoardFilter}}{{end}}{{if ne $d.Show "active"}}&amp;show={{$d.Show}}{{end}}" title="View all {{len .Cards}} cards for {{.Date}}">{{len .Cards}} cards</a>{{end}}<a class="cards-cal-num" href="{{$d.CalBase}}?view=day&amp;date={{.Date}}{{if $d.BoardFilter}}&amp;board={{$d.BoardFilter}}{{end}}{{if ne $d.Show "active"}}&amp;show={{$d.Show}}{{end}}" title="Open day view for {{.Date}}">{{.Num}}</a></span>
-        {{if .Cards}}<span class="cards-cal-list">{{range .Cards}}<a class="cards-cal-chip pcal-chip {{if .IsDueCompleted}}cards-due-done{{end}}{{if .IsClosed}} is-closed{{end}}{{if .IsArchived}} is-archived{{end}}"{{if .BoardStyle}} style="{{.BoardStyle}}"{{end}} draggable="{{if or $d.IsPublic .IsClosed .IsArchived (not .CanEdit)}}false{{else}}true{{end}}" data-card="{{.ID}}" data-cal-tip="1" data-tip-title="{{.Name}}" data-tip-board="{{.BoardName}}" data-tip-color="{{.BoardColor}}" data-tip-status="{{.Tip.Status}}" data-tip-due="{{.Tip.DueLabel}}" data-tip-closed="{{.Tip.ClosedLabel}}" data-tip-delta="{{.Tip.DeltaLabel}}" data-tip-tone="{{.Tip.DeltaTone}}" href="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}/cards/{{.ID}}{{else}}/cards/{{.ID}}?board={{.BoardID}}{{end}}"
+        <span class="cards-cal-ch">{{if gt (len .Cards) 4}}<a class="cards-cal-more" href="{{$d.CalBase}}?view=day&amp;date={{.Date}}{{if $d.BoardFilter}}&amp;board={{$d.BoardFilter}}{{end}}{{if ne $d.Show "active"}}&amp;show={{$d.Show}}{{end}}{{if and $d.State (ne $d.State "open")}}&amp;state={{$d.State}}{{end}}{{if $d.IncludeSubprojects}}&amp;subprojects=1{{end}}" title="View all {{len .Cards}} cards for {{.Date}}">{{len .Cards}} cards</a>{{end}}<a class="cards-cal-num" href="{{$d.CalBase}}?view=day&amp;date={{.Date}}{{if $d.BoardFilter}}&amp;board={{$d.BoardFilter}}{{end}}{{if ne $d.Show "active"}}&amp;show={{$d.Show}}{{end}}{{if and $d.State (ne $d.State "open")}}&amp;state={{$d.State}}{{end}}{{if $d.IncludeSubprojects}}&amp;subprojects=1{{end}}" title="Open day view for {{.Date}}">{{.Num}}</a></span>
+        {{if .Cards}}<span class="cards-cal-list">{{range .Cards}}<a class="cards-cal-chip pcal-chip {{if .IsDueCompleted}}cards-due-done{{end}}{{if .IsClosed}} is-closed{{end}}{{if .IsArchived}} is-archived{{end}}"{{if .BoardStyle}} style="{{.BoardStyle}}"{{end}} draggable="{{if or $d.IsPublic .IsClosed .IsArchived (not .CanEdit)}}false{{else}}true{{end}}" data-card="{{.ID}}" data-cal-tip="1" data-tip-title="{{.Name}}" data-tip-board="{{.BoardName}}" data-tip-color="{{.BoardColor}}" data-tip-status="{{.Tip.Status}}" data-tip-start="{{.Tip.StartLabel}}" data-tip-due="{{.Tip.DueLabel}}" data-tip-closed="{{.Tip.ClosedLabel}}" data-tip-delta="{{.Tip.DeltaLabel}}" data-tip-tone="{{.Tip.DeltaTone}}" href="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}/cards/{{.ID}}{{else}}/cards/{{.ID}}?board={{.BoardID}}{{end}}"
           hx-get="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}/cards/{{.ID}}{{else}}/ui/cards/{{.ID}}?board={{.BoardID}}{{end}}" hx-target="#modal" hx-swap="innerHTML" hx-trigger="click" title="{{.Tip.TitleTip}}">{{if .IsArchived}}<span class="sr-only">Archived: </span>{{end}}{{if .IsClosed}}{{template "closed_mark" true}}{{else}}<i class="pcal-bdot" aria-hidden="true"></i>{{end}}{{range .Colors}}<i class="cards-dot cards-color-{{.}}"></i>{{end}}{{.Name}}<span class="pcal-chip-b">{{.BoardName}}</span></a>{{end}}</span>{{end}}
       </div>{{end}}
     </div>
     <aside class="cards-cal-unsched"{{if not $d.IsPublic}} data-unsched="1"{{end}}><div class="cards-cal-unsched-in"><div class="cards-cal-unsched-head"><h3>No due date</h3>{{if $d.Unscheduled}}<span class="cards-cal-unsched-cnt">{{len $d.Unscheduled}}</span>{{end}}</div><p class="cards-muted">{{if $d.IsPublic}}Open cards without a due date.{{else}}Drag an editable card onto a day to schedule it.{{end}}</p>
-      <div class="cards-cal-unsched-list">{{range $d.Unscheduled}}<a class="cards-cal-chip pcal-chip{{if .IsClosed}} is-closed{{end}}{{if .IsArchived}} is-archived{{end}}"{{if .BoardStyle}} style="{{.BoardStyle}}"{{end}} draggable="{{if and (not $d.IsPublic) (not .IsArchived) (not .IsClosed) .CanEdit}}true{{else}}false{{end}}" data-card="{{.ID}}" data-cal-tip="1" data-tip-title="{{.Name}}" data-tip-board="{{.BoardName}}" data-tip-color="{{.BoardColor}}" data-tip-status="{{.Tip.Status}}" data-tip-due="{{.Tip.DueLabel}}" data-tip-closed="{{.Tip.ClosedLabel}}" data-tip-delta="{{.Tip.DeltaLabel}}" data-tip-tone="{{.Tip.DeltaTone}}" href="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}/cards/{{.ID}}{{else}}/cards/{{.ID}}?board={{.BoardID}}{{end}}" hx-get="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}/cards/{{.ID}}{{else}}/ui/cards/{{.ID}}?board={{.BoardID}}{{end}}" hx-target="#modal" hx-swap="innerHTML" title="{{.Tip.TitleTip}}">{{if .IsArchived}}<span class="sr-only">Archived: </span>{{end}}{{if .IsClosed}}{{template "closed_mark" true}}{{else}}<i class="pcal-bdot" aria-hidden="true"></i>{{end}}{{.Name}}<span class="pcal-chip-b">{{.BoardName}}</span></a>{{else}}<p class="cards-muted">Nothing unscheduled.</p>{{end}}</div>
+      <div class="cards-cal-unsched-list">{{range $d.Unscheduled}}<a class="cards-cal-chip pcal-chip{{if .IsClosed}} is-closed{{end}}{{if .IsArchived}} is-archived{{end}}"{{if .BoardStyle}} style="{{.BoardStyle}}"{{end}} draggable="{{if and (not $d.IsPublic) (not .IsArchived) (not .IsClosed) .CanEdit}}true{{else}}false{{end}}" data-card="{{.ID}}" data-cal-tip="1" data-tip-title="{{.Name}}" data-tip-board="{{.BoardName}}" data-tip-color="{{.BoardColor}}" data-tip-status="{{.Tip.Status}}" data-tip-start="{{.Tip.StartLabel}}" data-tip-due="{{.Tip.DueLabel}}" data-tip-closed="{{.Tip.ClosedLabel}}" data-tip-delta="{{.Tip.DeltaLabel}}" data-tip-tone="{{.Tip.DeltaTone}}" href="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}/cards/{{.ID}}{{else}}/cards/{{.ID}}?board={{.BoardID}}{{end}}" hx-get="{{if $d.IsPublic}}{{$d.BasePrefix}}/boards/{{.BoardID}}/cards/{{.ID}}{{else}}/ui/cards/{{.ID}}?board={{.BoardID}}{{end}}" hx-target="#modal" hx-swap="innerHTML" title="{{.Tip.TitleTip}}">{{if .IsArchived}}<span class="sr-only">Archived: </span>{{end}}{{if .IsClosed}}{{template "closed_mark" true}}{{else}}<i class="pcal-bdot" aria-hidden="true"></i>{{end}}{{.Name}}<span class="pcal-chip-b">{{.BoardName}}</span></a>{{else}}<p class="cards-muted">Nothing unscheduled.</p>{{end}}</div>
     </div></aside>
   </div>
   {{end}}
 </div>{{end}}
+
+{{/* Board filter: a checkbox dropdown on project calendars (a pill row overflows once sub-projects are included);
+   the public read-only calendar keeps its compact pill row. "All boards" is the empty selection. */}}
+{{define "pcal_board_filter"}}{{$d := .D}}{{$counts := .Counts}}{{$all := .All}}
+{{if $d.IsPublic}}
+  {{if $d.Boards}}<div class="pcal-boards" role="group" aria-label="Filter by board">
+    <a class="pcal-bpill{{if not $d.BoardFilter}} is-on{{end}}" href="{{$d.AllBoardsHref}}">All boards{{if $counts}} <span class="pcal-cnt">{{$all}}</span>{{end}}</a>
+    {{range $d.Boards}}<a class="pcal-bpill{{if .Selected}} is-on{{end}}" href="{{.Href}}"{{if .Style}} style="{{.Style}}"{{end}}><i class="pcal-bdot" aria-hidden="true"></i>{{.Name}}{{if $counts}} <span class="pcal-cnt">{{.Count}}</span>{{end}}</a>{{end}}
+  </div>{{end}}
+{{else if or $d.Boards $d.HasSubprojects}}
+  <details class="pcal-bfilter">
+    <summary class="pcal-bfilter-btn" title="Filter by board">{{$d.BoardFilterLabel}}<span class="pcal-bfilter-chev" aria-hidden="true"></span></summary>
+    <form class="pcal-bfilter-pop" method="get" action="{{$d.CalBase}}">
+      {{if eq $d.View "day"}}<input type="hidden" name="view" value="day"><input type="hidden" name="date" value="{{$d.Date}}">
+      {{else if eq $d.View "agenda"}}<input type="hidden" name="view" value="agenda"><input type="hidden" name="from" value="{{$d.From}}"><input type="hidden" name="to" value="{{$d.To}}">
+      {{else}}<input type="hidden" name="view" value="calendar"><input type="hidden" name="month" value="{{$d.Month}}">{{end}}
+      {{if ne $d.Show "active"}}<input type="hidden" name="show" value="{{$d.Show}}">{{end}}
+      {{if and $d.State (ne $d.State "open")}}<input type="hidden" name="state" value="{{$d.State}}">{{end}}
+      <a class="pcal-bfilter-all{{if not $d.BoardFilter}} is-on{{end}}" href="{{$d.AllBoardsHref}}">All boards{{if $counts}} <span class="pcal-cnt">{{$all}}</span>{{end}}</a>
+      {{if $d.Boards}}<div class="pcal-bfilter-list">{{range $d.Boards}}<label class="pcal-bfilter-item"><input type="checkbox" name="board" value="{{.ID}}"{{if and .Selected $d.BoardFilter}} checked{{end}}><i class="pcal-bdot"{{if .Style}} style="{{.Style}}"{{end}} aria-hidden="true"></i><span class="pcal-bfilter-name">{{.Name}}</span>{{if and $d.IncludeSubprojects (ne .ProjectID $d.ProjectID)}} <span class="pcal-bproj">{{.ProjectName}}</span>{{end}}{{if $counts}}<span class="pcal-cnt">{{.Count}}</span>{{end}}</label>{{end}}</div>{{end}}
+      {{if $d.HasSubprojects}}<label class="pcal-bfilter-sub"><input type="checkbox" name="subprojects" value="1"{{if $d.IncludeSubprojects}} checked{{end}}> Include sub-projects</label>{{end}}
+      <div class="pcal-bfilter-actions"><button type="submit" class="btn btn-primary">Apply</button></div>
+    </form>
+  </details>
+{{end}}{{end}}

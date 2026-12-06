@@ -38,6 +38,9 @@
 
 /* Background layer: sits behind columns/filters/popovers, never intercepts clicks, anchored to the board viewport below the top bar. */
 .boards-shell[data-board-bg]>:not(.boards-bg){position:relative;z-index:1}
+/* The filter bar comes before the board body in the DOM, so with both at z-index 1 the body's columns paint over the
+   filter dropdowns (which stay inside the filter bar's stacking context even when position:fixed). Lift the bar. */
+.boards-shell[data-board-bg]>.boards-filterbar{position:relative;z-index:2}
 .boards-bg{position:fixed;top:var(--topbar-h,56px);left:0;right:0;bottom:0;z-index:0;pointer-events:none;overflow:hidden}
 /* Columns sit solidly above any background (opaque --list-bg with a crisp subtle shadow) so cards and headers stay effortless to scan. */
 .boards-shell[data-board-bg] .boards-col{box-shadow:var(--shadow-1)}
@@ -133,12 +136,14 @@
 .boards-tile[data-card-pattern="arches"]::before{-webkit-mask-image:url("/static/patterns/arches.svg");mask-image:url("/static/patterns/arches.svg");-webkit-mask-size:30px 18px;mask-size:30px 18px}
 .boards-tile[data-card-pattern="terrazzo"]::before{-webkit-mask-image:url("/static/patterns/terrazzo.svg");mask-image:url("/static/patterns/terrazzo.svg");-webkit-mask-size:72px 72px;mask-size:72px 72px}
 
-/* other labels on a filled card: neutral outline text chips (.boards-lchip, never the compact .boards-label bars).
+/* other labels on a filled card: neutral outline text chips (.boards-lchip, never the solid .boards-label pills).
    Natural width, wrapping onto more lines; ellipsis only when one name is longer than the tile. */
 .boards-lchips{gap:.25rem}
-.boards-lchip{display:inline-flex;align-items:center;gap:.25rem;max-width:100%;box-sizing:border-box;padding:0 .5rem;border:1px solid color-mix(in oklab,var(--fg) 35%,transparent);border-radius:var(--radius-pill);background:color-mix(in oklab,var(--tile-bg) 45%,transparent);color:var(--fg-2);font-size:.72rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.boards-lchip{display:inline-block;max-width:100%;box-sizing:border-box;padding:0 .5rem;border:1px solid color-mix(in oklab,var(--fg) 35%,transparent);border-radius:var(--radius-pill);background:color-mix(in oklab,var(--tile-bg) 45%,transparent);color:var(--fg-2);font-size:.72rem;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.boards-lchip .boards-lab-ico{margin-right:.25rem}
 /* meta on a filled tile: neutral surfaces only (an overdue red badge must never sit on a coloured tile) */
 .boards-tile[data-card-fill] .boards-tile-meta{color:var(--fg-2)}
+.boards-tile[data-card-fill] .boards-start{background:var(--surface);color:var(--fg);border:1px solid var(--border-strong)}
 .boards-tile[data-card-fill] .boards-due{background:var(--surface);color:var(--fg);border:1px solid var(--border-strong)}
 .boards-tile[data-card-fill] .boards-due-overdue{color:var(--danger);border-color:var(--danger);font-weight:600}
 .boards-tile[data-card-fill] .boards-due-soon{color:var(--warning);border-color:var(--warning)}

@@ -260,7 +260,7 @@ func loadCards(e *ops.Env, boardID, cardID string) ([]*exCard, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := query(`SELECT v.card_id,COALESCE(g.name,bg.name,''),f.name,COALESCE(v.content,'') FROM custom_field_values v JOIN custom_fields f ON f.id=v.field_id JOIN custom_field_groups g ON g.id=v.group_id LEFT JOIN base_custom_field_groups bg ON bg.id=g.base_group_id JOIN card_placements p ON p.card_id=v.card_id`+pJoin+` WHERE `+cWhere+` AND (g.board_id IS NULL OR g.board_id=p.board_id) ORDER BY g.position,f.position`, func(s func(...any) error) error {
+	if err := query(`SELECT v.card_id,COALESCE(g.name,bg.name,''),f.name,COALESCE(v.content,'') FROM custom_field_values v JOIN custom_fields f ON f.id=v.field_id LEFT JOIN custom_field_groups g ON g.id=v.group_id LEFT JOIN base_custom_field_groups bg ON bg.id=g.base_group_id JOIN card_placements p ON p.card_id=v.card_id`+pJoin+` WHERE `+cWhere+` AND (COALESCE(g.board_id,f.board_id) IS NULL OR COALESCE(g.board_id,f.board_id)=p.board_id) ORDER BY (f.group_id IS NULL) DESC,COALESCE(g.position,0),f.position`, func(s func(...any) error) error {
 		var id string
 		var f exField
 		if err := s(&id, &f.Group, &f.Name, &f.Value); err != nil {

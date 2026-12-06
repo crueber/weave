@@ -53,10 +53,11 @@
   {{if $t.CoverID}}<div class="boards-tile-cover"><img src="{{if $p.CoverURLPrefix}}{{$p.CoverURLPrefix}}/{{$t.ID}}/cover{{else}}/attachments/{{$t.CoverID}}/thumbnail{{end}}" alt="" loading="lazy" draggable="false"></div>{{end}}
   {{if $fl}}{{/* fill mode: the first coloured label drives the card fill; other named labels get neutral text chips */}}
   {{$rest := boardsChipLabels $t $p}}{{if $rest}}<div class="boards-tile-labels boards-lchips">{{range $rest}}<span class="boards-lchip"{{boardsLabelPatAttr .Pattern}} title="{{.Name}}">{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{.Name}}</span>{{end}}</div>{{end}}
-  {{else if $t.Labels}}<div class="boards-tile-labels">{{range $t.Labels}}<button type="button" class="boards-label" data-label-toggle{{boardsPillAttrs .Color}}{{boardsLabelPatAttr (boardsPillPattern . $t)}} title="{{.Name}}" aria-label="Label {{.Name}}"><span class="boards-label-text">{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span></button>{{end}}</div>{{end}}
+  {{else if $t.Labels}}<div class="boards-tile-labels">{{range $t.Labels}}<span class="boards-label"{{boardsPillAttrs .Color}}{{boardsLabelPatAttr (boardsPillPattern . $t)}} title="{{.Name}}"><span class="boards-label-text">{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span></span>{{end}}</div>{{end}}
   <div class="boards-tile-name">{{if $fl}}{{if $fl.Name}}<span class="boards-sr">Label {{$fl.Name}}. </span>{{end}}{{end}}{{if $t.Closed}}{{template "closed_mark" true}}{{end}}{{if $p.PublicCardURLPrefix}}<a class="boards-tile-link" href="{{$p.PublicCardURLPrefix}}{{$t.ID}}" hx-get="{{$p.PublicCardURLPrefix}}{{$t.ID}}" hx-target="#modal" hx-swap="innerHTML">{{$t.Name}}</a>{{else if $p.ReadOnly}}<span class="boards-tile-link">{{$t.Name}}</span>{{else}}<a class="boards-tile-link" href="/cards/{{$t.ID}}{{if $t.AlsoOn}}?board={{$p.Board.ID}}{{end}}" data-open-card="{{$t.ID}}">{{$t.Name}}</a>{{end}}</div>
-  {{if or $t.Due $t.TasksTotal $t.HasDescription $t.Comments $t.Attachments $t.Members $t.ClaimedBy $t.Running $t.Place (and $p.Board.ShowCardAges (gt $t.AgeDays 0)) (and $t.AlsoOn (not $p.ReadOnly)) (and $t.Blocked (not $p.ReadOnly))}}<div class="boards-tile-meta">
+  {{if or $t.Start $t.Due $t.TasksTotal $t.HasDescription $t.Comments $t.Attachments $t.Members $t.ClaimedBy $t.Running $t.Place (and $p.Board.ShowCardAges (gt $t.AgeDays 0)) (and $t.AlsoOn (not $p.ReadOnly)) (and $t.Blocked (not $p.ReadOnly))}}<div class="boards-tile-meta">
     {{if $t.Running}}<span class="boards-meta boards-timer" title="Time tracking is running (Shift+S stops)"><span class="boards-timer-dot" aria-hidden="true"></span>Tracking<span class="boards-sr">: time tracking is running</span></span>{{end}}
+    {{if $t.Start}}<span class="boards-start" title="Starts {{$t.StartRaw}}">{{if not $t.Due}}<svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg> {{end}}Starts {{$t.Start}}</span>{{end}}
     {{if $t.Due}}<span class="boards-due boards-due-{{$t.DueState}}" title="Due {{$t.DueRaw}}{{if eq $t.DueState "overdue"}} (overdue){{end}}"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg> {{$t.Due}}</span>{{end}}
     {{if $t.Place}}<span class="boards-meta boards-place" title="Location: {{$t.Place}}"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg><span class="boards-sr">Location: {{$t.Place}}</span></span>{{end}}
     {{if $t.HasDescription}}<span class="boards-meta" title="Has a description"><svg class="ico" aria-hidden="true"><use href="#i-desc"/></svg><span class="boards-sr">Has a description</span></span>{{end}}
@@ -79,12 +80,13 @@
 {{define "boards_also_btn"}}<button type="button" class="boards-also" data-also-on aria-haspopup="dialog" aria-expanded="false" aria-label="Also on {{.AlsoOn}} other board{{if ne .AlsoOn 1}}s{{end}}" title="Also on {{.AlsoOn}} other board{{if ne .AlsoOn 1}}s{{end}}"><svg class="ico" aria-hidden="true"><use href="#i-boards"/></svg><span aria-hidden="true">{{.AlsoOn}}</span></button>{{end}}
 
 {{define "boards_table"}}<table class="boards-table">
-  <thead><tr><th>Card</th><th>List</th><th>Labels</th><th>Members</th><th>Due</th><th>Tasks</th></tr></thead>
+  <thead><tr><th>Card</th><th>List</th><th>Labels</th><th>Members</th><th>Start</th><th>Due</th><th>Tasks</th></tr></thead>
   <tbody>
   {{$p := .}}{{range .Columns}}{{range .Cards}}<tr data-id="{{.ID}}"{{if .Closed}} class="is-closed"{{end}}{{if $p.PublicCardURLPrefix}} hx-get="{{$p.PublicCardURLPrefix}}{{.ID}}" hx-target="#modal" hx-swap="innerHTML" tabindex="0"{{else if not $p.ReadOnly}} hx-get="/ui/cards/{{.ID}}{{if .AlsoOn}}?board={{$p.Board.ID}}{{end}}" hx-target="#modal" hx-swap="innerHTML" tabindex="0"{{end}}>
     <td>{{if .Closed}}{{template "closed_mark" true}}{{end}}{{.Name}}{{if and .AlsoOn (not $p.ReadOnly)}} {{template "boards_also_btn" .}}{{end}}</td><td>{{.ListName}}</td>
     <td>{{range .Labels}}<span class="boards-label {{boardsLabelClass .Color}}"{{boardsLabelAttr .Color}}{{boardsLabelPatAttr .Pattern}}><span class="boards-label-text">{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span></span> {{end}}</td>
     <td>{{range .Members}}{{if .Anon}}<span class="boards-avatar avatar" title="Anonymous">?</span>{{else if and $p.AvatarURLPrefix .ID (not .IsAgent)}}<img class="boards-avatar avatar" src="{{$p.AvatarURLPrefix}}{{.ID}}" alt="" title="{{.Name}}" width="22" height="22" loading="lazy" decoding="async">{{else}}<span class="boards-avatar avatar" title="{{.Name}}">{{boardsInitials .Name}}</span>{{end}}{{end}}</td>
+    <td>{{if .Start}}<span class="boards-start">{{.Start}}</span>{{end}}</td>
     <td>{{if .Due}}<span class="boards-due boards-due-{{.DueState}}">{{.Due}}</span>{{end}}</td>
     <td>{{if .TasksTotal}}{{.TasksDone}}/{{.TasksTotal}}{{end}}</td></tr>{{end}}{{end}}
   </tbody>
@@ -117,24 +119,35 @@
 <form id="board-filter" class="boards-filter" role="search"{{if eq .Show "active"}} hx-get="{{.PageURL}}" hx-target="#board-body" hx-select="#board-body" hx-swap="outerHTML"{{else}} hx-get="/ui/boards/{{.Board.ID}}/archive" hx-include="#archive-filters select, #archive-filters input[type=date]" hx-target="#board-body" hx-swap="innerHTML"{{end}} hx-indicator="#board-body" hx-trigger="input delay:250ms, change, submit">
   <input type="hidden" name="view" value="{{.View}}">
   {{if ne .Show "active"}}<input type="hidden" name="show" value="{{.Show}}">{{end}}
-  <input type="search" name="q" value="{{.Filter.Q}}" placeholder="Filter cards  ( / )" aria-label="Filter cards by text" autocomplete="off" data-filter-input>
+  <span class="boards-search"><svg class="boards-search-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.25 10.25L14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><input type="search" name="q" value="{{.Filter.Q}}" placeholder="Filter cards" aria-label="Filter cards" autocomplete="off" data-filter-input><kbd class="boards-search-kbd" aria-hidden="true">/</kbd></span>
   {{if eq .Show "active"}}
-  <details class="boards-dd"><summary>Labels{{if .Filter.Labels}} ({{len .Filter.Labels}}){{end}}</summary><div class="boards-dd-pop">
-    {{range .FilterLabelGroups}}{{if .Name}}<div class="boards-dd-h">{{.Name}}</div>{{end}}{{range .Labels}}<label><input type="checkbox" name="label" value="{{.ID}}"{{if $.Filter.HasLabel .ID}} checked{{end}}> <span class="boards-label {{boardsLabelClass .Color}}"{{boardsLabelAttr .Color}}{{boardsLabelPatAttr .Pattern}}><span class="boards-label-text">{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{deref .Name}}{{if not .Name}}&nbsp;{{end}}</span></span></label>{{end}}{{else}}<em>No labels</em>{{end}}
+  <details class="boards-dd{{if .Filter.Labels}} is-active{{end}}" data-filter-dd="labels"><summary>Labels<span class="boards-dd-count" data-dd-count{{if not (len .Filter.Labels)}} hidden{{end}}>{{len .Filter.Labels}}</span><svg class="boards-dd-chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="boards-dd-pop">
+    {{range .FilterLabelGroups}}{{if .Name}}<div class="boards-dd-h">{{.Name}}</div>{{end}}{{range .Labels}}<label class="boards-dd-opt"><input type="checkbox" name="label" value="{{.ID}}"{{if $.Filter.HasLabel .ID}} checked{{end}}><span class="boards-label {{boardsLabelClass .Color}}"{{boardsLabelAttr .Color}}{{boardsLabelPatAttr .Pattern}}><span class="boards-label-text">{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{deref .Name}}{{if not .Name}}&nbsp;{{end}}</span></span></label>{{end}}{{else}}<em class="boards-dd-empty">No labels</em>{{end}}
   </div></details>
-  <details class="boards-dd"><summary>Members{{if .Filter.Members}} ({{len .Filter.Members}}){{end}}</summary><div class="boards-dd-pop">
-    {{if not .ReadOnly}}<label><input type="checkbox" name="member" value="me"{{if .Filter.HasMember "me"}} checked{{end}}> Me</label>{{end}}
-    <label><input type="checkbox" name="member" value="none"{{if .Filter.HasMember "none"}} checked{{end}}> Unassigned</label>
-    {{range .Members}}{{if .UserID}}<label><input type="checkbox" name="member" value="{{deref .UserID}}"{{if $.Filter.HasMember (deref .UserID)}} checked{{end}}> {{.Name}}</label>{{end}}{{end}}
+  <details class="boards-dd{{if .Filter.Members}} is-active{{end}}" data-filter-dd="members"><summary>Members<span class="boards-dd-count" data-dd-count{{if not (len .Filter.Members)}} hidden{{end}}>{{len .Filter.Members}}</span><svg class="boards-dd-chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="boards-dd-pop">
+    {{if not .ReadOnly}}<label class="boards-dd-opt"><input type="checkbox" name="member" value="me"{{if .Filter.HasMember "me"}} checked{{end}}><span class="boards-dd-av boards-dd-av-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.75"/><path d="M2.75 13.75a5.25 5.25 0 0 1 10.5 0"/></svg></span><span class="boards-dd-name">Me</span></label>{{end}}
+    <label class="boards-dd-opt"><input type="checkbox" name="member" value="none"{{if .Filter.HasMember "none"}} checked{{end}}><span class="boards-dd-av boards-dd-av-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2"><circle cx="8" cy="8" r="5.5"/></svg></span><span class="boards-dd-name">Unassigned</span></label>
+    {{if .Members}}<div class="boards-dd-sep" role="separator"></div>{{end}}
+    {{range .Members}}{{if .UserID}}<label class="boards-dd-opt"><input type="checkbox" name="member" value="{{deref .UserID}}"{{if $.Filter.HasMember (deref .UserID)}} checked{{end}}><span class="boards-dd-av" aria-hidden="true">{{boardsInitials .Name}}</span><span class="boards-dd-name">{{.Name}}</span></label>{{end}}{{end}}
+  </div></details>
+  <details class="boards-dd{{if .Filter.Due}} is-active{{end}}" data-filter-dd="due"><summary aria-label="Due date filter"><span data-dd-label>{{if .Filter.Due}}{{.Filter.DueLabel}}{{else}}Any due date{{end}}</span><svg class="boards-dd-chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="boards-dd-pop">
+    <div class="boards-dd-radios" role="radiogroup" aria-label="Due date filter">
+      <label class="boards-dd-opt boards-dd-radio"><input type="radio" name="due" value=""{{if eq .Filter.Due ""}} checked{{end}}><span class="boards-dd-check" aria-hidden="true">&#10003;</span><span class="boards-dd-name">Any due date</span></label>
+      <label class="boards-dd-opt boards-dd-radio"><input type="radio" name="due" value="overdue"{{if eq .Filter.Due "overdue"}} checked{{end}}><span class="boards-dd-check" aria-hidden="true">&#10003;</span><span class="boards-dd-name">Overdue</span></label>
+      <label class="boards-dd-opt boards-dd-radio"><input type="radio" name="due" value="today"{{if eq .Filter.Due "today"}} checked{{end}}><span class="boards-dd-check" aria-hidden="true">&#10003;</span><span class="boards-dd-name">Due today</span></label>
+      <label class="boards-dd-opt boards-dd-radio"><input type="radio" name="due" value="week"{{if eq .Filter.Due "week"}} checked{{end}}><span class="boards-dd-check" aria-hidden="true">&#10003;</span><span class="boards-dd-name">Due this week</span></label>
+      <label class="boards-dd-opt boards-dd-radio"><input type="radio" name="due" value="done"{{if eq .Filter.Due "done"}} checked{{end}}><span class="boards-dd-check" aria-hidden="true">&#10003;</span><span class="boards-dd-name">Completed</span></label>
+      <label class="boards-dd-opt boards-dd-radio"><input type="radio" name="due" value="none"{{if eq .Filter.Due "none"}} checked{{end}}><span class="boards-dd-check" aria-hidden="true">&#10003;</span><span class="boards-dd-name">No due date</span></label>
+    </div>
   </div></details>
   {{else}}
-  <details class="boards-dd"><summary>Labels{{if .LabelID}} (1){{end}}</summary><div class="boards-dd-pop">
+  <details class="boards-dd{{if .LabelID}} is-active{{end}}"><summary>Labels{{if .LabelID}}<span class="boards-dd-count">1</span>{{end}}<svg class="boards-dd-chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="boards-dd-pop">
     <select name="labelId" aria-label="Filter by label">
       <option value="">Any label</option>
       {{range .Labels}}<option value="{{.ID}}"{{if eq $.LabelID .ID}} selected{{end}}>{{if .Name}}{{deref .Name}}{{else}}(label){{end}}</option>{{end}}
     </select>
   </div></details>
-  <details class="boards-dd"><summary>Members{{if .MemberID}} (1){{end}}</summary><div class="boards-dd-pop">
+  <details class="boards-dd{{if .MemberID}} is-active{{end}}"><summary>Members{{if .MemberID}}<span class="boards-dd-count">1</span>{{end}}<svg class="boards-dd-chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="boards-dd-pop">
     <select name="memberId" aria-label="Filter by member">
       <option value="">Any member</option>
       {{if .UserID}}<option value="me"{{if eq $.MemberID "me"}} selected{{end}}>Me</option>{{end}}
@@ -143,14 +156,6 @@
     </select>
   </div></details>
   {{end}}
-  {{if eq .Show "active"}}<select name="due" aria-label="Due date filter">
-    <option value="">Any due date</option>
-    <option value="overdue"{{if eq .Filter.Due "overdue"}} selected{{end}}>Overdue</option>
-    <option value="today"{{if eq .Filter.Due "today"}} selected{{end}}>Due today</option>
-    <option value="week"{{if eq .Filter.Due "week"}} selected{{end}}>Due this week</option>
-    <option value="done"{{if eq .Filter.Due "done"}} selected{{end}}>Completed</option>
-    <option value="none"{{if eq .Filter.Due "none"}} selected{{end}}>No due date</option>
-  </select>{{end}}
   <noscript><button class="boards-btn">Apply</button></noscript>
 </form>
   {{if not .ReadOnly}}{{template "boards_saved_in" dict "BoardID" .Board.ID "Saved" .Saved "View" .View "Query" .Query}}{{end}}
@@ -185,11 +190,12 @@
 
 {{define "boards_saved"}}{{template "boards_saved_in" .Data}}{{end}}
 {{define "boards_saved_in"}}<span id="saved-filters" class="boards-saved">
-  <details class="boards-dd"><summary>Saved filters{{if .Saved}} ({{len .Saved}}){{end}}</summary><div class="boards-dd-pop">
+  <details class="boards-dd"><summary>Saved filters{{if .Saved}}<span class="boards-dd-count">{{len .Saved}}</span>{{end}}<svg class="boards-dd-chev" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="boards-dd-pop">
+    <div class="boards-dd-h">Saved filters</div>
     {{$b := .BoardID}}{{range .Saved}}<div class="boards-saved-row">
       <a href="{{boardsHref (printf "/boards/%s" $b) $.View .Query}}">{{.Name}}</a>
       <button type="button" class="boards-x" aria-label="Delete saved filter {{.Name}}" hx-delete="/ui/filters/{{.ID}}" hx-vals='{"_board":"{{$b}}"}' hx-target="#saved-filters" hx-swap="outerHTML">&times;</button>
-    </div>{{else}}<em>No saved filters yet. Set filters, name them here and save.</em>{{end}}
+    </div>{{else}}<em class="boards-dd-empty">No saved filters yet. Set filters, name them here and save.</em>{{end}}
     <div class="boards-saved-save">
       <input type="text" id="saved-name" name="name" placeholder="Name this filter" aria-label="Saved filter name">
       <button type="button" class="boards-btn" hx-post="/ui/boards/{{$b}}/filters" hx-include="#saved-name" hx-vals='{"_board":"{{$b}}"}' hx-target="#saved-filters" hx-swap="outerHTML" data-boards-save>Save current</button>

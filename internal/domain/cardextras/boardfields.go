@@ -31,10 +31,10 @@ func init() {
 // moved board keeps all its fields and values with no cross-project dependency.
 func detachBaseFieldsOnBoardMove(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, _ string) error {
 	type grp struct {
-		id, baseID string
-		baseName   sql.NullString
+		id, baseID       string
+		boardID, baseName sql.NullString
 	}
-	rows, err := tx.QueryContext(e.Ctx, `SELECT g.id, g.base_group_id, b.name
+	rows, err := tx.QueryContext(e.Ctx, `SELECT g.id, g.board_id, g.base_group_id, b.name
 		FROM custom_field_groups g
 		JOIN base_custom_field_groups b ON b.id=g.base_group_id
 		WHERE b.project_id=?1
@@ -48,7 +48,7 @@ func detachBaseFieldsOnBoardMove(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, 
 	var groups []grp
 	for rows.Next() {
 		var g grp
-		if err := rows.Scan(&g.id, &g.baseID, &g.baseName); err != nil {
+		if err := rows.Scan(&g.id, &g.boardID, &g.baseID, &g.baseName); err != nil {
 			rows.Close()
 			return err
 		}
@@ -84,8 +84,8 @@ func detachBaseFieldsOnBoardMove(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, 
 		}
 		for _, bf := range bfs {
 			newID := db.NewID()
-			if _, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_fields(id,group_id,base_group_id,name,type,options,position,show_on_front_of_card) VALUES(?,?,NULL,?,?,?,?,?)`,
-				newID, g.id, bf.name, bf.typ, bf.opts, bf.pos, bf.front); err != nil {
+			if _, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_fields(id,board_id,group_id,base_group_id,name,type,options,position,show_on_front_of_card) VALUES(?,?,?,NULL,?,?,?,?,?)`,
+				newID, g.boardID, g.id, bf.name, bf.typ, bf.opts, bf.pos, bf.front); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(e.Ctx, `UPDATE custom_field_values SET field_id=? WHERE group_id=? AND field_id=?`,
@@ -127,7 +127,30 @@ func exportBoardFields(ctx context.Context, q boards.Querier, boardID string, wi
 		gs = append(gs, cg...)
 	}
 	var groups []boards.FieldGroupDoc
-	known := map[string]map[string]bool{} // group -> field ids
+	known := map[string]map[string]bool{} // group -> field ids ("" for standalone)
+
+	standalone, err := query(ctx, q, func(r *sql.Rows) (boards.FieldDoc, error) {
+		var f boards.FieldDoc
+		var opts sql.NullString
+		var front bool
+		err := r.Scan(&f.ID, &f.Name, &f.Type, &opts, &front)
+		f.ShowOnFrontOfCard = front
+		if opts.Valid {
+			_ = json.Unmarshal([]byte(opts.String), &f.Options)
+		}
+		return f, err
+	}, `SELECT id,name,type,options,show_on_front_of_card FROM custom_fields WHERE board_id=? AND group_id IS NULL ORDER BY position,id`, boardID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(standalone) > 0 {
+		known[""] = map[string]bool{}
+		for _, f := range standalone {
+			known[""][f.ID] = true
+		}
+		groups = append(groups, boards.FieldGroupDoc{ID: "", Name: "", Fields: standalone})
+	}
+
 	if len(gs) > 0 {
 		type frow struct {
 			doc     boards.FieldDoc
@@ -232,7 +255,7 @@ func exportBoardFields(ctx context.Context, q boards.Querier, boardID string, wi
 	vs, err := query(ctx, q, func(r *sql.Rows) ([5]string, error) {
 		var x [5]string
 		return x, r.Scan(&x[0], &x[1], &x[2], &x[3], &x[4])
-	}, `SELECT v.card_id,v.group_id,v.field_id,v.row_id,COALESCE(v.content,'') FROM custom_field_values v JOIN card_placements p ON p.card_id=v.card_id WHERE p.board_id=? ORDER BY v.card_id`, boardID)
+	}, `SELECT v.card_id,COALESCE(v.group_id,''),v.field_id,v.row_id,COALESCE(v.content,'') FROM custom_field_values v JOIN card_placements p ON p.card_id=v.card_id WHERE p.board_id=? ORDER BY v.card_id`, boardID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -261,22 +284,65 @@ func importBoardFields(ctx context.Context, tx *sql.Tx, boardID string, groups [
 		opts    []string
 	}
 	type gk struct {
-		id, card string // new group id, new card id for card-level groups
+		id, card string // new group id ("" for standalone), new card id for card-level groups
 		rep      bool
 		fields   map[string]fk
 	}
 	made := map[string]gk{}
 	// Board-wide groups go after the board's own (0 on a new board; board.template.apply adds to an existing one).
-	var base float64
+	var base, standaloneBase float64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position),0) FROM custom_field_groups WHERE board_id=?`, boardID).Scan(&base); err != nil {
 		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position),0) FROM custom_fields WHERE board_id=? AND group_id IS NULL`, boardID).Scan(&standaloneBase); err != nil {
+		return err
+	}
+	insertField := func(board, group any, pos float64, f boards.FieldDoc) (fk, error) {
+		typ := f.Type
+		if !fieldTypes[typ] {
+			typ = "text"
+		}
+		opts := cleanOptions(f.Options)
+		var ojson any
+		if typ == "select" {
+			b, _ := json.Marshal(opts)
+			ojson = string(b)
+		}
+		fid := db.NewID()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO custom_fields(id,board_id,group_id,name,type,options,position,show_on_front_of_card) VALUES(?,?,?,?,?,?,?,?)`,
+			fid, board, group, strings.TrimSpace(f.Name), typ, ojson, pos, b2i(f.ShowOnFrontOfCard)); err != nil {
+			return fk{}, err
+		}
+		return fk{fid, typ, opts}, nil
 	}
 	for i, g := range groups {
 		if i >= maxDocGroups {
 			break
 		}
 		name := strings.TrimSpace(g.Name)
-		if _, dup := made[g.ID]; dup || len(name) > 255 {
+		if len(name) > 255 {
+			continue
+		}
+		if g.Card == "" && name == "" {
+			entry, exists := made[g.ID]
+			if !exists {
+				entry = gk{fields: map[string]fk{}}
+			}
+			for j, f := range g.Fields {
+				if j >= maxDocFields || strings.TrimSpace(f.Name) == "" || len(f.Name) > 255 {
+					continue
+				}
+				standaloneBase += db.PositionGap
+				res, err := insertField(boardID, nil, standaloneBase, f)
+				if err != nil {
+					return err
+				}
+				entry.fields[f.ID] = res
+			}
+			made[g.ID] = entry
+			continue
+		}
+		if _, dup := made[g.ID]; dup {
 			continue
 		}
 		var board, card any
@@ -302,22 +368,11 @@ func importBoardFields(ctx context.Context, tx *sql.Tx, boardID string, groups [
 			if j >= maxDocFields || strings.TrimSpace(f.Name) == "" || len(f.Name) > 255 {
 				continue
 			}
-			typ := f.Type
-			if !fieldTypes[typ] {
-				typ = "text"
-			}
-			opts := cleanOptions(f.Options)
-			var ojson any
-			if typ == "select" {
-				b, _ := json.Marshal(opts)
-				ojson = string(b)
-			}
-			fid := db.NewID()
-			if _, err := tx.ExecContext(ctx, `INSERT INTO custom_fields(id,group_id,name,type,options,position,show_on_front_of_card) VALUES(?,?,?,?,?,?,?)`,
-				fid, gid, strings.TrimSpace(f.Name), typ, ojson, float64(j+1)*db.PositionGap, b2i(f.ShowOnFrontOfCard)); err != nil {
+			res, err := insertField(board, gid, float64(j+1)*db.PositionGap, f)
+			if err != nil {
 				return err
 			}
-			made[g.ID].fields[f.ID] = fk{fid, typ, opts}
+			made[g.ID].fields[f.ID] = res
 		}
 	}
 	type rkey struct {
@@ -358,9 +413,18 @@ func importBoardFields(ctx context.Context, tx *sql.Tx, boardID string, groups [
 					}
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES(?,?,?,?,?,?)`,
-				db.NewID(), cid, g.id, f.id, rowID, content); err != nil {
-				return err
+			if g.id == "" {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES(?,?,NULL,?,?,?)
+					ON CONFLICT(card_id,field_id,row_id) WHERE group_id IS NULL DO UPDATE SET content=excluded.content`,
+					db.NewID(), cid, f.id, rowID, content); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO custom_field_values(id,card_id,group_id,field_id,row_id,content) VALUES(?,?,?,?,?,?)
+					ON CONFLICT(card_id,group_id,field_id,row_id) WHERE group_id IS NOT NULL DO UPDATE SET content=excluded.content`,
+					db.NewID(), cid, g.id, f.id, rowID, content); err != nil {
+					return err
+				}
 			}
 		}
 	}
