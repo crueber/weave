@@ -24,11 +24,13 @@
     <span class="x-count">{{$l.TasksCompleted}}/{{$l.TasksTotal}}</span>
     {{if $l.HideCompletedTasks}}<span class="x-chip">completed hidden</span>{{end}}
     {{if $l.ShowOnFrontOfCard}}<span class="x-chip">on card face</span>{{end}}
-    {{if $d.CanEdit}}<details class="x-menu x-pop x-tl-menu"><summary aria-label="Checklist options" title="Checklist options">&hellip;</summary><div class="x-popbody">
-      <form hx-post="/ui/task-lists/{{$l.ID}}"><input name="name" value="{{$l.Name}}" aria-label="Checklist name" required><button>Rename</button></form>
-      <button hx-post="/ui/task-lists/{{$l.ID}}" hx-vals='{"hideCompletedTasks":"{{if $l.HideCompletedTasks}}false{{else}}true{{end}}"}'>{{if $l.HideCompletedTasks}}Show{{else}}Hide{{end}} completed tasks</button>
-      <button hx-post="/ui/task-lists/{{$l.ID}}" hx-vals='{"showOnFrontOfCard":"{{if $l.ShowOnFrontOfCard}}false{{else}}true{{end}}"}'>{{if $l.ShowOnFrontOfCard}}Hide from{{else}}Show on{{end}} card face</button>
-      <button class="x-danger" hx-post="/ui/task-lists/{{$l.ID}}/delete" hx-confirm="Delete this task list and its tasks?">Delete list</button>
+    {{if $d.CanEdit}}<details class="x-menu x-pop x-tl-menu"><summary aria-label="Checklist options" title="Checklist options">&hellip;</summary><div class="x-popbody" role="group" aria-label="Checklist options">
+      <form class="x-pop-form" hx-post="/ui/task-lists/{{$l.ID}}"><span class="x-pop-h">Rename</span><div class="x-rename-row"><input name="name" value="{{$l.Name}}" aria-label="Checklist name" required><button class="primary">Save</button></div></form>
+      <hr class="x-sepline">
+      <button type="button" class="x-mi" hx-post="/ui/task-lists/{{$l.ID}}" hx-vals='{"hideCompletedTasks":"{{if $l.HideCompletedTasks}}false{{else}}true{{end}}"}'>{{if $l.HideCompletedTasks}}Show{{else}}Hide{{end}} completed tasks</button>
+      <button type="button" class="x-mi" hx-post="/ui/task-lists/{{$l.ID}}" hx-vals='{"showOnFrontOfCard":"{{if $l.ShowOnFrontOfCard}}false{{else}}true{{end}}"}'>{{if $l.ShowOnFrontOfCard}}Hide from{{else}}Show on{{end}} card face</button>
+      <hr class="x-sepline">
+      <button type="button" class="x-mi x-danger" hx-post="/ui/task-lists/{{$l.ID}}/delete" hx-confirm="Delete this task list and its tasks?">Delete list</button>
     </div></details>{{end}}
   </header>
   <div class="x-bar" role="progressbar" aria-label="{{$l.Name}} progress" aria-valuemin="0" aria-valuemax="{{$l.TasksTotal}}" aria-valuenow="{{$l.TasksCompleted}}"><i style="width:{{xPct $l.TasksCompleted $l.TasksTotal}}%"></i></div>
@@ -42,15 +44,16 @@
       {{else}}<span class="x-grow x-ttext">{{$t.Name}}</span>{{end}}
       {{if $t.LinkedCardID}}<a class="x-chip" href="/cards/{{deref $t.LinkedCardID}}">card: {{deref $t.LinkedCardName}}{{if $t.LinkedCardClosed}} (closed){{end}}</a>{{end}}
       {{if $t.AssigneeName}}<span class="x-chip" title="Assignee">{{deref $t.AssigneeName}}</span>{{end}}
-      {{if $d.CanEdit}}<details class="x-menu x-pop x-tmenu"><summary aria-label="Task options" title="Assign or link a card">&hellip;</summary><div class="x-popbody">
-        <form hx-post="/ui/tasks/{{$t.ID}}">
-          <select name="assigneeUserId" aria-label="Assignee"><option value="">Unassigned</option>
-            {{range $d.Members}}<option value="{{.ID}}"{{if and $t.AssigneeUserID (eq (deref $t.AssigneeUserID) .ID)}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-          <select name="linkedCardId" aria-label="Linked card"><option value="">No linked card</option>
-            {{range $d.Cards}}<option value="{{.ID}}"{{if and $t.LinkedCardID (eq (deref $t.LinkedCardID) .ID)}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+      {{if $d.CanEdit}}<details class="x-menu x-pop x-tmenu"><summary aria-label="Task options" title="Assign or link a card">&hellip;</summary><div class="x-popbody" role="group" aria-label="Task options">
+        <form class="x-pop-form" hx-post="/ui/tasks/{{$t.ID}}">
+          <label class="x-pop-field"><span class="x-pop-h">Assignee</span><select name="assigneeUserId"><option value="">Unassigned</option>
+            {{range $d.Members}}<option value="{{.ID}}"{{if and $t.AssigneeUserID (eq (deref $t.AssigneeUserID) .ID)}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+          <label class="x-pop-field"><span class="x-pop-h">Linked card</span><select name="linkedCardId"><option value="">No linked card</option>
+            {{range $d.Cards}}<option value="{{.ID}}"{{if and $t.LinkedCardID (eq (deref $t.LinkedCardID) .ID)}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
           <button class="primary">Save</button>
         </form>
-        <button class="x-danger" hx-post="/ui/tasks/{{$t.ID}}/delete" hx-confirm="Delete this task?">Delete task</button>
+        <hr class="x-sepline">
+        <button type="button" class="x-mi x-danger" hx-post="/ui/tasks/{{$t.ID}}/delete" hx-confirm="Delete this task?">Delete task</button>
       </div></details>{{end}}
     </li>
   {{end}}{{end}}
@@ -80,9 +83,10 @@
   <div class="x-cbody">
     <header class="x-chead"><strong>{{if $c.UserName}}{{deref $c.UserName}}{{else}}Deleted user{{end}}</strong>
       <span class="x-muted" title="{{xDate $c.CreatedAt}}">{{xAgo $c.CreatedAt}}{{if $c.UpdatedAt}} (edited){{end}}</span>
-      {{if or $c.CanEdit $c.CanDelete}}<details class="x-menu x-pop x-cmenu"><summary aria-label="Comment actions" title="Comment actions">&hellip;</summary><div class="x-popbody">
-        {{if $c.CanEdit}}<form hx-post="/ui/comments/{{$c.ID}}"><textarea name="text" rows="3" class="x-full" aria-label="Edit comment" required>{{$c.Text}}</textarea><button class="primary">Save</button></form>{{end}}
-        {{if $c.CanDelete}}<button class="x-danger" hx-post="/ui/comments/{{$c.ID}}/delete" hx-confirm="Delete this comment?">Delete</button>{{end}}
+      {{if or $c.CanEdit $c.CanDelete}}<details class="x-menu x-pop x-cmenu"><summary aria-label="Comment actions" title="Comment actions">&hellip;</summary><div class="x-popbody" role="group" aria-label="Comment actions">
+        {{if $c.CanEdit}}<form class="x-pop-form" hx-post="/ui/comments/{{$c.ID}}"><span class="x-pop-h">Edit comment</span><textarea name="text" rows="3" class="x-full" aria-label="Edit comment" required>{{$c.Text}}</textarea><button class="primary">Save</button></form>{{end}}
+        {{if and $c.CanEdit $c.CanDelete}}<hr class="x-sepline">{{end}}
+        {{if $c.CanDelete}}<button type="button" class="x-mi x-danger" hx-post="/ui/comments/{{$c.ID}}/delete" hx-confirm="Delete this comment?">Delete</button>{{end}}
       </div></details>{{end}}</header>
     <div class="x-text cards-md">{{cards_md_s $c.Text}}</div>
   </div>
@@ -115,11 +119,11 @@
       <span class="x-muted x-fsub">{{if ne $a.Type "link"}}{{xBytes $a.Size}} &middot; {{end}}{{xAgo $a.CreatedAt}}{{if $a.CreatorName}} &middot; {{deref $a.CreatorName}}{{end}}</span>
       {{if $a.IsCover}}<span class="x-chip x-coverchip">cover</span>{{end}}
     </div>
-    {{if $d.CanEdit}}<details class="x-menu x-pop x-fmenu"><summary aria-label="Attachment options" title="Attachment options">&hellip;</summary><div class="x-popbody">
-      <form hx-post="/ui/attachments/{{$a.ID}}"><input name="name" value="{{$a.Name}}" aria-label="Name" required><button>Rename</button></form>
-      {{if $a.IsImage}}{{if $a.IsCover}}<button hx-post="/ui/attachments/{{$a.ID}}/cover" hx-vals='{"unset":"true"}'>Remove cover</button>
-      {{else}}<button hx-post="/ui/attachments/{{$a.ID}}/cover">Make cover</button>{{end}}{{end}}
-      <button class="x-danger" hx-post="/ui/attachments/{{$a.ID}}/delete" hx-confirm="Delete this attachment?">Delete</button>
+    {{if $d.CanEdit}}<details class="x-menu x-pop x-fmenu"><summary aria-label="Attachment options" title="Attachment options">&hellip;</summary><div class="x-popbody" role="group" aria-label="Attachment options">
+      <form class="x-pop-form" hx-post="/ui/attachments/{{$a.ID}}"><span class="x-pop-h">Rename</span><div class="x-rename-row"><input name="name" value="{{$a.Name}}" aria-label="Name" required><button class="primary">Save</button></div></form>
+      <hr class="x-sepline">
+      {{if $a.IsImage}}{{if $a.IsCover}}<button type="button" class="x-mi" hx-post="/ui/attachments/{{$a.ID}}/cover" hx-vals='{"unset":"true"}'>Remove cover</button><hr class="x-sepline">{{else}}<button type="button" class="x-mi" hx-post="/ui/attachments/{{$a.ID}}/cover">Make cover</button><hr class="x-sepline">{{end}}{{end}}
+      <button type="button" class="x-mi x-danger" hx-post="/ui/attachments/{{$a.ID}}/delete" hx-confirm="Delete this attachment?">Delete</button>
     </div></details>{{end}}
   </li>
 {{else}}<li class="x-empty-drop x-muted">{{if $d.CanEdit}}No attachments yet. Drop files on the card, paste an image, or use + File.{{else}}No attachments.{{end}}</li>{{end}}
