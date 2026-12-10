@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Weave Social Card</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    --font-display: ui-rounded, "SF Pro Rounded", "Nunito", "Avenir Next", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  html, body {
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    background: #14120f;
+    color: #f4efe7;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    position: relative;
+    width: 1200px;
+    height: 630px;
+    padding: 56px 64px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: #14120f;
+    overflow: hidden;
+  }
+  .trellis {
+    position: absolute;
+    inset: 0;
+    width: 1200px;
+    height: 630px;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .top {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+  .mark {
+    width: 56px;
+    height: 56px;
+    flex: none;
+    border-radius: 12px;
+    display: block;
+    border: 1px solid #38332d;
+  }
+  .brand-name {
+    font-family: var(--font-display);
+    font-size: 32px;
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    color: #f4efe7;
+  }
+  .brand-sub {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #9aa8ff;
+    text-transform: uppercase;
+    margin-top: 3px;
+  }
+  .main {
+    position: relative;
+    z-index: 2;
+    max-width: 645px;
+  }
+  h1 {
+    font-family: var(--font-display);
+    font-size: 40px;
+    line-height: 1.12;
+    letter-spacing: -0.03em;
+    font-weight: 800;
+    color: #f4efe7;
+    margin-bottom: 20px;
+  }
+  h1 span {
+    color: #9aa8ff;
+  }
+  .sub {
+    font-size: 20.5px;
+    line-height: 1.45;
+    color: #c9c0b3;
+    max-width: 575px;
+  }
+
+  /* Right-side architectural Kanban board motif */
+  .board-motif {
+    position: absolute;
+    right: -44px;
+    top: 52px;
+    width: 480px;
+    height: 430px;
+    z-index: 1;
+    pointer-events: none;
+  }
+  .cols {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    width: 100%;
+    height: 100%;
+  }
+  .col {
+    flex: none;
+    background: #1f1c18;
+    border: 1px solid #38332d;
+    border-radius: 12px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: relative;
+    overflow: hidden;
+  }
+  .col-ready { width: 146px; }
+  .col-prog  { width: 162px; }
+  .col-rev   { width: 148px; }
+  .col-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+  }
+  .bar-emerald { background: #2f9e6a; }
+  .bar-indigo  { background: #9aa8ff; }
+  .bar-blue    { background: #5b9bd5; }
+
+  .col-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 2px;
+    margin-bottom: 2px;
+  }
+  .col-title {
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #f4efe7;
+  }
+  .col-count {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: #a39a8c;
+    background: #2f2b26;
+    border: 1px solid #38332d;
+    border-radius: 999px;
+    padding: 1px 7px;
+  }
+
+  .kcard {
+    background: #262320;
+    border: 1px solid #38332d;
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kcard.agent-active {
+    background: #262320;
+    border: 1.5px solid #5b9bd5;
+    box-shadow: 0 0 0 1px #22264a;
+  }
+  .kcard.linked {
+    border-color: #474139;
+  }
+  .ktags {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .ktag {
+    height: 6px;
+    border-radius: 999px;
+  }
+  .ktag-indigo  { width: 28px; background: #9aa8ff; }
+  .ktag-blue    { width: 22px; background: #5b9bd5; }
+  .ktag-emerald { width: 26px; background: #2f9e6a; }
+  .ktag-amber   { width: 24px; background: #e0b05c; }
+
+  .ktitle {
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: #f4efe7;
+  }
+  .kline {
+    height: 5px;
+    border-radius: 3px;
+    background: #38332d;
+  }
+  .kline.w80 { width: 82%; }
+  .kline.w60 { width: 62%; }
+  .kline.w45 { width: 46%; }
+
+  .agent-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    align-self: flex-start;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #182736;
+    border: 1px solid #39668f;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #7cb7eb;
+    letter-spacing: 0.01em;
+  }
+  .dot-live {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #2f9e6a;
+  }
+  .kfoot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 1px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: #1f1c18;
+    border: 1px solid #38332d;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #d3cbbf;
+  }
+  .chip-indigo {
+    background: #22264a;
+    border-color: #5965b8;
+    color: #c5ceff;
+  }
+  .avatars {
+    display: flex;
+    align-items: center;
+  }
+  .av {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1.5px solid #262320;
+    margin-left: -4px;
+  }
+  .av:first-child { margin-left: 0; }
+  .av-a { background: #5965b8; }
+  .av-b { background: #2f9e6a; }
+  .av-c { background: #39668f; }
+
+  .weave-thread {
+    position: absolute;
+    inset: 0;
+    width: 480px;
+    height: 430px;
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  .bottom {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 22px;
+    border-top: 1px solid #38332d;
+  }
+  .pills {
+    display: flex;
+    gap: 11px;
+  }
+  .pill {
+    padding: 8px 15px;
+    border-radius: 999px;
+    background: #1f1c18;
+    border: 1px solid #38332d;
+    color: #f4efe7;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+  }
+  .pill.indigo {
+    background: #22264a;
+    border-color: #5965b8;
+    color: #c5ceff;
+  }
+  .pill.steel {
+    background: #182736;
+    border-color: #39668f;
+    color: #7cb7eb;
+  }
+  .url {
+    font-family: var(--font-mono);
+    font-size: 17px;
+    color: #a39a8c;
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <!-- Subtle diagonal diamond trellis background pattern (flat vector fills and strokes only) -->
+  <svg class="trellis" viewBox="0 0 1200 630" fill="none" aria-hidden="true">
+    <defs>
+      <pattern id="weave-trellis" width="48" height="48" patternUnits="userSpaceOnUse">
+        <path d="M24 0 L48 24 L24 48 L0 24 Z" fill="none" stroke="#1e1b16" stroke-width="1"/>
+      </pattern>
+    </defs>
+    <rect width="1200" height="630" fill="url(#weave-trellis)"/>
+  </svg>
+
+  <!-- Top lockup -->
+  <div class="top">
+    <svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" aria-hidden="true">
+      <rect width="256" height="256" rx="54" fill="#243647"/>
+      <g fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="round" stroke-linejoin="miter" stroke-miterlimit="3.5">
+        <path d="M128.0 138.0 C112.0 174.0 92.0 198.0 62.0 196.0 C46.0 156.0 38.0 104.0 40.0 52.0 C76.0 52.0 100.0 86.0 128.0 86.0 C156.0 86.0 180.0 52.0 216.0 52.0 C218.0 104.0 210.0 156.0 194.0 196.0 C164.0 198.0 144.0 174.0 128.0 138.0 Z"/>
+        <path d="M128.0 42.0 C170.0 58.0 186.0 106.0 174.0 152.0 C164.0 182.0 146.0 200.0 128.0 214.0 C110.0 200.0 92.0 182.0 82.0 152.0 C70.0 106.0 86.0 58.0 128.0 42.0 Z"/>
+      </g>
+      <path d="M113.6 201.6 C103.0 191.4 93.2 179.0 86.0 162.5" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+      <path d="M108.7 171.7 C101.5 181.1 93.5 188.1 84.4 192.1" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+      <path d="M113.4 165.2 C103.2 180.5 91.3 191.1 76.8 194.7" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+      <path d="M170.0 162.5 C162.8 179.0 153.0 191.4 142.4 201.6" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+      <path d="M171.6 192.1 C162.5 188.1 154.5 181.1 147.3 171.7" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+      <path d="M179.2 194.7 C164.7 191.1 152.8 180.5 142.6 165.2" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+      <path d="M70.9 60.0 C86.0 67.3 99.3 77.9 113.0 83.0" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+      <path d="M84.6 86.2 C88.5 76.1 94.2 66.9 101.6 59.3" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+      <path d="M82.0 93.8 C86.6 78.0 95.1 64.1 107.4 53.9" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+      <path d="M143.0 83.0 C156.7 77.9 170.0 67.3 185.1 60.0" fill="none" stroke="#5b9bd5" stroke-width="23" stroke-linecap="butt"/>
+      <path d="M154.4 59.3 C161.8 66.9 167.5 76.1 171.4 86.2" fill="none" stroke="#243647" stroke-width="35" stroke-linecap="butt"/>
+      <path d="M148.6 53.9 C160.9 64.1 169.4 78.0 174.0 93.8" fill="none" stroke="#f2f2e8" stroke-width="23" stroke-linecap="butt"/>
+    </svg>
+    <div>
+      <div class="brand-name">Weave</div>
+      <div class="brand-sub">Project Boards</div>
+    </div>
+  </div>
+
+  <!-- Right-side architectural Kanban motif -->
+  <div class="board-motif" aria-hidden="true">
+    <div class="cols">
+      <!-- Column 1: Ready -->
+      <div class="col col-ready">
+        <div class="col-bar bar-emerald"></div>
+        <div class="col-head">
+          <span class="col-title">Ready</span>
+          <span class="col-count">3</span>
+        </div>
+        <div class="kcard">
+          <div class="ktags">
+            <span class="ktag ktag-indigo"></span>
+            <span class="ktag ktag-blue"></span>
+          </div>
+          <div class="ktitle">OIDC group sync</div>
+          <div class="kline w80"></div>
+        </div>
+        <div class="kcard">
+          <div class="ktags">
+            <span class="ktag ktag-amber"></span>
+          </div>
+          <div class="ktitle">API key expiry</div>
+          <div class="kline w60"></div>
+          <div class="kfoot">
+            <span class="chip">
+              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="#2f9e6a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 8.5 6.5 12 13 4.5"/></svg>
+              3/4
+            </span>
+            <div class="avatars"><span class="av av-a"></span><span class="av av-b"></span></div>
+          </div>
+        </div>
+        <div class="kcard">
+          <div class="ktags">
+            <span class="ktag ktag-emerald"></span>
+          </div>
+          <div class="ktitle">Board SSE filter</div>
+          <div class="kline w45"></div>
+        </div>
+      </div>
+
+      <!-- Column 2: In progress -->
+      <div class="col col-prog">
+        <div class="col-bar bar-indigo"></div>
+        <div class="col-head">
+          <span class="col-title">In progress</span>
+          <span class="col-count">3</span>
+        </div>
+        <div class="kcard agent-active">
+          <div class="agent-badge"><span class="dot-live"></span>agent · live</div>
+          <div class="ktitle">MCP lease worker</div>
+          <div class="kline w80"></div>
+          <div class="kfoot">
+            <span class="chip">
+              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="#5b9bd5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 8.5 6.5 12 13 4.5"/></svg>
+              4/5
+            </span>
+            <div class="avatars"><span class="av av-c"></span></div>
+          </div>
+        </div>
+        <div class="kcard linked">
+          <div class="ktags">
+            <span class="ktag ktag-indigo"></span>
+            <span class="ktag ktag-amber"></span>
+          </div>
+          <div class="ktitle">Multi-board release</div>
+          <div class="kline w80"></div>
+          <div class="kline w60"></div>
+          <div class="kfoot">
+            <span class="chip chip-indigo">2 boards</span>
+            <div class="avatars"><span class="av av-b"></span><span class="av av-a"></span></div>
+          </div>
+        </div>
+        <div class="kcard">
+          <div class="ktags">
+            <span class="ktag ktag-blue"></span>
+          </div>
+          <div class="ktitle">Webhook signatures</div>
+          <div class="kline w60"></div>
+        </div>
+      </div>
+
+      <!-- Column 3: Review (bleeding off right edge) -->
+      <div class="col col-rev">
+        <div class="col-bar bar-blue"></div>
+        <div class="col-head">
+          <span class="col-title">Review</span>
+          <span class="col-count">2</span>
+        </div>
+        <div class="kcard">
+          <div class="ktags">
+            <span class="ktag ktag-emerald"></span>
+          </div>
+          <div class="ktitle">CSP smoke pass</div>
+          <div class="kline w80"></div>
+          <div class="kfoot">
+            <span class="chip">4/4</span>
+          </div>
+        </div>
+        <div class="kcard">
+          <div class="ktags">
+            <span class="ktag ktag-amber"></span>
+            <span class="ktag ktag-blue"></span>
+          </div>
+          <div class="ktitle">SQLite WAL tests</div>
+          <div class="kline w60"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interlaced weave threads linking cards across columns -->
+    <svg class="weave-thread" viewBox="0 0 480 430" fill="none">
+      <!-- Thread 1 (steel blue): Ready card 1 -> In progress active agent card -> Review card 2 -->
+      <path d="M 134 87 C 152 87, 152 102, 170 102" stroke="#5b9bd5" stroke-width="2" stroke-linecap="round"/>
+      <path d="M 308 102 C 328 102, 324 201, 344 201" stroke="#5b9bd5" stroke-width="2" stroke-linecap="round"/>
+      <!-- Thread 2 (indigo): Ready card 2 -> In progress multi-board card -> Review card 1 (interlaced over Thread 1) -->
+      <path d="M 134 168 C 152 168, 152 211, 170 211" stroke="#9aa8ff" stroke-width="2" stroke-linecap="round"/>
+      <path d="M 308 211 C 328 211, 324 102, 344 102" stroke="#14120f" stroke-width="6" stroke-linecap="round"/>
+      <path d="M 308 211 C 328 211, 324 102, 344 102" stroke="#9aa8ff" stroke-width="2" stroke-linecap="round"/>
+      <!-- Node anchor dots -->
+      <circle cx="134" cy="87" r="4.5" fill="#5b9bd5" stroke="#1f1c18" stroke-width="2"/>
+      <circle cx="170" cy="102" r="4.5" fill="#5b9bd5" stroke="#1f1c18" stroke-width="2"/>
+      <circle cx="308" cy="102" r="4.5" fill="#5b9bd5" stroke="#1f1c18" stroke-width="2"/>
+      <circle cx="344" cy="201" r="4.5" fill="#5b9bd5" stroke="#1f1c18" stroke-width="2"/>
+      <circle cx="134" cy="168" r="4.5" fill="#9aa8ff" stroke="#1f1c18" stroke-width="2"/>
+      <circle cx="170" cy="211" r="4.5" fill="#9aa8ff" stroke="#1f1c18" stroke-width="2"/>
+      <circle cx="308" cy="211" r="4.5" fill="#9aa8ff" stroke="#1f1c18" stroke-width="2"/>
+      <circle cx="344" cy="102" r="4.5" fill="#9aa8ff" stroke="#1f1c18" stroke-width="2"/>
+    </svg>
+  </div>
+
+  <!-- Center hero -->
+  <div class="main">
+    <h1>The board your team works,<br>including <span>the agents</span>.</h1>
+    <p class="sub">Run standalone as a desktop app or self-host a single binary with SQLite, OIDC SSO, live boards, CLI &amp; MCP.</p>
+  </div>
+
+  <!-- Bottom bar -->
+  <div class="bottom">
+    <div class="pills">
+      <span class="pill indigo">Desktop + Single Binary</span>
+      <span class="pill steel">CLI &amp; MCP Agents</span>
+      <span class="pill">SQLite · OIDC</span>
+      <span class="pill">MIT Licensed</span>
+    </div>
+    <div class="url">github.com/crueber/weave</div>
+  </div>
+</div>
+</body>
+</html>

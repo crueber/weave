@@ -368,8 +368,27 @@
   });
 
   // ---- popovers: <details class="cards-pop" data-pop> (rail, list switcher, menu) and <details class="x-pop"> (fragments) ----
+  var xSheetMQ = window.matchMedia && window.matchMedia('(max-width:760px)');
+  function clearXPop(d) {
+    var pop = d && d.querySelector('.x-popbody');
+    if (pop) pop.style.cssText = '';
+  }
+  function placeXPop(d) {
+    var pop = d && d.querySelector('.x-popbody');
+    var sum = d && d.querySelector('summary');
+    if (!pop || !sum) return;
+    if (!d.open || (xSheetMQ && xSheetMQ.matches)) { clearXPop(d); return; }
+    if (window.Weave && window.Weave.place) window.Weave.place(pop, sum, { align: 'right', sheet: false, cap: 352 });
+  }
   function openPops() { var cm = root(); return cm ? [].slice.call(cm.querySelectorAll('details.cards-pop[open], details.x-pop[open]')) : []; }
-  function closePops(except) { openPops().forEach(function (d) { if (d !== except && !d.contains(except)) d.removeAttribute('open'); }); }
+  function closePops(except) {
+    openPops().forEach(function (d) {
+      if (d !== except && !d.contains(except)) {
+        d.removeAttribute('open');
+        if (d.classList.contains('x-pop')) clearXPop(d);
+      }
+    });
+  }
   function focusIn(d) {
     var f = d.querySelector('.cm-filter, input:not([type=hidden]):not([type=checkbox]), select, textarea, button:not([disabled]), a[href]');
     if (f) f.focus({ preventScroll: true });
@@ -388,10 +407,43 @@
   function togglePop(name) { var d = popByName(name); if (!d) return; if (d.open) { d.open = false; d.querySelector('summary').focus(); } else openPop(name); }
   // exclusive popovers + focus the first control when one opens ('toggle' does not bubble: capture)
   document.addEventListener('toggle', function (e) {
-    var d = e.target; if (!d || d.tagName !== 'DETAILS' || !d.open) return;
+    var d = e.target; if (!d || d.tagName !== 'DETAILS') return;
+    if (!d.open) { if (d.classList.contains('x-pop')) clearXPop(d); return; }
     if (!(d.classList.contains('cards-pop') || d.classList.contains('x-pop')) || !d.closest('#card-modal')) return;
     closePops(d);
+    if (d.classList.contains('x-pop')) placeXPop(d);
     if (!d.contains(document.activeElement) || document.activeElement === d.querySelector('summary')) focusIn(d);
+  }, true);
+
+  var xRefitRAF = 0;
+  function refitXPops() {
+    xRefitRAF = 0;
+    var cm = root(); if (!cm || !sheetActive()) return;
+    var open = cm.querySelectorAll('details.x-pop[open]');
+    if (!open.length) return;
+    var dlg = cm.closest('dialog');
+    var dlgRect = dlg && dlg.open ? dlg.getBoundingClientRect() : null;
+    for (var i = 0; i < open.length; i++) {
+      var d = open[i];
+      if (xSheetMQ && xSheetMQ.matches) { clearXPop(d); continue; }
+      var sum = d.querySelector('summary');
+      if (!sum) continue;
+      var r = sum.getBoundingClientRect();
+      var offViewport = r.bottom < 0 || r.top > window.innerHeight;
+      var offDialog = dlgRect && (r.bottom < dlgRect.top || r.top > dlgRect.bottom || r.right < dlgRect.left || r.left > dlgRect.right);
+      if (offViewport || offDialog) { d.removeAttribute('open'); clearXPop(d); }
+      else placeXPop(d);
+    }
+  }
+  function scheduleXPopRefit() {
+    if (xRefitRAF) return;
+    var cm = root(); if (!cm || !cm.querySelector('details.x-pop[open]')) return;
+    xRefitRAF = requestAnimationFrame(refitXPops);
+  }
+  window.addEventListener('resize', scheduleXPopRefit);
+  document.addEventListener('scroll', function (e) {
+    if (e.target && e.target.closest && e.target.closest('.x-popbody')) return;
+    scheduleXPopRefit();
   }, true);
 
   document.addEventListener('click', function (e) {

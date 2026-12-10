@@ -208,6 +208,8 @@ func registerBoardOps() {
 		if err := authz.RequireBoard(e, in.ID, authz.Manage); err != nil {
 			return Deleted{}, err
 		}
+		var projectID string
+		_ = e.DB.QueryRowContext(e.Ctx, `SELECT project_id FROM boards WHERE id=?`, in.ID).Scan(&projectID)
 		// cards that also live on other boards are taken off this one (a home here moves to their oldest other
 		// placement) instead of being cascade-deleted with it
 		after, err := DeleteBoards(e, []string{in.ID}, nil)
@@ -216,6 +218,9 @@ func registerBoardOps() {
 		}
 		emit(e, "boardDelete", "board.deleted", in.ID, map[string]any{"id": in.ID})
 		after()
+		if e.Hub != nil && projectID != "" {
+			e.Hub.Publish(projectEvent("board.deleted", projectID, in.ID))
+		}
 		return Deleted{in.ID}, nil
 	})
 	ops.Register(ops.Op{Name: "board.setPublic", Summary: "Enable/disable anonymous read-only access (and rotate the public token)", Method: "POST", Path: "/boards/{id}/public",
@@ -476,10 +481,16 @@ func boardUpdate(e *ops.Env, in BoardUpdateIn) (Board, error) {
 		emit(e, "boardUpdate", "board.updated", in.ID, map[string]any{"id": in.ID})
 	}
 	b, err := GetBoard(e.Ctx, e.DB, in.ID)
+	if err != nil {
+		return b, err
+	}
+	if len(sets) > 0 && e.Hub != nil && b.ProjectID != "" {
+		e.Hub.Publish(projectEvent("board.updated", b.ProjectID, b.ID))
+	}
 	if lvl < authz.Manage {
 		b.PublicToken = ""
 	}
-	return b, err
+	return b, nil
 }
 
 // canOrderBoards: the order of a project's boards belongs to the project, so only project managers (and admins)
@@ -517,6 +528,9 @@ func boardMove(e *ops.Env, in BoardMoveIn) (Board, error) {
 		return b, err
 	}
 	emit(e, "boardUpdate", "board.updated", in.ID, map[string]any{"id": in.ID, "position": pos})
+	if e.Hub != nil && b.ProjectID != "" {
+		e.Hub.Publish(projectEvent("board.updated", b.ProjectID, b.ID))
+	}
 	return GetBoard(e.Ctx, e.DB, in.ID)
 }
 

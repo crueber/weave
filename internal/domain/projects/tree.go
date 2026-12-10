@@ -9,6 +9,7 @@ import (
 	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/ops"
+	"github.com/crueber/weave/internal/realtime"
 )
 
 // Projects in projects (docs/DESIGN.md "Projects in projects"): structure only, access is never inherited.
@@ -142,7 +143,9 @@ func moveProject(e *ops.Env, in MoveIn) (Project, error) {
 			return Project{}, err
 		}
 	}
+	var oldParent sql.NullString
 	err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+		_ = tx.QueryRow(`SELECT parent_id FROM projects WHERE id=?`, in.ID).Scan(&oldParent)
 		if err := checkParent(tx, in.ID, in.ParentID); err != nil {
 			return err
 		}
@@ -158,6 +161,14 @@ func moveProject(e *ops.Env, in MoveIn) (Project, error) {
 	}
 	// ids only: never a name of a project some subscribers cannot see
 	publish(e, "project.moved", in.ID, map[string]string{"id": in.ID})
+	if e.Hub != nil {
+		if oldParent.String != "" {
+			e.Hub.Publish(realtime.Event{Name: "project.children.changed", Room: "project:" + oldParent.String, Data: map[string]any{}})
+		}
+		if newParent := strings.TrimSpace(in.ParentID); newParent != "" && newParent != oldParent.String {
+			e.Hub.Publish(realtime.Event{Name: "project.children.changed", Room: "project:" + newParent, Data: map[string]any{}})
+		}
+	}
 	return p, nil
 }
 
@@ -251,6 +262,9 @@ func deleteProject(e *ops.Env, in DeleteIn) (DeleteOut, error) {
 	}
 	for _, o := range orphans {
 		publish(e, "project.moved", o, map[string]string{"id": o})
+	}
+	if e.Hub != nil && parent.String != "" {
+		e.Hub.Publish(realtime.Event{Name: "project.children.changed", Room: "project:" + parent.String, Data: map[string]any{}})
 	}
 	return DeleteOut{in.ID}, nil
 }

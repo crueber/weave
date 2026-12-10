@@ -332,8 +332,14 @@ func templatePublish(e *ops.Env, in TemplatePublishIn) (Board, error) {
 		}
 	}
 	b, err := GetBoard(e.Ctx, e.DB, in.ID)
+	if err != nil {
+		return b, err
+	}
 	emit(e, "boardUpdate", "board.updated", in.ID, map[string]any{"id": in.ID})
-	return b, err
+	if e.Hub != nil && b.ProjectID != "" {
+		e.Hub.Publish(projectEvent("board.updated", b.ProjectID, b.ID))
+	}
+	return b, nil
 }
 
 // ---- assembling templates ----

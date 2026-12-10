@@ -865,3 +865,80 @@ func TestPublicProjectCardRedactsPrivateLinkedTasks(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicProjectStreamSync(t *testing.T) {
+	e := newEnv(t)
+	ownerKey := e.newUser("pubsync-owner@example.com", "boardUser")
+
+	pid := id(e.must(ownerKey, "POST", "/projects", map[string]any{"name": "Public Sync Project"}))
+	e.must(ownerKey, "POST", "/projects/"+pid+"/public", map[string]any{
+		"isPublic":   true,
+		"publicSlug": "pub-sync",
+	})
+
+	// Open stream while project has 0 public boards.
+	res, ch, cancel := openSSE(t, e.ts.URL+"/p/pub-sync/events", "")
+	defer cancel()
+	if res.StatusCode != 200 {
+		t.Fatalf("public SSE status %d", res.StatusCode)
+	}
+	waitFrame(t, ch, "ready", 3*time.Second)
+
+	// 1. Create public board (0 -> 1 transition): emits both project.sync and project.activity.
+	pubB := id(e.must(ownerKey, "POST", "/projects/"+pid+"/boards", map[string]any{"name": "PubOne", "color": "#3e4fd6"}))
+	gotSync, gotActivity := false, false
+	dead := time.After(1500 * time.Millisecond)
+	for !gotSync || !gotActivity {
+		select {
+		case f, ok := <-ch:
+			if !ok {
+				t.Fatalf("public stream closed on 0->1 board.create")
+			}
+			switch f.Event {
+			case "project.sync":
+				var m map[string]string
+				_ = json.Unmarshal([]byte(f.Data), &m)
+				if m["scope"] != "boards" {
+					t.Fatalf("public sync scope=%q, want boards", m["scope"])
+				}
+				gotSync = true
+			case "project.activity":
+				var m map[string]any
+				_ = json.Unmarshal([]byte(f.Data), &m)
+				if m["type"] == "board.created" && m["boardName"] == "PubOne" {
+					gotActivity = true
+				}
+			}
+		case <-dead:
+			t.Fatalf("timed out on public 0->1 board.create: gotSync=%v gotActivity=%v", gotSync, gotActivity)
+		}
+	}
+	drainProjectFrames(ch, 80*time.Millisecond)
+
+	// 2. Rename and recolor public board -> emits project.sync.
+	e.must(ownerKey, "PATCH", "/boards/"+pubB, map[string]any{"name": "PubOne Renamed", "color": "#16a34a"})
+	waitProjectSync(t, ch, "boards", 1500*time.Millisecond)
+	drainProjectFrames(ch, 80*time.Millisecond)
+
+	// 3. Structural non-toasted action (list create) on public board -> emits project.sync.
+	lID := id(e.must(ownerKey, "POST", "/boards/"+pubB+"/lists", map[string]any{"name": "Todo"}))
+	waitProjectSync(t, ch, "boards", 1500*time.Millisecond)
+	drainProjectFrames(ch, 80*time.Millisecond)
+
+	// 4. Exclude board from public link -> emits project.sync; activity while excluded emits ZERO events.
+	e.must(ownerKey, "PATCH", "/boards/"+pubB, map[string]any{"publicExcluded": true})
+	waitProjectSync(t, ch, "boards", 1500*time.Millisecond)
+	drainProjectFrames(ch, 80*time.Millisecond)
+
+	e.must(ownerKey, "POST", "/lists/"+lID+"/cards", map[string]any{"name": "Hidden While Excluded"})
+	assertNoProjectEvents(t, ch, 250*time.Millisecond)
+
+	// Re-include board -> emits project.sync.
+	e.must(ownerKey, "PATCH", "/boards/"+pubB, map[string]any{"publicExcluded": false})
+	waitProjectSync(t, ch, "boards", 1500*time.Millisecond)
+	drainProjectFrames(ch, 80*time.Millisecond)
+
+	// 5. Delete public board -> emits project.sync.
+	e.must(ownerKey, "DELETE", "/boards/"+pubB, nil)
+	waitProjectSync(t, ch, "boards", 1500*time.Millisecond)
+}

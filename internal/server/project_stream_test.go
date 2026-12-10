@@ -291,3 +291,231 @@ func TestProjectTilesRefreshPreservesOrder(t *testing.T) {
 		t.Fatalf("missing OOB pulse swap in tiles fragment: %s", body)
 	}
 }
+
+func waitProjectSync(t *testing.T, ch <-chan sseFrame, wantScope string, timeout time.Duration) {
+	t.Helper()
+	f := waitFrame(t, ch, "project.sync", timeout)
+	var m struct {
+		Scope string `json:"scope"`
+	}
+	if err := json.Unmarshal([]byte(f.Data), &m); err != nil {
+		t.Fatalf("invalid project.sync JSON %q: %v", f.Data, err)
+	}
+	if m.Scope != wantScope {
+		t.Fatalf("project.sync scope=%q, want %q (data=%s)", m.Scope, wantScope, f.Data)
+	}
+}
+
+func assertNoProjectEvents(t *testing.T, ch <-chan sseFrame, wait time.Duration) {
+	t.Helper()
+	dead := time.After(wait)
+	for {
+		select {
+		case f, ok := <-ch:
+			if !ok {
+				return
+			}
+			if f.Event == "project.sync" || f.Event == "project.activity" {
+				t.Fatalf("unexpected leaked project event %q: %s", f.Event, f.Data)
+			}
+		case <-dead:
+			return
+		}
+	}
+}
+
+func drainProjectFrames(ch <-chan sseFrame, wait time.Duration) {
+	dead := time.After(wait)
+	for {
+		select {
+		case <-ch:
+		case <-dead:
+			return
+		}
+	}
+}
+
+func TestProjectStreamZeroBoardCreate(t *testing.T) {
+	e := newEnv(t)
+	ownerKey := e.newUser("zero-owner@x.io", "boardUser")
+	pid := id(e.must(ownerKey, "POST", "/projects", map[string]any{"name": "EmptyProj"}))
+
+	res, ch, cancel := openSSE(t, e.ts.URL+"/events?project="+pid+"&notify=1&view=project", ownerKey)
+	defer cancel()
+	if res.StatusCode != 200 {
+		t.Fatalf("stream status %d", res.StatusCode)
+	}
+	waitFrame(t, ch, "ready", 3*time.Second)
+
+	// 0 -> 1 board creation must promptly emit BOTH project.sync and project.activity (no last-seq skip race).
+	e.must(ownerKey, "POST", "/projects/"+pid+"/boards", map[string]any{"name": "First Board", "color": "#3e4fd6"})
+	gotSync, gotActivity := false, false
+	dead := time.After(1500 * time.Millisecond)
+	for !gotSync || !gotActivity {
+		select {
+		case f, ok := <-ch:
+			if !ok {
+				t.Fatalf("stream closed waiting for 0->1 events")
+			}
+			switch f.Event {
+			case "project.sync":
+				var m map[string]string
+				_ = json.Unmarshal([]byte(f.Data), &m)
+				if m["scope"] != "boards" {
+					t.Fatalf("sync scope=%q, want boards", m["scope"])
+				}
+				gotSync = true
+			case "project.activity":
+				var m map[string]any
+				_ = json.Unmarshal([]byte(f.Data), &m)
+				if m["type"] == "board.created" && m["boardName"] == "First Board" {
+					gotActivity = true
+				}
+			}
+		case <-dead:
+			t.Fatalf("timed out on 0->1 board.create: gotSync=%v gotActivity=%v", gotSync, gotActivity)
+		}
+	}
+}
+
+func TestProjectStreamSyncAndPrivacy(t *testing.T) {
+	e := newEnv(t)
+	ownerKey := e.newUser("sync-owner@x.io", "boardUser")
+	memberKey := e.newUser("sync-member@x.io", "boardUser")
+	memberID := e.userID(memberKey)
+
+	pid := id(e.must(ownerKey, "POST", "/projects", map[string]any{"name": "SyncProj"}))
+	otherPID := id(e.must(ownerKey, "POST", "/projects", map[string]any{"name": "OtherProj"}))
+
+	bVis := id(e.must(ownerKey, "POST", "/projects/"+pid+"/boards", map[string]any{"name": "VisibleBoard", "color": "#3e4fd6"}))
+	bVis2 := id(e.must(ownerKey, "POST", "/projects/"+pid+"/boards", map[string]any{"name": "VisibleBoard2"}))
+	e.must(ownerKey, "POST", "/boards/"+bVis+"/members", map[string]any{"userId": memberID, "role": "editor"})
+	e.must(ownerKey, "POST", "/boards/"+bVis2+"/members", map[string]any{"userId": memberID, "role": "editor"})
+
+	resO, chO, cancelO := openSSE(t, e.ts.URL+"/events?project="+pid+"&notify=1&view=project", ownerKey)
+	defer cancelO()
+	if resO.StatusCode != 200 {
+		t.Fatalf("owner stream status %d", resO.StatusCode)
+	}
+	waitFrame(t, chO, "ready", 3*time.Second)
+
+	resM, chM, cancelM := openSSE(t, e.ts.URL+"/events?project="+pid+"&notify=1&view=project", memberKey)
+	defer cancelM()
+	if resM.StatusCode != 200 {
+		t.Fatalf("member stream status %d", resM.StatusCode)
+	}
+	waitFrame(t, chM, "ready", 3*time.Second)
+
+	// 1. Hidden board create, update (rename/color), list create, and delete:
+	// Owner receives project.sync, member receives ZERO project.sync or project.activity.
+	bHidden := id(e.must(ownerKey, "POST", "/projects/"+pid+"/boards", map[string]any{"name": "HiddenBoard"}))
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	assertNoProjectEvents(t, chM, 250*time.Millisecond)
+
+	e.must(ownerKey, "PATCH", "/boards/"+bHidden, map[string]any{"name": "HiddenRenamed", "color": "#cc3344"})
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	assertNoProjectEvents(t, chM, 250*time.Millisecond)
+
+	e.must(ownerKey, "POST", "/boards/"+bHidden+"/lists", map[string]any{"name": "HiddenList"})
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	assertNoProjectEvents(t, chM, 250*time.Millisecond)
+
+	e.must(ownerKey, "DELETE", "/boards/"+bHidden, nil)
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	assertNoProjectEvents(t, chM, 250*time.Millisecond)
+
+	// 2. Viewable board update (rename + color) -> both owner and member get project.sync.
+	e.must(ownerKey, "PATCH", "/boards/"+bVis, map[string]any{"name": "VisibleRenamed", "color": "#16a34a"})
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	// 3. Viewable list create + update -> both get project.sync.
+	lID := id(e.must(ownerKey, "POST", "/boards/"+bVis+"/lists", map[string]any{"name": "Backlog"}))
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	e.must(ownerKey, "PATCH", "/lists/"+lID, map[string]any{"name": "Ready"})
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	// 4. board.member.add & board.member.remove on an existing board in P.
+	bGrant := id(e.must(ownerKey, "POST", "/projects/"+pid+"/boards", map[string]any{"name": "GrantedBoard"}))
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	assertNoProjectEvents(t, chM, 250*time.Millisecond)
+
+	bmID := id(e.must(ownerKey, "POST", "/boards/"+bGrant+"/members", map[string]any{"userId": memberID, "role": "editor"}))
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	e.must(ownerKey, "DELETE", "/board-members/"+bmID, nil)
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	// 5. Cross-project board.move INTO P and OUT OF P.
+	bMove := id(e.must(ownerKey, "POST", "/projects/"+otherPID+"/boards", map[string]any{"name": "Traveler"}))
+	e.must(ownerKey, "POST", "/boards/"+bMove+"/members", map[string]any{"userId": memberID, "role": "editor"})
+	drainProjectFrames(chO, 50*time.Millisecond)
+	drainProjectFrames(chM, 50*time.Millisecond)
+
+	e.must(ownerKey, "POST", "/boards/"+bMove+"/move", map[string]any{"projectId": pid})
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	e.must(ownerKey, "POST", "/boards/"+bMove+"/move", map[string]any{"projectId": otherPID})
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	// 6. Viewable board.delete -> both owner and member receive project.sync.
+	e.must(ownerKey, "DELETE", "/boards/"+bVis2, nil)
+	waitProjectSync(t, chO, "boards", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "boards", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	// 7. Sub-project creation/move/delete: visible -> scope "all", hidden -> ZERO events.
+	subHidden := id(e.must(ownerKey, "POST", "/projects", map[string]any{"name": "HiddenSub", "parentId": pid}))
+	waitProjectSync(t, chO, "all", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	assertNoProjectEvents(t, chM, 250*time.Millisecond)
+
+	e.must(ownerKey, "DELETE", "/projects/"+subHidden, nil)
+	waitProjectSync(t, chO, "all", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	assertNoProjectEvents(t, chM, 250*time.Millisecond)
+
+	// Sub-project visible to member (member owns a board in it) moved into and out of P -> scope "all" for both.
+	subVis := id(e.must(ownerKey, "POST", "/projects", map[string]any{"name": "VisibleSub"}))
+	subBoard := id(e.must(ownerKey, "POST", "/projects/"+subVis+"/boards", map[string]any{"name": "SubBoard"}))
+	e.must(ownerKey, "POST", "/boards/"+subBoard+"/members", map[string]any{"userId": memberID, "role": "editor"})
+	drainProjectFrames(chO, 50*time.Millisecond)
+	drainProjectFrames(chM, 50*time.Millisecond)
+
+	e.must(ownerKey, "POST", "/projects/"+subVis+"/move", map[string]any{"parentId": pid})
+	waitProjectSync(t, chO, "all", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "all", 1500*time.Millisecond)
+	drainProjectFrames(chO, 80*time.Millisecond)
+	drainProjectFrames(chM, 80*time.Millisecond)
+
+	e.must(ownerKey, "POST", "/projects/"+subVis+"/move", map[string]any{"parentId": ""})
+	waitProjectSync(t, chO, "all", 1500*time.Millisecond)
+	waitProjectSync(t, chM, "all", 1500*time.Millisecond)
+}

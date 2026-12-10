@@ -10,6 +10,7 @@
   var projectId = page.dataset.projectId || '';
   var liveUrl = page.dataset.liveUrl || '';
   var tilesUrl = page.dataset.tilesUrl || '';
+  var childrenUrl = page.dataset.childrenUrl || '';
   var cardHrefTpl = page.dataset.cardHref || '/cards/{cardId}?board={boardId}';
   var boardHrefTpl = page.dataset.boardHref || '/boards/{boardId}';
   var avatarHrefTpl = page.dataset.avatarHref || '/avatars/{userId}';
@@ -38,6 +39,9 @@
   var RESUME_MIN_MS = 1500;
   var SR_THROTTLE_MS = 5000;
   var PUBLIC_PARK_MS = 30000;
+  var REFRESH_DEBOUNCE_MS = 500;
+  var REFRESH_MAX_WAIT_MS = 2000;
+  var PUBLIC_JITTER_MS = 250;
   var HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
   var KEY_PAUSED = 'weave.plive.paused';
@@ -47,9 +51,19 @@
   var muteAgents = readBool(KEY_MUTE_AGENTS);
   var pausedCount = 0;
   var staleCount = 0;
+  var refreshError = false;
   var connected = true;
   var revoked = false;
   var hoverPaused = false;
+
+  // Debounced live refresh + pulse tracking across DOM swaps
+  var pulseUntil = Object.create(null);
+  var refreshTimer = null;
+  var firstQueuedAt = 0;
+  var pendingScope = '';
+  var needsRefresh = false;
+  var inFlight = false;
+  var queuedScope = '';
 
   // Bounded dedupe rings
   var seenOrigins = makeRing(256);
@@ -148,7 +162,7 @@
       agentsBtn.textContent = muteAgents ? 'Agents: Muted' : 'Agents: On';
     }
     if (refreshBtn) {
-      if (staleCount > 0 && tilesUrl) {
+      if (refreshError && staleCount > 0 && tilesUrl) {
         refreshBtn.hidden = false;
         refreshBtn.textContent = 'Refresh stats (' + staleCount + ')';
       } else {
@@ -158,40 +172,246 @@
     updateTrayHeader();
   }
 
-  function pulseBoardTile(boardId) {
-    if (!boardId) return;
-    var tile = document.querySelector('.projects-board[data-board-id="' + CSS.escape(boardId) + '"]');
-    if (!tile) return;
+  function applyTilePulse(tile, boardId, remainingMs) {
+    if (!tile || remainingMs <= 0) return;
+    tile.style.animationDelay = remainingMs < 1400 ? '-' + Math.round(1400 - remainingMs) + 'ms' : '';
     tile.classList.remove('pb-pulse');
     void tile.offsetWidth;
     tile.classList.add('pb-pulse');
     clearTimeout(tile.__plivePulse);
-    tile.__plivePulse = setTimeout(function () { tile.classList.remove('pb-pulse'); }, 1400);
+    tile.__plivePulse = setTimeout(function () {
+      tile.classList.remove('pb-pulse');
+      tile.style.animationDelay = '';
+      if (pulseUntil[boardId] && Date.now() >= pulseUntil[boardId]) {
+        delete pulseUntil[boardId];
+      }
+    }, remainingMs);
+  }
+
+  function reapplyActivePulses() {
+    var now = Date.now();
+    Object.keys(pulseUntil).forEach(function (bid) {
+      var rem = pulseUntil[bid] - now;
+      if (rem <= 0) {
+        delete pulseUntil[bid];
+        return;
+      }
+      var tile = document.querySelector('.projects-board[data-board-id="' + CSS.escape(bid) + '"]');
+      if (tile) applyTilePulse(tile, bid, rem);
+    });
+  }
+
+  function pulseBoardTile(boardId) {
+    if (!boardId) return;
+    var now = Date.now();
+    pulseUntil[boardId] = now + 1400;
+    var tile = document.querySelector('.projects-board[data-board-id="' + CSS.escape(boardId) + '"]');
+    if (!tile) return;
+    applyTilePulse(tile, boardId, 1400);
     var ago = tile.querySelector('.pb-ago');
     if (ago) {
       ago.textContent = 'active just now';
-      ago.setAttribute('datetime', new Date().toISOString());
+      ago.setAttribute('datetime', new Date(now).toISOString());
+    }
+  }
+
+  function isDragging() {
+    return page.classList.contains('is-board-dragging');
+  }
+
+  function mergeScope(cur, next) {
+    if (cur === 'all' || next === 'all') return 'all';
+    return next || cur || 'boards';
+  }
+
+  function scopeForActivity(item) {
+    if (!item) return 'boards';
+    if (item.boardName && item.boardName.indexOf(' / ') !== -1) return 'all';
+    if (item.boardId) {
+      var childrenEl = document.getElementById('projects-children');
+      var bodyEl = document.getElementById('projects-boards-body');
+      if (childrenEl && (
+        childrenEl.querySelector('[data-board-id="' + CSS.escape(item.boardId) + '"]') ||
+        (childrenEl.querySelector('.psub') && bodyEl && !bodyEl.querySelector('.projects-board[data-board-id="' + CSS.escape(item.boardId) + '"]'))
+      )) {
+        return 'all';
+      }
+    }
+    return 'boards';
+  }
+
+  function captureBoardsFocus(bodyEl) {
+    var active = document.activeElement;
+    if (!bodyEl || !active || !bodyEl.contains(active)) return null;
+    var boardLink = active.closest && active.closest('.projects-board[data-board-id]');
+    if (boardLink && boardLink.dataset.boardId) {
+      return '.projects-board[data-board-id="' + CSS.escape(boardLink.dataset.boardId) + '"]';
+    }
+    if (active.closest && active.closest('[data-cap="project-create-board"]')) {
+      return '[data-cap="project-create-board"]';
+    }
+    return null;
+  }
+
+  function captureChildrenFocus(childrenEl) {
+    var active = document.activeElement;
+    if (!childrenEl || !active || !childrenEl.contains(active)) return null;
+    var subLink = active.closest && active.closest('.psub[data-subproject-id]');
+    if (subLink && subLink.dataset.subprojectId) {
+      return '.psub[data-subproject-id="' + CSS.escape(subLink.dataset.subprojectId) + '"]';
+    }
+    if (active.closest && active.closest('[data-cap="project-new-subproject"]')) {
+      return '[data-cap="project-new-subproject"]';
+    }
+    return null;
+  }
+
+  function restoreFocus(containerSelector, selector) {
+    if (!selector) return;
+    var container = document.querySelector(containerSelector);
+    if (!container) return;
+    var el = container.querySelector(selector);
+    if (el && el.focus) {
+      try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+    }
+  }
+
+  function htmxGetBg(url, targetSelector, targetEl, onDone) {
+    var failed = false;
+    var settled = false;
+    var onAfter = function (e) {
+      if (!e.detail || e.detail.target !== targetEl) return;
+      if (e.detail.failed || (e.detail.xhr && e.detail.xhr.status >= 400)) {
+        failed = true;
+      }
+    };
+    function finish(ok) {
+      if (settled) return;
+      settled = true;
+      document.body.removeEventListener('htmx:afterRequest', onAfter);
+      onDone(!!(ok && !failed));
+    }
+    document.body.addEventListener('htmx:afterRequest', onAfter);
+    try {
+      var req = htmx.ajax('GET', url, {
+        target: targetSelector,
+        swap: 'outerHTML',
+        headers: { 'X-Weave-Background': '1' }
+      });
+      if (req && typeof req.then === 'function') {
+        req.then(function () { finish(true); }, function () { finish(false); });
+      } else {
+        setTimeout(function () { finish(true); }, 400);
+      }
+    } catch (err) {
+      finish(false);
+    }
+  }
+
+  function scheduleRefresh(scope) {
+    if (!tilesUrl || !window.htmx) return;
+    pendingScope = mergeScope(pendingScope, scope);
+    needsRefresh = true;
+    if (document.hidden || isDragging()) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      firstQueuedAt = 0;
+      return;
+    }
+    var now = Date.now();
+    if (!firstQueuedAt) firstQueuedAt = now;
+    var jitter = mode === 'public' ? Math.floor(Math.random() * PUBLIC_JITTER_MS) : 0;
+    var maxRemaining = Math.max(0, REFRESH_MAX_WAIT_MS - (now - firstQueuedAt));
+    var delay = Math.min(REFRESH_DEBOUNCE_MS + jitter, maxRemaining);
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(function () {
+      refreshTimer = null;
+      firstQueuedAt = 0;
+      var sc = pendingScope || 'boards';
+      pendingScope = '';
+      runRefresh(sc);
+    }, delay);
+  }
+
+  function runRefresh(scope) {
+    var sc = scope || 'boards';
+    if (!tilesUrl || !window.htmx) return;
+    if (inFlight) {
+      queuedScope = mergeScope(queuedScope, sc);
+      return;
+    }
+    if (document.hidden || isDragging()) {
+      needsRefresh = true;
+      pendingScope = mergeScope(pendingScope, sc);
+      return;
+    }
+    var bodyEl = document.getElementById('projects-boards-body');
+    if (!bodyEl) return;
+
+    var order = [];
+    bodyEl.querySelectorAll('.projects-board[data-board-id]').forEach(function (el) {
+      if (el.dataset.boardId) order.push(el.dataset.boardId);
+    });
+    var sep = tilesUrl.indexOf('?') === -1 ? '?' : '&';
+    var url = tilesUrl + (order.length ? sep + 'order=' + encodeURIComponent(order.join(',')) : '');
+
+    var savedBoardsFocus = captureBoardsFocus(bodyEl);
+    var childrenEl = (mode === 'auth' && sc === 'all' && childrenUrl && !isDragging())
+      ? document.getElementById('projects-children')
+      : null;
+    var savedChildFocus = captureChildrenFocus(childrenEl);
+
+    inFlight = true;
+    if (refreshBtn) refreshBtn.disabled = true;
+
+    var pending = childrenEl ? 2 : 1;
+    function settleOne() {
+      pending--;
+      if (pending > 0) return;
+      inFlight = false;
+      if (refreshBtn) refreshBtn.disabled = false;
+      syncControls();
+      if (queuedScope) {
+        var next = queuedScope;
+        queuedScope = '';
+        if (!document.hidden && !isDragging()) {
+          runRefresh(next);
+        } else {
+          needsRefresh = true;
+          pendingScope = mergeScope(pendingScope, next);
+        }
+      }
+    }
+
+    htmxGetBg(url, '#projects-boards-body', bodyEl, function (ok) {
+      if (ok) {
+        staleCount = 0;
+        needsRefresh = false;
+        refreshError = false;
+        restoreFocus('#projects-boards-body', savedBoardsFocus);
+        reapplyActivePulses();
+      } else {
+        needsRefresh = true;
+        refreshError = true;
+        if (staleCount < 1) staleCount = 1;
+      }
+      settleOne();
+    });
+
+    if (childrenEl) {
+      htmxGetBg(childrenUrl, '#projects-children', childrenEl, function (ok) {
+        if (ok) restoreFocus('#projects-children', savedChildFocus);
+        settleOne();
+      });
     }
   }
 
   function refreshTiles() {
-    if (!tilesUrl || !window.htmx) return;
-    var grid = document.getElementById('projects-boards-grid');
-    if (!grid) return;
-    var order = [];
-    grid.querySelectorAll('.projects-board[data-board-id]').forEach(function (el) {
-      if (el.dataset.boardId) order.push(el.dataset.boardId);
-    });
-    var url = tilesUrl + (order.length ? '?order=' + encodeURIComponent(order.join(',')) : '');
-    if (refreshBtn) refreshBtn.disabled = true;
-    var req = htmx.ajax('GET', url, { target: '#projects-boards-grid', swap: 'outerHTML' });
-    var done = function () {
-      staleCount = 0;
-      if (refreshBtn) refreshBtn.disabled = false;
-      syncControls();
-    };
-    if (req && req.then) req.then(done, done);
-    else setTimeout(done, 400);
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+    firstQueuedAt = 0;
+    pendingScope = '';
+    runRefresh('all');
   }
 
   function announceSR(msg) {
@@ -226,10 +446,11 @@
     if (item.seq) seenSeqs.add(item.seq);
     if (item.origin) seenOrigins.add(item.origin);
 
-    // Tile pulse + stale counter happen regardless of agent mute or toast pause
+    // Tile pulse + stale counter + debounced refresh happen regardless of agent mute or toast pause
     pulseBoardTile(item.boardId);
     staleCount++;
     syncControls();
+    scheduleRefresh(scopeForActivity(item));
 
     if (document.hidden) {
       awaySummary.count++;
@@ -243,6 +464,14 @@
       return;
     }
     stageEvent(item);
+  }
+
+  function handleSync(ev) {
+    var data = null;
+    if (ev && ev.data) {
+      try { data = JSON.parse(ev.data); } catch (e) { data = null; }
+    }
+    scheduleRefresh(data && data.scope === 'all' ? 'all' : 'boards');
   }
 
   // ---- Stage 2: 1.5s Micro-Coalescer ----
@@ -692,22 +921,6 @@
       body.appendChild(snip);
     }
 
-    // Away action button
-    if (entry.kind === 'away' && tilesUrl) {
-      var actRow = document.createElement('div');
-      actRow.className = 'plive-actions';
-      var rBtn = document.createElement('button');
-      rBtn.type = 'button';
-      rBtn.className = 'plive-inline-btn';
-      rBtn.textContent = 'Refresh stats';
-      rBtn.addEventListener('click', function () {
-        refreshTiles();
-        dismissVisible(uid);
-      });
-      actRow.appendChild(rBtn);
-      body.appendChild(actRow);
-    }
-
     card.appendChild(body);
 
     var closeBtn = document.createElement('button');
@@ -894,14 +1107,40 @@
     } else {
       awaySummary = { count: 0, boards: {} };
     }
+    if ((needsRefresh || staleCount > 0) && !isDragging()) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      firstQueuedAt = 0;
+      var sc = pendingScope || 'all';
+      pendingScope = '';
+      runRefresh(sc);
+    }
+  });
+
+  document.addEventListener('dragend', function () {
+    setTimeout(function () {
+      if (!isDragging() && !document.hidden && (needsRefresh || pendingScope)) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+        firstQueuedAt = 0;
+        var sc = pendingScope || 'boards';
+        pendingScope = '';
+        runRefresh(sc);
+      }
+    }, 0);
   });
 
   // ---- Transport Wiring ----
   if (mode === 'auth' && projectId && window.WeaveLive) {
     window.WeaveLive.setProject(projectId);
     window.WeaveLive.on('project.activity', handleIncoming);
+    window.WeaveLive.on('project.sync', handleSync);
     window.WeaveLive.on('open', function () { connected = true; syncControls(); });
-    window.WeaveLive.on('reconnect', function () { connected = true; syncControls(); });
+    window.WeaveLive.on('reconnect', function () {
+      connected = true;
+      syncControls();
+      scheduleRefresh('all');
+    });
     window.WeaveLive.on('disconnect', function () { connected = false; syncControls(); });
     window.addEventListener('pagehide', function () { window.WeaveLive.setProject(''); });
   } else if (mode === 'public' && liveUrl && window.EventSource) {
@@ -913,6 +1152,7 @@
     var retryTimer = null;
     var parkTimer = null;
     var pubParked = false;
+    var pubNeedSyncOnOpen = false;
     var failures = 0;
 
     function closePub() {
@@ -926,8 +1166,13 @@
       src.onopen = function () {
         if (src !== pubES) return;
         connected = true; failures = 0; syncControls();
+        if (pubNeedSyncOnOpen) {
+          pubNeedSyncOnOpen = false;
+          scheduleRefresh('boards');
+        }
       };
       src.addEventListener('project.activity', handleIncoming);
+      src.addEventListener('project.sync', function () { scheduleRefresh('boards'); });
       src.addEventListener('revoked', function () {
         revoked = true; connected = false;
         closePub();
@@ -936,6 +1181,7 @@
       });
       src.onerror = function () {
         if (src !== pubES || revoked) return;
+        pubNeedSyncOnOpen = true;
         connected = false; syncControls();
         if (src.readyState === 2) {
           closePub();
@@ -954,6 +1200,7 @@
         parkTimer = setTimeout(function () {
           if (!document.hidden) return;
           pubParked = true;
+          pubNeedSyncOnOpen = true;
           closePub();
         }, PUBLIC_PARK_MS);
       } else {

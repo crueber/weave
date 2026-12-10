@@ -402,6 +402,9 @@ func init() {
 		ev := p.EventView()
 		publish(e, "project.created", id, ev)
 		e.Hub.Publish(realtime.Event{Name: "project.created", Room: "user:" + e.User.UserID, Data: ev})
+		if in.ParentID != "" && e.Hub != nil {
+			e.Hub.Publish(realtime.Event{Name: "project.children.changed", Room: "project:" + in.ParentID, Data: map[string]any{}})
+		}
 		return p, nil
 	})
 

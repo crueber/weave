@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -95,12 +96,71 @@ func (a *accessCache) isMember(board string) bool {
 // each board. A sub-project's board shows up as "Sub-project / Board" so the feed says where an event happened. The
 // notification bell is unaffected: it is planned per watcher in planNotifications.
 func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache, rollup bool) ([]string, map[string]boardMeta) {
+	ids, meta, _, _ := s.projectBoardsDetail(e, projectID, ac, rollup)
+	return ids, meta
+}
+
+func boardsSignature(meta map[string]boardMeta) string {
+	if len(meta) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(meta))
+	for _, bm := range meta {
+		parts = append(parts, bm.ID+"\x00"+bm.Name+"\x00"+bm.Color)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "\x01")
+}
+
+func childrenSignature(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	cp := append([]string(nil), ids...)
+	sort.Strings(cp)
+	return strings.Join(cp, ",")
+}
+
+func mergeSyncScope(a, b string) string {
+	if a == "all" || b == "all" {
+		return "all"
+	}
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func projectSyncScope(prevBoardsSig, nextBoardsSig, prevChildrenSig, nextChildrenSig string, prevMeta, nextMeta map[string]boardMeta, prevSub, nextSub map[string]bool) string {
+	if prevChildrenSig != nextChildrenSig {
+		return "all"
+	}
+	if prevBoardsSig == nextBoardsSig {
+		return ""
+	}
+	for id, prev := range prevMeta {
+		next, ok := nextMeta[id]
+		if !ok || next != prev || prevSub[id] != nextSub[id] {
+			if prevSub[id] || nextSub[id] {
+				return "all"
+			}
+		}
+	}
+	for id := range nextMeta {
+		if _, ok := prevMeta[id]; !ok && nextSub[id] {
+			return "all"
+		}
+	}
+	return "boards"
+}
+
+func (s *Server) projectBoardsDetail(e *ops.Env, projectID string, ac *accessCache, rollup bool) ([]string, map[string]boardMeta, map[string]bool, []string) {
 	pids := []string{projectID}
 	names := map[string]string{}
+	var subProjects []string
 	if rollup {
-		for _, id := range authz.VisibleSubtree(e, projectID) {
-			pids = append(pids, id)
-		}
+		subProjects = authz.VisibleSubtree(e, projectID)
+		pids = append(pids, subProjects...)
 		if len(pids) > 1 {
 			ph := strings.TrimSuffix(strings.Repeat("?,", len(pids)-1), ",")
 			args := make([]any, 0, len(pids)-1)
@@ -120,6 +180,7 @@ func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache, ro
 	}
 	var all []boardMeta
 	var allIDs []string
+	isSub := map[string]bool{}
 	for i := 0; i < len(pids); i += 500 {
 		chunk := pids[i:min(i+500, len(pids))]
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
@@ -129,7 +190,7 @@ func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache, ro
 		}
 		rows, err := s.DB.QueryContext(e.Ctx, `SELECT id, name, COALESCE(color,''), project_id FROM boards WHERE project_id IN (`+ph+`) AND is_template=0`, args...)
 		if err != nil {
-			return nil, map[string]boardMeta{}
+			return nil, map[string]boardMeta{}, map[string]bool{}, subProjects
 		}
 		for rows.Next() {
 			var bm boardMeta
@@ -138,6 +199,7 @@ func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache, ro
 				bm.Color = normalizeBoardColor(rawColor)
 				if pid != projectID {
 					bm.Name = names[pid] + " / " + bm.Name
+					isSub[bm.ID] = true
 				}
 				all = append(all, bm)
 				allIDs = append(allIDs, bm.ID)
@@ -149,6 +211,11 @@ func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache, ro
 	now := time.Now()
 	ids := make([]string, 0, len(all))
 	meta := make(map[string]boardMeta, len(all))
+	subBoards := make(map[string]bool)
+	var nextM map[string]accessEntry
+	if ac != nil {
+		nextM = make(map[string]accessEntry, len(all))
+	}
 	for _, bm := range all {
 		ok := lv[bm.ID] >= authz.View
 		if ac != nil {
@@ -156,14 +223,20 @@ func (s *Server) projectBoards(e *ops.Env, projectID string, ac *accessCache, ro
 			if ok {
 				member = authz.IsBoardMember(e, bm.ID)
 			}
-			ac.m[bm.ID] = accessEntry{ok: ok, member: member, at: now}
+			nextM[bm.ID] = accessEntry{ok: ok, member: member, at: now}
 		}
 		if ok {
 			ids = append(ids, bm.ID)
 			meta[bm.ID] = bm
+			if isSub[bm.ID] {
+				subBoards[bm.ID] = true
+			}
 		}
 	}
-	return ids, meta
+	if ac != nil {
+		ac.m = nextM
+	}
+	return ids, meta, subBoards, subProjects
 }
 
 // sseEvents serves the envelope stream: replay from the durable store, then live
@@ -203,17 +276,22 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 
 	var okLists, okListBoards, okBoards []string
 	var projector *projectFeedProjector
+	var curMeta map[string]boardMeta
+	var curSub map[string]bool
+	var curBoardsSig, curChildrenSig string
 
 	if projectID != "" {
 		if authz.ProjectLevel(e, projectID) < authz.View {
 			apiErr(w, ops.NotFound("project"))
 			return
 		}
-		var meta map[string]boardMeta
-		okBoards, meta = s.projectBoards(e, projectID, ac, projectView)
+		var subProjects []string
+		okBoards, curMeta, curSub, subProjects = s.projectBoardsDetail(e, projectID, ac, projectView)
 		f.Boards = okBoards
 		if projectView {
-			projector = newProjectFeedProjector(s.DB, feedAuth, meta)
+			projector = newProjectFeedProjector(s.DB, feedAuth, curMeta)
+			curBoardsSig = boardsSignature(curMeta)
+			curChildrenSig = childrenSignature(subProjects)
 		}
 	} else {
 		// Scope: boards= and lists= are intersected with what the caller may view.
@@ -264,6 +342,11 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 	if notifyBell {
 		hubRooms[userRoom] = true
 	}
+	projectRoom := ""
+	if projectView {
+		projectRoom = "project:" + projectID
+		hubRooms[projectRoom] = true
+	}
 	if len(hubRooms) > 0 {
 		ch, cancelHub := s.Hub.Subscribe(func(room string) bool { return hubRooms[room] })
 		defer cancelHub()
@@ -312,26 +395,36 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 			scope = append(scope, b)
 		}
 	}
-	refreshProject := func() bool {
+	refreshProject := func() (bool, string) {
 		if authz.ProjectLevel(e, projectID) < authz.View {
-			return false
+			return false, ""
 		}
-		boardsIDs, meta := s.projectBoards(e, projectID, ac, projectView)
+		boardsIDs, meta, subBoards, subProjects := s.projectBoardsDetail(e, projectID, ac, projectView)
 		f.Boards = boardsIDs
-		if projector != nil {
-			projector.SetBoards(meta)
+		var syncScope string
+		if projectView {
+			if projector != nil {
+				projector.SetBoards(meta)
+			}
+			nextBoardsSig := boardsSignature(meta)
+			nextChildrenSig := childrenSignature(subProjects)
+			syncScope = projectSyncScope(curBoardsSig, nextBoardsSig, curChildrenSig, nextChildrenSig, curMeta, meta, curSub, subBoards)
+			curMeta = meta
+			curSub = subBoards
+			curBoardsSig = nextBoardsSig
+			curChildrenSig = nextChildrenSig
 		}
-		return true
+		return true, syncScope
 	}
-	stillAllowed := func() bool {
+	stillAllowed := func() (bool, string) {
 		if !s.reauth(r, e.User.UserID) {
-			return false
+			return false, ""
 		}
 		if projectID != "" {
 			return refreshProject()
 		}
 		if len(scope) == 0 {
-			return true
+			return true, ""
 		}
 		now := time.Now()
 		if len(scope) == 1 {
@@ -341,7 +434,7 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 				member = authz.IsBoardMember(e, scope[0])
 			}
 			ac.m[scope[0]] = accessEntry{ok: ok, member: member, at: now}
-			return ok
+			return ok, ""
 		}
 		lv := authz.BoardLevels(e, scope)
 		anyOK := false
@@ -356,18 +449,33 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 				anyOK = true
 			}
 		}
-		return anyOK
+		return anyOK, ""
 	}
-	drain := func() bool {
-		// In project mode with zero viewable boards, never query with an empty f.Boards
-		// (events.Query treats empty Boards as "all boards on the server").
-		if projectID != "" && len(f.Boards) == 0 {
-			if cur := events.LastSeq(r.Context(), s.DB); cur > last {
-				last = cur
-			}
+	emitProjectSync := func(scope string) bool {
+		if scope == "" {
 			return true
 		}
+		payload, _ := json.Marshal(map[string]string{"scope": scope})
+		if _, err := fmt.Fprintf(w, "event: project.sync\ndata: %s\n\n", payload); err != nil {
+			return false
+		}
+		fl.Flush()
+		return true
+	}
+	drain := func(pendingSync string) bool {
 		for {
+			// In project mode with zero viewable boards, never query with an empty f.Boards
+			// (events.Query treats empty Boards as "all boards on the server").
+			// Do not advance `last` here: a concurrent 0 -> 1 board creation may write its
+			// actions row and tick before hubCh runs refreshProject().
+			if projectID != "" && len(f.Boards) == 0 {
+				if projectView && pendingSync != "" {
+					if !emitProjectSync(pendingSync) {
+						return false
+					}
+				}
+				return true
+			}
 			f.Since = last
 			rows, err := events.Query(r.Context(), s.DB, f)
 			if err != nil {
@@ -376,10 +484,15 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 			if projectView {
 				var allowed []events.Row
 				membershipChanged := false
+				sawStructural := false
+				sawSub := false
 				for _, row := range rows {
 					last = row.Seq
 					if strings.HasPrefix(row.Type, "board.") || strings.HasPrefix(row.Type, "boardMembership.") {
 						membershipChanged = true
+						if curSub[row.BoardID] {
+							sawSub = true
+						}
 					}
 					if !ac.can(row.BoardID) {
 						continue
@@ -388,26 +501,66 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 				}
 				if membershipChanged {
 					// Refresh board names/colors and access immediately on board/membership edits.
-					if !refreshProject() {
+					ok, sc := refreshProject()
+					if !ok {
 						return false
 					}
-					// Filter again in case this batch contained a revocation for the caller.
+					pendingSync = mergeSyncScope(pendingSync, sc)
+					// Filter again in case this batch contained a revocation or move out for the caller.
 					kept := allowed[:0]
 					for _, row := range allowed {
-						if ac.can(row.BoardID) {
+						if _, inMeta := curMeta[row.BoardID]; inMeta && ac.can(row.BoardID) {
 							kept = append(kept, row)
 						}
 					}
 					allowed = kept
 				}
 				items := projector.Project(r.Context(), allowed)
+				emittedSeq := make(map[string]bool, len(items))
+				emittedOrigin := make(map[string]bool, len(items))
 				for _, item := range items {
+					emittedSeq[item.Seq] = true
+					if item.Origin != "" {
+						emittedOrigin[item.Origin] = true
+					}
 					b, err := json.Marshal(item)
 					if err != nil {
 						continue
 					}
 					if _, err := fmt.Fprintf(w, "id: %s\nevent: project.activity\ndata: %s\n\n", item.Seq, b); err != nil {
 						return false
+					}
+				}
+				for _, row := range allowed {
+					if emittedSeq[events.FormatID(row.Seq)] {
+						continue
+					}
+					var env events.Envelope
+					if json.Unmarshal([]byte(row.Raw), &env) == nil {
+						if env.Origin != "" && emittedOrigin[env.Origin] {
+							continue
+						}
+						if projectFeedHidden(row.Raw, env) {
+							continue
+						}
+						typ := env.Type
+						if typ == "" {
+							typ = row.Type
+						}
+						if typ == "card.claimed" && boolVal(env.Data, "renewed") {
+							continue
+						}
+					}
+					sawStructural = true
+					if curSub[row.BoardID] {
+						sawSub = true
+					}
+				}
+				if sawStructural {
+					if sawSub {
+						pendingSync = mergeSyncScope(pendingSync, "all")
+					} else {
+						pendingSync = mergeSyncScope(pendingSync, "boards")
 					}
 				}
 				if len(items) > 0 {
@@ -454,11 +607,16 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 				}
 			}
 			if len(rows) < 500 {
+				if projectView && pendingSync != "" {
+					if !emitProjectSync(pendingSync) {
+						return false
+					}
+				}
 				return true
 			}
 		}
 	}
-	if !drain() {
+	if !drain("") {
 		return
 	}
 	beat := time.NewTicker(time.Duration(hb) * time.Second)
@@ -470,6 +628,16 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 		case <-r.Context().Done():
 			return
 		case ev := <-hubCh:
+			if projectView && ev.Room == projectRoom {
+				ok, sc := refreshProject()
+				if !ok {
+					return
+				}
+				if !drain(sc) {
+					return
+				}
+				continue
+			}
 			if ev.Room == userRoom && !explicitRooms[userRoom] && ev.Name != "notification" {
 				continue
 			}
@@ -489,16 +657,22 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 			}
 			fl.Flush()
 		case <-ticks:
-			if !drain() {
+			if !drain("") {
 				return
 			}
 		case <-poll.C:
-			if !drain() {
+			if !drain("") {
 				return
 			}
 		case <-recheck.C:
-			if !stillAllowed() {
+			ok, sc := stillAllowed()
+			if !ok {
 				return
+			}
+			if projectView && sc != "" {
+				if !drain(sc) {
+					return
+				}
 			}
 		case <-beat.C:
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {

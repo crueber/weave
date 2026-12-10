@@ -13,6 +13,12 @@ func projectEvent(name, projectID, boardID string) realtime.Event {
 	return realtime.Event{Name: name, Room: "project:" + projectID, Data: map[string]any{"id": boardID, "projectId": projectID}}
 }
 
+func boardProjectID(e *ops.Env, q querier, boardID string) string {
+	var pid string
+	_ = q.QueryRowContext(e.Ctx, `SELECT project_id FROM boards WHERE id=?`, boardID).Scan(&pid)
+	return pid
+}
+
 // Member is a board membership for a user or a user group.
 type Member struct {
 	ID         string  `json:"id"`
@@ -179,6 +185,11 @@ func registerMemberOps() {
 			return Member{}, err
 		}
 		emit(e, "boardMembershipCreate", "boardMembership.created", in.BoardID, map[string]any{"id": id, "userId": in.UserID, "groupId": in.GroupID, "role": role})
+		if e.Hub != nil {
+			if projectID := boardProjectID(e, e.DB, in.BoardID); projectID != "" {
+				e.Hub.Publish(projectEvent("board.updated", projectID, in.BoardID))
+			}
+		}
 		return getMember(e, id)
 	})
 	ops.Register(ops.Op{Name: "board.member.update", Summary: "Change a membership's role / comment permission (project manager or board owner; the last owner cannot be downgraded except by a project manager)", Method: "PATCH", Path: "/board-members/{memberId}",
@@ -214,7 +225,9 @@ func registerMemberOps() {
 				cc = boolInt(*m.CanComment)
 			}
 		}
+		var projectID string
 		err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+			projectID = boardProjectID(e, tx, m.BoardID)
 			var curRole string
 			if err := tx.QueryRowContext(e.Ctx, `SELECT role FROM board_memberships WHERE id=?`, in.ID).Scan(&curRole); err != nil {
 				if err == sql.ErrNoRows {
@@ -235,6 +248,9 @@ func registerMemberOps() {
 			return m, err
 		}
 		emit(e, "boardMembershipUpdate", "boardMembership.updated", m.BoardID, map[string]any{"id": in.ID, "role": role})
+		if e.Hub != nil && projectID != "" {
+			e.Hub.Publish(projectEvent("board.updated", projectID, m.BoardID))
+		}
 		return getMember(e, in.ID)
 	})
 	ops.Register(ops.Op{Name: "board.member.remove", Summary: "Remove a membership (project manager, board owner, or the member themself; the last owner can leave only when a project manager removes them)", Method: "DELETE", Path: "/board-members/{memberId}",
@@ -249,7 +265,9 @@ func registerMemberOps() {
 				return m, err
 			}
 		}
+		var projectID string
 		err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+			projectID = boardProjectID(e, tx, m.BoardID)
 			var curRole string
 			if err := tx.QueryRowContext(e.Ctx, `SELECT role FROM board_memberships WHERE id=?`, in.ID).Scan(&curRole); err != nil {
 				if err == sql.ErrNoRows {
@@ -279,6 +297,9 @@ func registerMemberOps() {
 			return m, err
 		}
 		emit(e, "boardMembershipDelete", "boardMembership.deleted", m.BoardID, map[string]any{"id": in.ID})
+		if e.Hub != nil && projectID != "" {
+			e.Hub.Publish(projectEvent("board.updated", projectID, m.BoardID))
+		}
 		return m, nil
 	})
 }

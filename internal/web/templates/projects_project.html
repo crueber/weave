@@ -1,6 +1,6 @@
 {{define "title"}}{{title .Data.P.Name}}{{end}}
 {{define "page"}}<link rel="stylesheet" href="/static/projects_ui.css">
-<section class="projects-page" data-project-id="{{.Data.P.ID}}" data-live-mode="auth" data-tiles-url="/ui/projects/{{.Data.P.ID}}/tiles" data-card-href="/cards/{cardId}?board={boardId}" data-board-href="/boards/{boardId}" data-avatar-href="/avatars/{userId}"{{if .Data.LiveDwellMs}} data-dwell-ms="{{.Data.LiveDwellMs}}"{{end}}>
+<section class="projects-page" data-project-id="{{.Data.P.ID}}" data-live-mode="auth" data-tiles-url="/ui/projects/{{.Data.P.ID}}/tiles" data-children-url="/ui/projects/{{.Data.P.ID}}/children" data-card-href="/cards/{cardId}?board={boardId}" data-board-href="/boards/{boardId}" data-avatar-href="/avatars/{userId}"{{if .Data.LiveDwellMs}} data-dwell-ms="{{.Data.LiveDwellMs}}"{{end}}>
   <header class="projects-hero{{if .Data.P.BackgroundType}} has-bg{{end}}{{if eq .Data.P.BackgroundType "image"}} has-image{{end}}">
     <div class="projects-hero-band" style="{{projects_hero .Data.P}}" aria-hidden="true"></div>
     <div class="projects-hero-tools">
@@ -28,10 +28,7 @@
         <button type="button" class="plive-pill plive-refresh" id="plive-refresh-btn" data-plive-refresh hidden>Refresh stats</button>
       </div>
     </div>
-    {{template "projects-boards-grid" .Data}}
-    {{if and (not .Data.Boards) .Data.CanCreateBoard}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards here yet</h3><p>Pick a ready-made board for sprints, bugs, hiring, meal planning and more, or start with a blank one.</p>
-      <div class="projects-empty-actions"><button type="button" class="primary" data-cap="project-create-board" hx-get="/ui/projects/{{.Data.P.ID}}/boards/new" hx-target="#modal">Start from a template</button></div></div>{{end}}
-    {{if and (not .Data.Boards) (not .Data.CanCreateBoard)}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards for you here yet</h3><p>{{if eq .Data.P.BoardCreation "members"}}Boards you are added to show up here.{{else}}Project managers create the boards of this project; the ones you are added to show up here.{{end}}</p></div>{{end}}
+    {{template "projects-boards-body" .Data}}
   </div>
 </section>
 <div id="plive-root" class="plive" role="region" aria-label="Live project activity" hidden></div>
@@ -55,12 +52,19 @@
   <footer><button type="button" data-close-dialog>Cancel</button> <button class="primary">Create</button></footer>
 </form>{{end}}{{end}}
 
+{{define "projects-boards-body"}}<div id="projects-boards-body">
+    {{template "projects-boards-grid" .}}
+    {{if and (not .Boards) .CanCreateBoard}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards here yet</h3><p>Pick a ready-made board for sprints, bugs, hiring, meal planning and more, or start with a blank one.</p>
+      <div class="projects-empty-actions"><button type="button" class="primary" data-cap="project-create-board" hx-get="/ui/projects/{{.P.ID}}/boards/new" hx-target="#modal">Start from a template</button></div></div>{{end}}
+    {{if and (not .Boards) (not .CanCreateBoard)}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No boards for you here yet</h3><p>{{if eq .P.BoardCreation "members"}}Boards you are added to show up here.{{else}}Project managers create the boards of this project; the ones you are added to show up here.{{end}}</p></div>{{end}}
+  </div>{{end}}
+
 {{define "projects-boards-grid"}}<div class="projects-grid" id="projects-boards-grid">
       {{range .Boards}}{{template "projects-board-tile" .}}{{end}}
       {{if and .CanCreateBoard .Boards}}<button class="projects-board projects-board-new" data-cap="project-create-board" hx-get="/ui/projects/{{.P.ID}}/boards/new" hx-target="#modal">+ Create board</button>{{end}}
     </div>{{end}}
 
-{{define "projects-tiles-refresh"}}{{template "projects-boards-grid" .Data}}<div id="projects-pulse-wrap" class="projects-pulse-wrap" hx-swap-oob="outerHTML">{{if .Data.Pulse}}{{template "projects-pulse" .Data.Pulse}}{{end}}</div>{{end}}
+{{define "projects-tiles-refresh"}}{{template "projects-boards-body" .Data}}<div id="projects-pulse-wrap" class="projects-pulse-wrap" hx-swap-oob="outerHTML">{{if .Data.Pulse}}{{template "projects-pulse" .Data.Pulse}}{{end}}</div>{{end}}
 
 {{/* One board tile ("Pulse card"): a single link; the visual parts are aria-hidden and the sr-only sentence carries
      the same facts. Chips, sparkline and members render only when they have something to say. */}}

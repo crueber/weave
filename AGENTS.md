@@ -198,19 +198,14 @@ not link SQLite/server). Shortcuts (`next`, `listen`, `agent run`, `card claim`.
 |---|---|
 | Unit/integration | `go vet ./... && go test ./... -count=1` (add `-race` for server/cli/auth) |
 | Authorization | `internal/server/authz_sweep_test.go` walks every op and web route as anonymous/outsider/read-only |
-| CSP | `internal/web/csp_lint_test.go` + `scripts/csp-smoke.mjs` (real Chromium walk of every page; must report 0 violations) |
-| Live bell / realtime | `scripts/notify-live-smoke.mjs` (two users in Chromium after `scripts/demo/seed.sh`; re-mint the demo keys first, seed revokes them) |
+| CSP | `internal/web/csp_lint_test.go` + `scripts/csp-smoke.mjs` (real browser walk of every page; must report 0 violations) |
+| Live bell / realtime | `scripts/notify-live-smoke.mjs` (two users in browser after `scripts/demo/seed.sh`; re-mint the demo keys first, seed revokes them) |
 | Contrast | `python3 scripts/check-contrast.py` |
 | End to end | `scripts/e2e.sh` against a running server (CLI-driven, needs an admin API key) |
 | Skill fresh | `make skill-check` |
-| Looks | screenshots from a **real Chromium**, both themes, desktop and 390px; *read the PNGs* |
+| Looks | screenshots from a real browser (prefer **Obscura**), both themes, desktop and 390px; *read the PNGs* |
 
-**Browsers**: Playwright's Chromium is on the maintainer's machine (`~/.cache/ms-playwright/chromium_headless_shell-*`, playwright-core
-under `~/.cache/pwtest`); it needs `LD_LIBRARY_PATH=/home/crueber/brlibs/usr/lib/x86_64-linux-gnu` and a fontconfig with real fonts.
-Locations can change; discover them. The `obscura` headless browser (needs `--allow-private-network` before `serve`) is **not**
-reliable for layout: no `<dialog>` top layer, no htmx (`XPathEvaluator` missing so lazy fragments never load), `<details>` does not
-toggle, stacking/flex quirks, SSE named events never arrive. Several "bugs" it showed (menu bleed-through, avatar overflow) did not
-exist in Chromium, and CSP/popover behaviour must be judged in Chromium.
+**Browsers**: Prefer **Obscura** for browser automation, layout/screenshot checks, and CSP/SSE verification: use `obscura serve --port 9333 --allow-private-network &` for CDP/`playwright-core` `connectOverCDP` scripts, or `obscura fetch --allow-private-network` for one-shot reads (and the `obscura` MCP server for non-loopback URLs). **Never bind port `9222`** (that port belongs to the `obscura-serve` systemd user unit) and do not `pkill -f obscura`. If Obscura is unavailable, Playwright's Chromium (`~/.cache/ms-playwright/chromium_headless_shell-*`, `playwright-core` under `~/.cache/pwtest`, `LD_LIBRARY_PATH=/home/crueber/brlibs/usr/lib/x86_64-linux-gnu`) is also installed on the maintainer's machine.
 
 ## 7. Security checklist for any change
 

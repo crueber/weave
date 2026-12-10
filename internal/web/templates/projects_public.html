@@ -28,19 +28,23 @@
         <button type="button" class="plive-pill plive-refresh" id="plive-refresh-btn" data-plive-refresh hidden>Refresh stats</button>
       </div>{{end}}
     </div>
-    {{template "projects-pub-boards-grid" .}}
-    {{if not .Boards}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No public boards here yet</h3><p>This project does not have any publicly listed boards right now.</p></div>{{end}}
+    {{template "projects-pub-boards-body" .}}
   </div>
 </section>
 {{if .P.PublicLiveActivity}}<div id="plive-root" class="plive" role="region" aria-label="Live project activity" hidden></div>
 <div id="plive-sr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <script src="/static/projects_live.js" defer></script>{{end}}{{end}}{{end}}
 
+{{define "projects-pub-boards-body"}}<div id="projects-boards-body">
+    {{template "projects-pub-boards-grid" .}}
+    {{if not .Boards}}<div class="empty-state"><span class="empty-art" aria-hidden="true">&#129529;</span><h3>No public boards here yet</h3><p>This project does not have any publicly listed boards right now.</p></div>{{end}}
+  </div>{{end}}
+
 {{define "projects-pub-boards-grid"}}<div class="projects-grid" id="projects-boards-grid">
       {{range .Boards}}{{template "projects-pub-board-tile" dict "Board" . "Prefix" $.BasePrefix}}{{end}}
     </div>{{end}}
 
-{{define "projects-pub-tiles-refresh"}}{{template "projects-pub-boards-grid" .Data}}<div id="projects-pulse-wrap" class="projects-pulse-wrap" hx-swap-oob="outerHTML">{{if .Data.Pulse}}{{template "projects-pub-pulse" dict "Pulse" .Data.Pulse "Prefix" .Data.BasePrefix}}{{end}}</div>{{end}}
+{{define "projects-pub-tiles-refresh"}}{{template "projects-pub-boards-body" .Data}}<div id="projects-pulse-wrap" class="projects-pulse-wrap" hx-swap-oob="outerHTML">{{if .Data.Pulse}}{{template "projects-pub-pulse" dict "Pulse" .Data.Pulse "Prefix" .Data.BasePrefix}}{{end}}</div>{{end}}
 
 {{define "projects-pub-board-tile"}}{{$b := .Board}}{{$t := $b.Tile}}{{$pre := .Prefix}}<a class="projects-board pb" data-board-id="{{$b.ID}}" href="{{$pre}}/boards/{{$b.ID}}"{{if $b.Style}} style="{{$b.Style}}"{{end}}>
   <span class="pb-head"><span class="pb-name" title="{{$b.Name}}">{{$b.Name}}</span>{{if and $t $t.Listening}}<span class="pb-listen" aria-hidden="true" title="{{$t.Listening}} {{if eq $t.Listening 1}}agent{{else}}agents{{end}} listening">{{template "auth_robot"}}{{$t.Listening}} listening</span>{{end}}</span>

@@ -240,9 +240,54 @@ func (b *publicProjectBroadcaster) resolvePublicActors(ctx context.Context, ids 
 	return out
 }
 
+func isPublicStructuralSyncRow(row events.Row, prof feedProfile, emittedSeq, emittedOrigin map[string]bool) bool {
+	if emittedSeq[events.FormatID(row.Seq)] {
+		return false
+	}
+	var env events.Envelope
+	if err := json.Unmarshal([]byte(row.Raw), &env); err != nil {
+		return false
+	}
+	if env.Origin != "" && emittedOrigin[env.Origin] {
+		return false
+	}
+	if projectFeedHidden(row.Raw, env) {
+		return false
+	}
+	typ := env.Type
+	if typ == "" {
+		typ = row.Type
+	}
+	switch typ {
+	case "list.created", "list.updated", "list.deleted",
+		"board.created", "board.updated", "board.deleted",
+		"label.created", "label.updated", "label.deleted",
+		"card.created", "card.moved", "card.archived", "card.restored",
+		"card.deleted", "card.placed", "card.unplaced":
+		return true
+	case "card.updated":
+		if prof == feedPublicFull {
+			return true
+		}
+		for _, c := range stringSlice(env.Data["changed"]) {
+			if c != "description" && c != "home" && c != "placements" {
+				return true
+			}
+		}
+		return false
+	case "task.created", "task.updated", "task.deleted":
+		return prof == feedPublicFull
+	default:
+		return false
+	}
+}
+
 func (b *publicProjectBroadcaster) run(ctx context.Context, reg *publicProjectRegistry) {
 	ticks, cancelTicks := b.hub.SubscribeTicks()
 	defer cancelTicks()
+	projectRoom := "project:" + b.projectID
+	hubCh, cancelHub := b.hub.Subscribe(func(room string) bool { return room == projectRoom })
+	defer cancelHub()
 
 	active, level, boardIDs, meta := b.loadBoards(ctx)
 	if !active {
@@ -255,18 +300,40 @@ func (b *publicProjectBroadcaster) run(ctx context.Context, reg *publicProjectRe
 	}
 	projector := newProjectFeedProjector(b.db, prof, meta)
 	projector.actorResolver = b.resolvePublicActors
+	curSig := boardsSignature(meta)
+
+	refreshBoards := func() (ok bool, changed bool) {
+		active, lv, ids, m := b.loadBoards(ctx)
+		if !active {
+			reg.Revoke(b.projectID)
+			return false, false
+		}
+		boardIDs, meta = ids, m
+		if lv == "full" {
+			projector.profile = feedPublicFull
+		} else {
+			projector.profile = feedPublicSummary
+		}
+		projector.SetBoards(meta)
+		nextSig := boardsSignature(meta)
+		changed = nextSig != curSig
+		curSig = nextSig
+		return true, changed
+	}
 
 	// Live-only: public SSE never replays historical actions.
 	last := events.LastSeq(ctx, b.db)
 
-	drain := func() bool {
-		if len(boardIDs) == 0 {
-			if cur := events.LastSeq(ctx, b.db); cur > last {
-				last = cur
-			}
-			return true
-		}
+	drain := func(pendingSync bool) bool {
 		for {
+			// Do not advance `last` when there are 0 public boards: a concurrent 0 -> 1
+			// board creation may write its actions row and tick before hubCh refreshes boardIDs.
+			if len(boardIDs) == 0 {
+				if pendingSync {
+					b.broadcast(pubFrame{event: "project.sync", data: []byte(`{"scope":"boards"}`)})
+				}
+				return true
+			}
 			rows, err := events.Query(ctx, b.db, events.Filter{Since: last, Boards: boardIDs})
 			if err != nil {
 				return false
@@ -279,28 +346,43 @@ func (b *publicProjectBroadcaster) run(ctx context.Context, reg *publicProjectRe
 				}
 			}
 			if boardChanged {
-				var ok bool
-				ok, level, boardIDs, meta = b.loadBoards(ctx)
+				ok, sigChanged := refreshBoards()
 				if !ok {
-					reg.Revoke(b.projectID)
 					return false
 				}
-				if level == "full" {
-					projector.profile = feedPublicFull
-				} else {
-					projector.profile = feedPublicSummary
+				if sigChanged {
+					pendingSync = true
 				}
-				projector.SetBoards(meta)
 			}
 			items := projector.Project(ctx, rows)
+			emittedSeq := make(map[string]bool, len(items))
+			emittedOrigin := make(map[string]bool, len(items))
 			for _, item := range items {
+				emittedSeq[item.Seq] = true
+				if item.Origin != "" {
+					emittedOrigin[item.Origin] = true
+				}
 				data, err := json.Marshal(item)
 				if err != nil {
 					continue
 				}
 				b.broadcast(pubFrame{seq: item.Seq, event: "project.activity", data: data})
 			}
+			if !pendingSync {
+				for _, row := range rows {
+					if _, inMeta := meta[row.BoardID]; !inMeta {
+						continue
+					}
+					if isPublicStructuralSyncRow(row, projector.profile, emittedSeq, emittedOrigin) {
+						pendingSync = true
+						break
+					}
+				}
+			}
 			if len(rows) < 500 {
+				if pendingSync {
+					b.broadcast(pubFrame{event: "project.sync", data: []byte(`{"scope":"boards"}`)})
+				}
 				return true
 			}
 		}
@@ -315,27 +397,32 @@ func (b *publicProjectBroadcaster) run(ctx context.Context, reg *publicProjectRe
 		select {
 		case <-ctx.Done():
 			return
+		case <-hubCh:
+			ok, changed := refreshBoards()
+			if !ok {
+				return
+			}
+			if !drain(changed) {
+				return
+			}
 		case <-ticks:
-			if !drain() {
+			if !drain(false) {
 				return
 			}
 		case <-poll.C:
-			if !drain() {
+			if !drain(false) {
 				return
 			}
 		case <-refresh.C:
-			ok, lv, ids, m := b.loadBoards(ctx)
+			ok, changed := refreshBoards()
 			if !ok {
-				reg.Revoke(b.projectID)
 				return
 			}
-			boardIDs, meta = ids, m
-			if lv == "full" {
-				projector.profile = feedPublicFull
-			} else {
-				projector.profile = feedPublicSummary
+			if changed {
+				if !drain(true) {
+					return
+				}
 			}
-			projector.SetBoards(meta)
 		}
 	}
 }

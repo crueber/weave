@@ -59,6 +59,12 @@ func TestProjectPageBoardTiles(t *testing.T) {
 	if !strings.Contains(body, `/projects/`+p.ID+`/calendar`) {
 		t.Fatal("project page missing Calendar link")
 	}
+	if !strings.Contains(body, `data-children-url="/ui/projects/`+p.ID+`/children"`) {
+		t.Fatal("project page missing data-children-url")
+	}
+	if !strings.Contains(body, `id="projects-boards-body"`) {
+		t.Fatal("project page missing #projects-boards-body wrapper")
+	}
 	for _, no := range []string{"overdue", "due this week", "claimed", "listening", "0 open", "Hidden card title"} {
 		if strings.Contains(body, no) {
 			t.Errorf("page must not contain %q when the count is 0 (or card names ever)", no)
@@ -114,5 +120,89 @@ func TestProjectPageLiveDwellMs(t *testing.T) {
 	}
 	if body := get(); strings.Contains(body, `data-dwell-ms=`) {
 		t.Fatalf("expected no data-dwell-ms for sub-min value, got:\n%s", body)
+	}
+}
+
+func TestProjectTilesRefreshBodyAndEmptyState(t *testing.T) {
+	e, _, owner, _ := setup(t)
+	p := call[projects.Project](t, e, "project.create", projects.CreateIn{Name: "LiveTiles"})
+	yes := true
+	pub := call[projects.Project](t, e, "project.setPublic", projects.SetPublicIn{ID: p.ID, IsPublic: &yes})
+	token := pub.PublicToken
+	if token == "" {
+		got, err := projects.Get(e, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token = got.PublicToken
+	}
+
+	get := func(u *ops.Principal, path string) string {
+		mux := http.NewServeMux()
+		web.Mount(mux, func(r *http.Request) *ops.Env { c := *testutil.As(e, u); c.Req = r; c.Ctx = r.Context(); return &c })
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatalf("GET %s code %d: %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	// Project page carries data-children-url and hidden #plive-refresh-btn by default.
+	pageBody := get(owner, "/projects/"+p.ID)
+	if !strings.Contains(pageBody, `data-children-url="/ui/projects/`+p.ID+`/children"`) {
+		t.Fatalf("missing data-children-url on project page:\n%s", pageBody)
+	}
+	if !strings.Contains(pageBody, `id="plive-refresh-btn"`) || !strings.Contains(pageBody, `data-plive-refresh hidden>`) {
+		t.Fatalf("expected hidden #plive-refresh-btn on project page:\n%s", pageBody)
+	}
+
+	// 0 boards: auth & public tiles wrap grid + empty state in #projects-boards-body and emit OOB pulse.
+	for _, tc := range []struct {
+		name string
+		u    *ops.Principal
+		path string
+	}{
+		{"auth empty", owner, "/ui/projects/" + p.ID + "/tiles"},
+		{"public empty", nil, "/public/projects/" + token + "/tiles"},
+	} {
+		body := get(tc.u, tc.path)
+		if !strings.Contains(body, `id="projects-boards-body"`) || !strings.Contains(body, `id="projects-boards-grid"`) {
+			t.Fatalf("%s: missing #projects-boards-body or #projects-boards-grid:\n%s", tc.name, body)
+		}
+		if !strings.Contains(body, `class="empty-state"`) {
+			t.Fatalf("%s: expected .empty-state when 0 boards:\n%s", tc.name, body)
+		}
+		if !strings.Contains(body, `id="projects-pulse-wrap"`) || !strings.Contains(body, `hx-swap-oob="outerHTML"`) {
+			t.Fatalf("%s: missing OOB #projects-pulse-wrap:\n%s", tc.name, body)
+		}
+		if strings.Index(body, `id="projects-boards-body"`) > strings.Index(body, `class="empty-state"`) {
+			t.Fatalf("%s: .empty-state must sit inside #projects-boards-body:\n%s", tc.name, body)
+		}
+	}
+
+	// >=1 board: auth & public tiles wrap grid in #projects-boards-body, omit .empty-state, and emit OOB pulse.
+	call[boards.Board](t, e, "board.create", boards.BoardCreateIn{ProjectID: p.ID, Name: "Alpha Board"})
+	for _, tc := range []struct {
+		name string
+		u    *ops.Principal
+		path string
+	}{
+		{"auth non-empty", owner, "/ui/projects/" + p.ID + "/tiles"},
+		{"public non-empty", nil, "/public/projects/" + token + "/tiles"},
+	} {
+		body := get(tc.u, tc.path)
+		if !strings.Contains(body, `id="projects-boards-body"`) || !strings.Contains(body, `id="projects-boards-grid"`) {
+			t.Fatalf("%s: missing #projects-boards-body or #projects-boards-grid:\n%s", tc.name, body)
+		}
+		if !strings.Contains(body, "Alpha Board") {
+			t.Fatalf("%s: missing board tile:\n%s", tc.name, body)
+		}
+		if strings.Contains(body, `class="empty-state"`) {
+			t.Fatalf("%s: unexpected .empty-state when >=1 board:\n%s", tc.name, body)
+		}
+		if !strings.Contains(body, `id="projects-pulse-wrap"`) || !strings.Contains(body, `hx-swap-oob="outerHTML"`) {
+			t.Fatalf("%s: missing OOB #projects-pulse-wrap:\n%s", tc.name, body)
+		}
 	}
 }
