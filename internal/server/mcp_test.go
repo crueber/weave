@@ -466,3 +466,70 @@ func TestMCPLabelGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPCachedServerCrossPrincipalIsolation(t *testing.T) {
+	e := newEnv(t)
+	keyA := e.newUser("alpha@x.io", "boardUser")
+	keyB := e.newUser("beta@x.io", "boardUser")
+
+	csA := e.mcpSession(keyA, "toolsets=core")
+	csB := e.mcpSession(keyB, "toolsets=core")
+
+	// Create one private project+board per principal through the shared cached server.
+	pA, isErr, _ := callTool(t, csA, "weave_call", map[string]any{"op": "project.create", "args": map[string]any{"name": "Alpha Proj"}})
+	if isErr {
+		t.Fatalf("alpha project.create: %v", pA)
+	}
+	pB, isErr, _ := callTool(t, csB, "weave_call", map[string]any{"op": "project.create", "args": map[string]any{"name": "Beta Proj"}})
+	if isErr {
+		t.Fatalf("beta project.create: %v", pB)
+	}
+	itemID := func(m map[string]any) string {
+		it, _ := m["item"].(map[string]any)
+		id, _ := it["id"].(string)
+		return id
+	}
+	bA, isErr, _ := callTool(t, csA, "weave_call", map[string]any{"op": "board.create", "args": map[string]any{"projectId": itemID(pA), "name": "Alpha Board"}})
+	if isErr {
+		t.Fatalf("alpha board.create: %v", bA)
+	}
+	bB, isErr, _ := callTool(t, csB, "weave_call", map[string]any{"op": "board.create", "args": map[string]any{"projectId": itemID(pB), "name": "Beta Board"}})
+	if isErr {
+		t.Fatalf("beta board.create: %v", bB)
+	}
+	idA, idB := itemID(bA), itemID(bB)
+
+	// Tools resolve the current request's principal from ctx, not whoever populated the cache.
+	whoA, isErr, _ := callTool(t, csA, "weave_auth_whoami", nil)
+	if isErr || whoA["item"].(map[string]any)["user"].(map[string]any)["email"] != "alpha@x.io" {
+		t.Fatalf("whoami A = %v (err=%v)", whoA, isErr)
+	}
+	whoB, isErr, _ := callTool(t, csB, "weave_auth_whoami", nil)
+	if isErr || whoB["item"].(map[string]any)["user"].(map[string]any)["email"] != "beta@x.io" {
+		t.Fatalf("whoami B = %v (err=%v)", whoB, isErr)
+	}
+
+	if m, isErr, _ := callTool(t, csA, "weave_board_tree", map[string]any{"id": idB}); !isErr || errCodeOf(m) != "not_found" {
+		t.Fatalf("A read B board = %v (err=%v), want not_found", m, isErr)
+	}
+	if m, isErr, _ := callTool(t, csB, "weave_board_tree", map[string]any{"id": idA}); !isErr || errCodeOf(m) != "not_found" {
+		t.Fatalf("B read A board = %v (err=%v), want not_found", m, isErr)
+	}
+
+	// Prompts and resources (including resources/list receiving middleware) are also per-principal.
+	resA, err := csA.ListResources(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range resA.Resources {
+		if strings.Contains(r.URI, idB) {
+			t.Fatalf("A resources/list leaked B board %s", r.URI)
+		}
+	}
+	if _, err := csA.ReadResource(context.Background(), &sdk.ReadResourceParams{URI: "weave://board/" + idB}); err == nil {
+		t.Fatalf("A ReadResource succeeded on B board %s", idB)
+	}
+	if _, err := csB.GetPrompt(context.Background(), &sdk.GetPromptParams{Name: "board", Arguments: map[string]string{"board": idA}}); err == nil {
+		t.Fatalf("B GetPrompt succeeded on A board %s", idA)
+	}
+}

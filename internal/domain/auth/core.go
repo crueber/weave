@@ -90,8 +90,7 @@ func GetConfig(e *ops.Env, key string) string {
 	if v := os.Getenv(envName(key)); v != "" {
 		return v
 	}
-	var v string
-	_ = e.DB.QueryRowContext(e.Ctx, `SELECT value FROM config WHERE key=?`, key).Scan(&v)
+	v, _, _ := e.DB.GetConfigRaw(e.Ctx, key)
 	return v
 }
 
@@ -102,6 +101,9 @@ func envSet(e *ops.Env, key string) bool {
 // SetConfig upserts a config row.
 func SetConfig(e *ops.Env, key, value string) error {
 	_, err := e.DB.ExecContext(e.Ctx, `INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	if err == nil {
+		e.DB.InvalidateConfig(key)
+	}
 	return err
 }
 
@@ -110,7 +112,11 @@ func secretKey(e *ops.Env) []byte {
 	if s == "" {
 		s = GetConfig(e, "auth.secret")
 		if s == "" {
-			_, _ = e.DB.ExecContext(e.Ctx, `INSERT OR IGNORE INTO config(key,value) VALUES('auth.secret',?)`, db.Token(32))
+			if res, err := e.DB.ExecContext(e.Ctx, `INSERT OR IGNORE INTO config(key,value) VALUES('auth.secret',?)`, db.Token(32)); err == nil {
+				if n, _ := res.RowsAffected(); n > 0 {
+					e.DB.InvalidateConfig("auth.secret")
+				}
+			}
 			s = GetConfig(e, "auth.secret")
 		}
 	}

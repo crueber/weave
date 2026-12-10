@@ -17,6 +17,11 @@ import (
 	"github.com/crueber/weave/internal/realtime"
 )
 
+var (
+	ssePollInterval    = 15 * time.Second
+	sseRecheckInterval = 15 * time.Second
+)
+
 func csv(s string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -212,6 +217,15 @@ func (s *Server) projectBoardsDetail(e *ops.Env, projectID string, ac *accessCac
 	ids := make([]string, 0, len(all))
 	meta := make(map[string]boardMeta, len(all))
 	subBoards := make(map[string]bool)
+	var viewableIDs []string
+	if ac != nil {
+		for _, bm := range all {
+			if lv[bm.ID] >= authz.View {
+				viewableIDs = append(viewableIDs, bm.ID)
+			}
+		}
+	}
+	members := authz.IsBoardMembers(e, viewableIDs)
 	var nextM map[string]accessEntry
 	if ac != nil {
 		nextM = make(map[string]accessEntry, len(all))
@@ -219,11 +233,7 @@ func (s *Server) projectBoardsDetail(e *ops.Env, projectID string, ac *accessCac
 	for _, bm := range all {
 		ok := lv[bm.ID] >= authz.View
 		if ac != nil {
-			member := false
-			if ok {
-				member = authz.IsBoardMember(e, bm.ID)
-			}
-			nextM[bm.ID] = accessEntry{ok: ok, member: member, at: now}
+			nextM[bm.ID] = accessEntry{ok: ok, member: ok && members[bm.ID], at: now}
 		}
 		if ok {
 			ids = append(ids, bm.ID)
@@ -325,9 +335,29 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 	// SSE must outlive any server-wide write timeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
+	var scope []string
+	seenScope := map[string]bool{}
+	for _, b := range okBoards {
+		if !seenScope[b] {
+			seenScope[b] = true
+			scope = append(scope, b)
+		}
+	}
+	for _, b := range okListBoards {
+		if !seenScope[b] {
+			seenScope[b] = true
+			scope = append(scope, b)
+		}
+	}
+
 	// Wake-ups first, so nothing written after the cursor read below is missed.
-	ticks, cancelTicks := s.Hub.SubscribeTicks()
-	defer cancelTicks()
+	initTickBoards := f.Boards
+	if projectID == "" {
+		initTickBoards = scope
+	}
+	tickSub := s.Hub.SubscribeBoardTicks(initTickBoards...)
+	defer tickSub.Close()
+	ticks := tickSub.C()
 
 	var hubCh <-chan realtime.Event
 	hubRooms := map[string]bool{}
@@ -348,7 +378,11 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 		hubRooms[projectRoom] = true
 	}
 	if len(hubRooms) > 0 {
-		ch, cancelHub := s.Hub.Subscribe(func(room string) bool { return hubRooms[room] })
+		roomSlice := make([]string, 0, len(hubRooms))
+		for rm := range hubRooms {
+			roomSlice = append(roomSlice, rm)
+		}
+		ch, cancelHub := s.Hub.SubscribeRooms(roomSlice...)
 		defer cancelHub()
 		hubCh = ch
 	}
@@ -379,28 +413,15 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 	// Credentials and board access are re-checked while the stream is open: rotating or
 	// deactivating a key, deleting an agent or revoking access must end the stream
 	// (and with it the listener registration).
-	recheck := time.NewTicker(3 * time.Second)
+	recheck := time.NewTicker(sseRecheckInterval)
 	defer recheck.Stop()
-	var scope []string
-	seenScope := map[string]bool{}
-	for _, b := range okBoards {
-		if !seenScope[b] {
-			seenScope[b] = true
-			scope = append(scope, b)
-		}
-	}
-	for _, b := range okListBoards {
-		if !seenScope[b] {
-			seenScope[b] = true
-			scope = append(scope, b)
-		}
-	}
 	refreshProject := func() (bool, string) {
 		if authz.ProjectLevel(e, projectID) < authz.View {
 			return false, ""
 		}
 		boardsIDs, meta, subBoards, subProjects := s.projectBoardsDetail(e, projectID, ac, projectView)
 		f.Boards = boardsIDs
+		tickSub.SetBoards(boardsIDs)
 		var syncScope string
 		if projectView {
 			if projector != nil {
@@ -437,14 +458,11 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 			return ok, ""
 		}
 		lv := authz.BoardLevels(e, scope)
+		members := authz.IsBoardMembers(e, scope)
 		anyOK := false
 		for _, b := range scope {
 			ok := lv[b] >= authz.View
-			member := false
-			if ok {
-				member = authz.IsBoardMember(e, b)
-			}
-			ac.m[b] = accessEntry{ok: ok, member: member, at: now}
+			ac.m[b] = accessEntry{ok: ok, member: ok && members[b], at: now}
 			if ok {
 				anyOK = true
 			}
@@ -621,7 +639,7 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 	}
 	beat := time.NewTicker(time.Duration(hb) * time.Second)
 	defer beat.Stop()
-	poll := time.NewTicker(2 * time.Second) // safety net if a tick is ever missed
+	poll := time.NewTicker(ssePollInterval) // safety net if a tick is ever missed
 	defer poll.Stop()
 	for {
 		select {

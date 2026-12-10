@@ -37,6 +37,7 @@
   </details></li>
   {{else}}<li class="bs-empty-row">No users match.</li>{{end}}
   </ul>
+  {{if or .ResetURL .NextURL}}<nav class="adm-audit-pager" aria-label="User list pages">{{if .ResetURL}}<a href="{{.ResetURL}}" hx-get="{{.ResetURL}}" hx-target="#users-list" hx-select="#users-list" hx-swap="outerHTML" hx-replace-url="true">First page</a>{{end}}{{if .NextURL}}<a href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#users-list" hx-select="#users-list" hx-swap="outerHTML" hx-replace-url="true">Next page</a>{{end}}</nav>{{end}}
   </div>
 </section>
 {{end}}{{end}}

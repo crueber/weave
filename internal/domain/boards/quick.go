@@ -213,7 +213,7 @@ func tilesFor(c *web.Ctx, pd *PageData, lists []List, ids []string) ([]Tile, err
 	for i, l := range lists {
 		idx[l.ID] = i
 	}
-	return loadTilesOnly(c.Env, pd.Board, pd.Caps.Level, idx, lists, ids)
+	return loadTilesOnly(c.Env, pd.Board, pd.Caps.Level, idx, lists, ids, false)
 }
 
 // backToBoard is the progressive-enhancement answer to a plain (non-htmx) form post.
@@ -252,13 +252,17 @@ func registerQuick() {
 		}
 		var ids []string
 		var failure error
+		rebalanced := false
 		for _, n := range names {
 			form := url.Values{"listId": {listID}, "name": {n}}
 			if top && first != "" {
-				pos, err := PlaceCardBetween(c.R.Context(), c.Env.DB, listID, "", prev, first)
+				pos, reb, err := PlaceCardBetweenFlag(c.R.Context(), c.Env.DB, listID, "", prev, first)
 				if err != nil {
 					failure = err
 					break
+				}
+				if reb {
+					rebalanced = true
 				}
 				form.Set("position", fmt.Sprint(pos))
 			}
@@ -269,6 +273,9 @@ func registerQuick() {
 			}
 			prev = idOf(out)
 			ids = append(ids, prev)
+		}
+		if rebalanced && len(ids) > 0 {
+			emitRebalanced(c.Env, l.BoardID, listID)
 		}
 		if len(ids) == 0 && failure != nil {
 			return failure
@@ -466,6 +473,9 @@ func renderTile(c *web.Ctx, id, block string) error {
 	}
 	if len(tiles) == 0 {
 		return ops.NotFound("card")
+	}
+	if !pd.Caps.IsMember {
+		applyPublicPrivacy(c.Env, tiles, nil, false, false)
 	}
 	return c.RenderBlock("boards_board.html", block, TilesData{P: pd, Tiles: tiles})
 }

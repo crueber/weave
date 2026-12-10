@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,63 @@ type Server struct {
 	limits     *limits
 	pubOnce    sync.Once
 	pubStreams *publicProjectRegistry
+
+	ctxMu        sync.Mutex
+	baseCtx      context.Context
+	cancel       context.CancelFunc
+	bgWG         sync.WaitGroup
+	shutdownOnce sync.Once
+}
+
+// SetBaseContext attaches a parent context whose cancellation stops server-owned
+// background workers during Shutdown. Call before running server.Hooks.
+func (s *Server) SetBaseContext(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	s.ctxMu.Lock()
+	defer s.ctxMu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.baseCtx, s.cancel = context.WithCancel(ctx)
+}
+
+// Context returns the server's lifecycle context, creating one on demand.
+func (s *Server) Context() context.Context {
+	s.ctxMu.Lock()
+	defer s.ctxMu.Unlock()
+	if s.baseCtx == nil {
+		s.baseCtx, s.cancel = context.WithCancel(context.Background())
+	}
+	return s.baseCtx
+}
+
+// Go runs fn as a tracked background worker receiving the server lifecycle context.
+func (s *Server) Go(fn func(context.Context)) {
+	ctx := s.Context()
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		fn(ctx)
+	}()
+}
+
+// Shutdown cancels the server lifecycle context, stops public-project stream
+// broadcasters, and waits for all server-tracked background workers to exit.
+func (s *Server) Shutdown() {
+	s.shutdownOnce.Do(func() {
+		s.ctxMu.Lock()
+		cancel := s.cancel
+		s.ctxMu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if s.pubStreams != nil {
+			s.pubStreams.Shutdown()
+		}
+		s.bgWG.Wait()
+	})
 }
 
 // Hooks run at startup after the Server is built (seed admin, start workers…).
@@ -73,12 +131,12 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("GET /events", s.sse)
 	mux.HandleFunc("GET /public/projects/{token}/events", func(w http.ResponseWriter, r *http.Request) { s.ssePublicProject(w, r, false) })
 	mux.HandleFunc("GET /p/{slug}/events", func(w http.ResponseWriter, r *http.Request) { s.ssePublicProject(w, r, true) })
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(web.Static())))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", newStaticHandler(web.Static())))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
 	// the remote MCP endpoint: its own credential check (API keys; never session cookies) and Origin policy
 	mcp.New(mcp.Deps{DB: s.DB, Hub: s.Hub, Svc: s.Svc, BaseURL: s.Cfg.BaseURL, Limit: s.mcpLimit}).Mount(mux)
 	web.Mount(mux, s.env)
-	return withHSTS(s.Cfg.BaseURL, securityHeaders(cspModeFromEnv(), s.throttle(s.csrf(mux)))), nil
+	return withHSTS(s.Cfg.BaseURL, securityHeaders(cspModeFromEnv(), s.throttle(s.csrf(gzipMiddleware(mux))))), nil
 }
 
 // csrf rejects cross-origin state-changing browser requests (Sec-Fetch-Site / Origin checks).
@@ -189,6 +247,9 @@ func (s *Server) serveOp(o *ops.Op, w http.ResponseWriter, r *http.Request) {
 	var in any
 	if err == nil {
 		in, err = o.Bind(r)
+		if err == nil {
+			defer ops.Cleanup(in)
+		}
 	}
 	if err == nil {
 		var out any
@@ -302,7 +363,11 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 			want[rm] = true
 		}
 	}
-	ch, cancel := s.Hub.Subscribe(func(room string) bool { return want[room] })
+	rooms := make([]string, 0, len(want))
+	for rm := range want {
+		rooms = append(rooms, rm)
+	}
+	ch, cancel := s.Hub.SubscribeRooms(rooms...)
 	defer cancel()
 	fl, ok := w.(http.Flusher)
 	if !ok {

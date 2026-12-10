@@ -122,4 +122,21 @@ func TestPresenceFanoutOptimization(t *testing.T) {
 	if got := drainPublished(); len(got) != 2 {
 		t.Fatalf("stale->online published %d events, want 2: %+v", len(got), got)
 	}
+
+	// 7. Steady-state heartbeat within 60s skips DB write (last_seen_at stays unchanged).
+	var beforeSeen string
+	if err := e.DB.QueryRow(`SELECT last_seen_at FROM users WHERE id=?`, alice.UserID).Scan(&beforeSeen); err != nil {
+		t.Fatal(err)
+	}
+	recent := time.Now().UTC().Add(-10 * time.Second).Format(time.RFC3339)
+	sx(t, e, `UPDATE users SET presence='online', last_seen_at=? WHERE id=?`, recent, alice.UserID)
+	call[OKOut](t, asAlice, "presence.set", PresenceIn{State: "online"})
+	var afterSeen string
+	if err := e.DB.QueryRow(`SELECT last_seen_at FROM users WHERE id=?`, alice.UserID).Scan(&afterSeen); err != nil {
+		t.Fatal(err)
+	}
+	if afterSeen != recent {
+		t.Fatalf("expected steady-state presence heartbeat <60s to skip DB write; got %s want %s", afterSeen, recent)
+	}
+	_ = beforeSeen
 }

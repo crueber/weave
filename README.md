@@ -1,7 +1,6 @@
 <p align="center">
-  <img src="docs/icon.svg" alt="Weave" width="96" height="96">
+  <img src="docs/social-preview.png" alt="Weave — The board your team works, including the agents" width="860">
 </p>
-<h1 align="center">Weave</h1>
 <p align="center"><b>The project management board your whole team can work, including the agents.</b></p>
 <p align="center">Run it standalone as a native desktop app, or self-host one small server for your team. A calm, fast board for people, and a first-class CLI and MCP connector for AI agents.</p>
 <p align="center"><a href="https://crueber.github.io/weave/">Website: crueber.github.io/weave</a></p>

@@ -23,6 +23,17 @@ var RemoveFromBoards func(e *ops.Env, tx *sql.Tx, cardID string, boardIDs []stri
 // emits the events once the transaction has committed.
 var BeforeBoardsDelete func(e *ops.Env, tx *sql.Tx, boardIDs []string) (after func(), err error)
 
+// BeforeCardsDelete runs inside a deleting transaction before cards are deleted (e.g. list.clear)
+// so cardextras can inspect attachment paths before CASCADE and remove disk files after commit.
+var BeforeCardsDelete func(e *ops.Env, tx *sql.Tx, cardIDs []string) (after func(), err error)
+
+func beforeCardsDelete(e *ops.Env, tx *sql.Tx, cardIDs []string) (func(), error) {
+	if BeforeCardsDelete == nil || len(cardIDs) == 0 {
+		return func() {}, nil
+	}
+	return BeforeCardsDelete(e, tx, cardIDs)
+}
+
 // beforeBoardsDelete calls the hook when it is installed (a binary without the cards domain has no placements to
 // keep). Call it inside the transaction that deletes the boards.
 func beforeBoardsDelete(e *ops.Env, tx *sql.Tx, boardIDs []string) (func(), error) {

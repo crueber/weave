@@ -648,6 +648,7 @@ func init() {
 			if err != nil {
 				return OIDCSettings{}, err
 			}
+			e.DB.InvalidateConfig()
 			if au != nil {
 				logAudit(*au)
 			}

@@ -97,9 +97,24 @@ func TestCardValidationAndShareFixes(t *testing.T) {
 	if _, err := f.e.DB.Exec(`UPDATE card_placements SET position=1.0 WHERE card_id=? AND list_id=?`, p1.ID, f.doing); err != nil {
 		t.Fatal(err)
 	}
+	subCh, unsub := f.e.Hub.SubscribeRooms("board:" + f.board)
+	defer unsub()
 	moved := call[Card](t, f.e, "card.move", MoveIn{ID: p2.ID, ListID: f.doing, BeforeID: p1.ID})
 	if moved.Position == nil || *moved.Position < 1 {
 		t.Fatalf("expected rebalance so position >= 1, got %v", moved.Position)
+	}
+	sawRebalance := false
+	for len(subCh) > 0 {
+		ev := <-subCh
+		data, _ := ev.Data.(map[string]any)
+		if ev.Name == "card.moved" && data["cardId"] == p2.ID {
+			if reb, _ := data["rebalanced"].(bool); reb {
+				sawRebalance = true
+			}
+		}
+	}
+	if !sawRebalance {
+		t.Fatalf("expected card.moved event to include rebalanced=true")
 	}
 }
 

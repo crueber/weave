@@ -255,6 +255,66 @@ func IsBoardMember(e *ops.Env, boardID string) bool {
 	return n > 0
 }
 
+// IsBoardMembers is IsBoardMember for many boards in a constant number of queries.
+func IsBoardMembers(e *ops.Env, boardIDs []string) map[string]bool {
+	out := map[string]bool{}
+	boardIDs = dedupeIDs(boardIDs)
+	if e.User == nil || len(boardIDs) == 0 {
+		return out
+	}
+	boards := make(map[string]string, len(boardIDs))
+	for i := 0; i < len(boardIDs); i += idChunk {
+		in, args := placeholders(boardIDs[i:min(i+idChunk, len(boardIDs))])
+		rows, err := e.DB.QueryContext(e.Ctx, `SELECT id,project_id FROM boards WHERE id IN (`+in+`)`, args...)
+		if err != nil {
+			return out
+		}
+		for rows.Next() {
+			var id, pid string
+			if rows.Scan(&id, &pid) == nil {
+				boards[id] = pid
+			}
+		}
+		rows.Close()
+	}
+	if len(boards) == 0 {
+		return out
+	}
+	managed := map[string]bool{}
+	if rows, err := e.DB.QueryContext(e.Ctx, `SELECT project_id FROM project_managers WHERE user_id=?`, e.User.UserID); err == nil {
+		for rows.Next() {
+			var p string
+			if rows.Scan(&p) == nil {
+				managed[p] = true
+			}
+		}
+		rows.Close()
+	}
+	var unmanaged []string
+	for id, pid := range boards {
+		if managed[pid] {
+			out[id] = true
+		} else {
+			unmanaged = append(unmanaged, id)
+		}
+	}
+	for i := 0; i < len(unmanaged); i += idChunk {
+		in, args := placeholders(unmanaged[i:min(i+idChunk, len(unmanaged))])
+		margs := append(append([]any{}, args...), e.User.UserID, e.User.UserID)
+		if rows, err := e.DB.QueryContext(e.Ctx, `SELECT DISTINCT board_id FROM board_memberships WHERE board_id IN (`+in+`) AND
+			(user_id=? OR group_id IN (SELECT group_id FROM user_group_members WHERE user_id=?))`, margs...); err == nil {
+			for rows.Next() {
+				var id string
+				if rows.Scan(&id) == nil {
+					out[id] = true
+				}
+			}
+			rows.Close()
+		}
+	}
+	return out
+}
+
 // RequireBoard returns a not-found error (hiding existence) when below min.
 func RequireBoard(e *ops.Env, boardID string, min Level) error {
 	l := BoardLevel(e, boardID)

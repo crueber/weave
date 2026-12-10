@@ -482,44 +482,47 @@ func rebalance(ctx context.Context, q querier, listID string) error {
 }
 
 // positionFor picks a position in listID: explicit, after/before a sibling (midpoint), or the end.
-func positionFor(ctx context.Context, q querier, listID, selfID, afterID, beforeID string, explicit *float64) (float64, error) {
+// It also reports whether the column was rebalanced.
+func positionFor(ctx context.Context, q querier, listID, selfID, afterID, beforeID string, explicit *float64) (float64, bool, error) {
 	if explicit != nil {
-		return *explicit, nil
+		return *explicit, false, nil
 	}
+	rebalanced := false
 	for attempt := 0; attempt < 2; attempt++ {
 		var p, o sql.NullFloat64
 		switch {
 		case afterID != "" && afterID != selfID:
 			if q.QueryRowContext(ctx, `SELECT position FROM card_placements WHERE card_id=? AND list_id=?`, afterID, listID).Scan(&p) != nil || !p.Valid {
-				return endPos(ctx, q, listID), nil
+				return endPos(ctx, q, listID), rebalanced, nil
 			}
 			_ = q.QueryRowContext(ctx, `SELECT MIN(position) FROM card_placements WHERE list_id=? AND position>? AND card_id<>?`, listID, p.Float64, selfID).Scan(&o)
 			if !o.Valid {
-				return p.Float64 + db.PositionGap, nil
+				return p.Float64 + db.PositionGap, rebalanced, nil
 			}
 			if o.Float64-p.Float64 >= 1 {
-				return (p.Float64 + o.Float64) / 2, nil
+				return (p.Float64 + o.Float64) / 2, rebalanced, nil
 			}
 		case beforeID != "" && beforeID != selfID:
 			if q.QueryRowContext(ctx, `SELECT position FROM card_placements WHERE card_id=? AND list_id=?`, beforeID, listID).Scan(&p) != nil || !p.Valid {
-				return endPos(ctx, q, listID), nil
+				return endPos(ctx, q, listID), rebalanced, nil
 			}
 			_ = q.QueryRowContext(ctx, `SELECT MAX(position) FROM card_placements WHERE list_id=? AND position<? AND card_id<>?`, listID, p.Float64, selfID).Scan(&o)
 			if !o.Valid {
 				if p.Float64 >= 2 {
-					return p.Float64 / 2, nil
+					return p.Float64 / 2, rebalanced, nil
 				}
 			} else if p.Float64-o.Float64 >= 1 {
-				return (p.Float64 + o.Float64) / 2, nil
+				return (p.Float64 + o.Float64) / 2, rebalanced, nil
 			}
 		default:
-			return endPos(ctx, q, listID), nil
+			return endPos(ctx, q, listID), rebalanced, nil
 		}
 		if err := rebalance(ctx, q, listID); err != nil {
-			return 0, err
+			return 0, false, err
 		}
+		rebalanced = true
 	}
-	return endPos(ctx, q, listID), nil
+	return endPos(ctx, q, listID), rebalanced, nil
 }
 
 // ---- shared relations

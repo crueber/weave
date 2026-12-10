@@ -2,6 +2,7 @@ package projects
 
 import (
 	"html/template"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -148,8 +149,8 @@ func publicProjectBackground(c *web.Ctx, bySlug bool) error {
 	if p.BackgroundType != "image" || !isID(p.BackgroundImageID) {
 		return ops.NotFound("image")
 	}
-	var fn, mime string
-	err = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT file, COALESCE(mime,'') FROM background_images WHERE id=? AND project_id=?`, p.BackgroundImageID, p.ID).Scan(&fn, &mime)
+	var fn string
+	err = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT file FROM background_images WHERE id=? AND project_id=?`, p.BackgroundImageID, p.ID).Scan(&fn)
 	if err != nil || fn == "" {
 		return ops.NotFound("image")
 	}
@@ -161,16 +162,21 @@ func publicProjectBackground(c *web.Ctx, bySlug bool) error {
 	if rel, rerr := filepath.Rel(dir, fp); rerr != nil || strings.HasPrefix(rel, "..") {
 		return ops.NotFound("image")
 	}
-	data, err := os.ReadFile(fp)
+	f, err := os.Open(fp)
 	if err != nil {
 		return ops.NotFound("image")
 	}
+	defer f.Close()
+	mime := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[strings.ToLower(filepath.Ext(fn))]
 	if mime == "" {
-		mime = http.DetectContentType(data)
+		var buf [512]byte
+		n, _ := f.Read(buf[:])
+		mime = http.DetectContentType(buf[:n])
+		_, _ = f.Seek(0, io.SeekStart)
 	}
 	c.W.Header().Set("Content-Type", mime)
 	c.W.Header().Set("Cache-Control", "no-cache")
-	_, _ = c.W.Write(data)
+	_, _ = io.Copy(c.W, f)
 	return nil
 }
 

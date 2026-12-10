@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/crueber/weave/internal/server"
 )
 
 // waitClosed waits for the server to end the stream.
@@ -22,6 +24,7 @@ func (s *stream) waitClosed(d time.Duration) bool {
 }
 
 func TestOpenStreamEndsWhenKeyRotatedOrAccessRevoked(t *testing.T) {
+	defer server.SetEventsRecheck(150 * time.Millisecond)()
 	e := newEnv(t)
 	bd := e.newBoard("Revoke")
 	for _, how := range []string{"rotate", "deactivate", "revoke", "delete"} {

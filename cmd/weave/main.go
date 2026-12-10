@@ -93,7 +93,16 @@ func serve() error {
 		return err
 	}
 	defer d.Close()
+	// open SSE streams and server-tracked background workers share base so shutdown stops them before DB close
+	base, stopStreams := context.WithCancel(context.Background())
 	s := &server.Server{Cfg: cfg, DB: d, Hub: realtime.New(), Svc: map[string]any{"config": cfg}}
+	s.SetBaseContext(base)
+	defer func() {
+		stopStreams()
+		s.Shutdown()
+		notify.ShutdownWebhooks()
+		notify.Wait()
+	}()
 	for _, h := range server.Hooks {
 		if err := h(s); err != nil {
 			return err
@@ -103,8 +112,6 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	// open SSE streams must end on shutdown, or Shutdown would wait for them forever
-	base, stopStreams := context.WithCancel(context.Background())
 	srv := &http.Server{Addr: cfg.Addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, BaseContext: func(net.Listener) context.Context { return base }}
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -124,7 +131,6 @@ func serve() error {
 		signal.Stop(sigCh)
 		stopStreams()
 		<-shutdownDone
-		notify.ShutdownWebhooks()
 	}()
 	fmt.Println("weave listening on", cfg.Addr)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {

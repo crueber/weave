@@ -3,6 +3,7 @@ package cards
 import (
 	"fmt"
 	"html/template"
+	"io"
 	"log"
 	"net/url"
 	"os"
@@ -423,24 +424,22 @@ func servePublicAttachmentFile(c *web.Ctx, cardID, attID string, thumb bool) err
 	if relCheck, rerr := filepath.Rel(root, full); rerr != nil || strings.HasPrefix(relCheck, "..") {
 		return ops.NotFound("attachment")
 	}
-	data, err := os.ReadFile(full)
-	if err != nil {
-		if thumb {
-			// Fallback to original file if thumbnail was not generated, only for safe raster images.
-			if mime == "image/png" || mime == "image/jpeg" || mime == "image/gif" || mime == "image/webp" {
-				orig := filepath.Join(root, filepath.FromSlash(file))
-				if rc, e2 := filepath.Rel(root, orig); e2 == nil && !strings.HasPrefix(rc, "..") {
-					if b, e3 := os.ReadFile(orig); e3 == nil {
-						data, ct = b, mime
-						err = nil
-					}
+	f, err := os.Open(full)
+	if err != nil && thumb {
+		// Fallback to original file if thumbnail was not generated, only for safe raster images.
+		if mime == "image/png" || mime == "image/jpeg" || mime == "image/gif" || mime == "image/webp" {
+			orig := filepath.Join(root, filepath.FromSlash(file))
+			if rc, e2 := filepath.Rel(root, orig); e2 == nil && !strings.HasPrefix(rc, "..") {
+				if f2, e3 := os.Open(orig); e3 == nil {
+					f, ct, err = f2, mime, nil
 				}
 			}
 		}
-		if err != nil {
-			return ops.NotFound("attachment")
-		}
 	}
+	if err != nil {
+		return ops.NotFound("attachment")
+	}
+	defer f.Close()
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
@@ -456,6 +455,6 @@ func servePublicAttachmentFile(c *web.Ctx, cardID, attID string, thumb bool) err
 		}
 		h.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", safeName))
 	}
-	_, _ = c.W.Write(data)
+	_, _ = io.Copy(c.W, f)
 	return nil
 }

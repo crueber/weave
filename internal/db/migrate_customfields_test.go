@@ -16,7 +16,7 @@ func TestMigration0502BoardCustomFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &DB{sdb}
+	d := &DB{DB: sdb}
 	defer d.Close()
 	if _, err := d.Exec(`CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)

@@ -27,20 +27,29 @@ func retentionDays() int {
 
 func init() {
 	server.Hooks = append(server.Hooks, func(s *server.Server) error {
-		go func() {
+		s.Go(func(ctx context.Context) {
 			t := time.NewTicker(6 * time.Hour)
 			defer t.Stop()
 			for {
-				ctx := context.Background()
+				if ctx.Err() != nil {
+					return
+				}
 				if n, err := events.Purge(ctx, s.DB, time.Duration(retentionDays())*24*time.Hour); err != nil {
+					if ctx.Err() != nil {
+						return
+					}
 					log.Println("events: purge:", err)
 				} else if n > 0 {
 					log.Printf("events: dropped %d replay payloads older than %d days", n, retentionDays())
 				}
 				pruneWebhookDeliveries(ctx, s.DB)
-				<-t.C
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
 			}
-		}()
+		})
 		return nil
 	})
 }

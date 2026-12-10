@@ -27,6 +27,12 @@ func emit(e *ops.Env, typ, name, boardID string, data map[string]any) {
 	e.Hub.Publish(realtime.Event{Name: name, Room: "board:" + boardID, Data: data})
 }
 
+func emitRebalanced(e *ops.Env, boardID, listID string) {
+	if e != nil && e.Hub != nil {
+		e.Hub.Publish(realtime.Event{Name: "list.updated", Room: "board:" + boardID, Data: map[string]any{"id": listID, "rebalanced": true}})
+	}
+}
+
 // emitCard publishes a card-scoped event raised by a list operation (bulk moves,
 // clears). kind overrides the event-stream type (e.g. card.archived).
 func emitCard(e *ops.Env, typ, name, kind, boardID, cardID string, data map[string]any) {
@@ -41,6 +47,9 @@ func emitCardOn(e *ops.Env, typ, name, kind, boardID, cardID string, data map[st
 		data = map[string]any{}
 	}
 	data["id"] = cardID
+	if _, ok := data["cardId"]; !ok {
+		data["cardId"] = cardID
+	}
 	if ops.EmitHook != nil {
 		ops.Emit(e, ops.Event{Type: typ, Kind: kind, BoardID: boardID, CardID: cardID, Name: name, Data: data, Boards: boards})
 		return
@@ -99,34 +108,41 @@ func posOf(ctx context.Context, q querier, table, id string) (float64, bool) {
 // Reversed siblings (b < a) skip rebalancing (rebalancing preserves relative order); otherwise at most one
 // rebalance runs on attempt 0.
 func placeBetween(posOf func(id string) (float64, bool), end func() float64, rebalance func() error, afterID, beforeID string) (float64, error) {
+	pos, _, err := placeBetweenFlag(posOf, end, rebalance, afterID, beforeID)
+	return pos, err
+}
+
+func placeBetweenFlag(posOf func(id string) (float64, bool), end func() float64, rebalance func() error, afterID, beforeID string) (float64, bool, error) {
+	rebalanced := false
 	for attempt := 0; attempt < 2; attempt++ {
 		a, hasA := posOf(afterID)
 		b, hasB := posOf(beforeID)
 		switch {
 		case hasA && hasB:
 			if b-a >= 1 {
-				return (a + b) / 2, nil
+				return (a + b) / 2, rebalanced, nil
 			}
 			if b < a || afterID == beforeID {
-				return end(), nil
+				return end(), rebalanced, nil
 			}
 		case hasA:
-			return a + db.PositionGap, nil
+			return a + db.PositionGap, rebalanced, nil
 		case hasB:
 			if b >= 2 {
-				return b / 2, nil
+				return b / 2, rebalanced, nil
 			}
-			return b - db.PositionGap, nil
+			return b - db.PositionGap, rebalanced, nil
 		default:
-			return end(), nil
+			return end(), rebalanced, nil
 		}
 		if attempt == 0 {
 			if err := rebalance(); err != nil {
-				return 0, err
+				return 0, false, err
 			}
+			rebalanced = true
 		}
 	}
-	return end(), nil
+	return end(), rebalanced, nil
 }
 
 // PlaceBetween computes a position for a row dropped between afterID and beforeID

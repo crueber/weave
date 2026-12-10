@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -232,17 +233,23 @@ func TestDuplicateAndRecurrenceCopyCardExtras(t *testing.T) {
 		t.Fatalf("duplicate file attachment = %+v (orig=%s)", dupFile, attFile.ID)
 	}
 	stDup := call[*ops.Stream](t, e, "attachment.download", cardextras.AttachmentDownloadIn{ID: dupFile.ID, Name: dupFile.Name})
-	if !bytes.Equal(stDup.Data, imgBytes) {
+	dupBytes, _ := io.ReadAll(stDup.Reader)
+	stDup.Reader.Close()
+	if !bytes.Equal(dupBytes, imgBytes) {
 		t.Fatal("duplicated attachment file content mismatch")
 	}
 	// Delete duplicated attachment and verify original file & thumbnail are still intact!
 	call[cardextras.DeletedOut](t, e, "attachment.delete", cardextras.IDIn{ID: dupFile.ID})
 	stOrig := call[*ops.Stream](t, e, "attachment.download", cardextras.AttachmentDownloadIn{ID: attFile.ID, Name: attFile.Name})
-	if !bytes.Equal(stOrig.Data, imgBytes) {
+	origBytes, _ := io.ReadAll(stOrig.Reader)
+	stOrig.Reader.Close()
+	if !bytes.Equal(origBytes, imgBytes) {
 		t.Fatal("deleting duplicated attachment corrupted original file")
 	}
 	stThumb := call[*ops.Stream](t, e, "attachment.thumbnail", cardextras.ThumbnailIn{ID: attFile.ID})
-	if len(stThumb.Data) == 0 {
+	thumbBytes, _ := io.ReadAll(stThumb.Reader)
+	stThumb.Reader.Close()
+	if len(thumbBytes) == 0 {
 		t.Fatal("deleting duplicated attachment removed original thumbnail")
 	}
 

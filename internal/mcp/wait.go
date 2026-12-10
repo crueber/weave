@@ -99,8 +99,9 @@ func (c *caller) waitTool(ctx context.Context, args map[string]any) (res *sdk.Ca
 		timeout = int(min(n, waitMaxSeconds))
 	}
 	// Wake-ups first so nothing written after the cursor read is missed.
-	ticks, cancelTicks := c.s.d.Hub.SubscribeTicks()
-	defer cancelTicks()
+	tickSub := c.s.d.Hub.SubscribeBoardTicks(f.Boards...)
+	defer tickSub.Close()
+	ticks := tickSub.C()
 
 	last := int64(-1)
 	if raw, _ := args["since"].(string); strings.TrimSpace(raw) != "" {

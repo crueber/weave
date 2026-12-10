@@ -417,13 +417,24 @@ func ListBoards(ctx context.Context, d *db.DB, listIDs []string) map[string]stri
 	return out
 }
 
-// Purge drops stream payloads older than the retention window. The activity row and
-// its seq stay so ids are never reused.
+// Purge drops stream payloads older than the retention window in bounded batches.
+// The activity row and its seq stay so ids are never reused.
 func Purge(ctx context.Context, d *db.DB, keep time.Duration) (int64, error) {
 	cut := time.Now().UTC().Add(-keep).Format(time.RFC3339)
-	res, err := d.ExecContext(ctx, `UPDATE actions SET envelope=NULL WHERE envelope IS NOT NULL AND created_at < ?`, cut)
-	if err != nil {
-		return 0, err
+	const batchSize = 1000
+	var total int64
+	for ctx.Err() == nil {
+		res, err := d.ExecContext(ctx, `UPDATE actions SET envelope=NULL WHERE id IN (
+			SELECT id FROM actions WHERE envelope IS NOT NULL AND created_at < ? LIMIT ?
+		)`, cut, batchSize)
+		if err != nil {
+			return total, err
+		}
+		n, err := res.RowsAffected()
+		total += n
+		if err != nil || n < batchSize {
+			return total, err
+		}
 	}
-	return res.RowsAffected()
+	return total, ctx.Err()
 }

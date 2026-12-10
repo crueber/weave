@@ -3,6 +3,7 @@ package cardextras
 import (
 	"database/sql"
 	"errors"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -203,17 +204,38 @@ func cloneTasks(e *ops.Env, tx *sql.Tx, srcID, dstID string, dstBoards []string,
 	return nil
 }
 
+func copyFile(src, dst string) (int64, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	n, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return 0, copyErr
+	}
+	if closeErr != nil {
+		return 0, closeErr
+	}
+	return n, nil
+}
+
 func cloneAttachments(e *ops.Env, tx *sql.Tx, srcID, dstID string, srcCover sql.NullString, now string, createdDirs *[]string) error {
 	type attRow struct {
 		id, typ, name         string
 		creator, file, u, mim sql.NullString
 		size, w, h            sql.NullInt64
-		isImg                 int
+		isImg, hasThumb       int
 	}
 	atts, err := query(e.Ctx, tx, func(r *sql.Rows) (attRow, error) {
 		var x attRow
-		return x, r.Scan(&x.id, &x.creator, &x.typ, &x.name, &x.file, &x.u, &x.mim, &x.size, &x.isImg, &x.w, &x.h)
-	}, `SELECT id,creator_user_id,type,name,file,url,mime,size,is_image,width,height FROM attachments WHERE card_id=? ORDER BY created_at,id`, srcID)
+		return x, r.Scan(&x.id, &x.creator, &x.typ, &x.name, &x.file, &x.u, &x.mim, &x.size, &x.isImg, &x.w, &x.h, &x.hasThumb)
+	}, `SELECT id,creator_user_id,type,name,file,url,mime,size,is_image,width,height,has_thumb FROM attachments WHERE card_id=? ORDER BY created_at,id`, srcID)
 	if err != nil || len(atts) == 0 {
 		return err
 	}
@@ -223,38 +245,39 @@ func cloneAttachments(e *ops.Env, tx *sql.Tx, srcID, dstID string, srcCover sql.
 	for _, a := range atts {
 		nid := db.NewID()
 		var newFile any
+		hasThumb := a.hasThumb
 		if a.typ == "file" && a.file.Valid && a.file.String != "" {
 			if srcPath, ok := attachmentPath(e, a.file.String); ok {
-				data, rerr := os.ReadFile(srcPath)
-				if rerr == nil {
-					fname := safeName(path.Base(a.file.String))
-					rel := "attachments/" + nid + "/" + fname
-					dstDir := filepath.Join(dataDir(e), "files", "attachments", nid)
+				fname := safeName(path.Base(a.file.String))
+				rel := "attachments/" + nid + "/" + fname
+				dstDir := filepath.Join(dataDir(e), "files", "attachments", nid)
+				if _, serr := os.Stat(srcPath); serr == nil {
 					if err := os.MkdirAll(dstDir, 0o755); err != nil {
 						return err
 					}
 					*createdDirs = append(*createdDirs, dstDir)
-					if err := os.WriteFile(filepath.Join(dstDir, fname), data, 0o644); err != nil {
-						return err
+					n, cerr := copyFile(srcPath, filepath.Join(dstDir, fname))
+					if cerr != nil {
+						return cerr
 					}
-					copiedBytes += int64(len(data))
+					copiedBytes += n
 					thumbSrc := filepath.Join(filepath.Dir(srcPath), "thumb.jpg")
-					if tdata, terr := os.ReadFile(thumbSrc); terr == nil {
-						if err := os.WriteFile(filepath.Join(dstDir, "thumb.jpg"), tdata, 0o644); err != nil {
-							return err
-						}
-						copiedBytes += int64(len(tdata))
-					} else if !errors.Is(terr, os.ErrNotExist) {
+					if tn, terr := copyFile(thumbSrc, filepath.Join(dstDir, "thumb.jpg")); terr == nil {
+						copiedBytes += tn
+						hasThumb = 1
+					} else if errors.Is(terr, os.ErrNotExist) {
+						hasThumb = 0
+					} else {
 						return terr
 					}
 					newFile = rel
-				} else if !errors.Is(rerr, os.ErrNotExist) {
-					return rerr
+				} else if !errors.Is(serr, os.ErrNotExist) {
+					return serr
 				}
 			}
 		}
-		if _, err := tx.ExecContext(e.Ctx, `INSERT INTO attachments(id,card_id,creator_user_id,type,name,file,url,mime,size,is_image,width,height,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			nid, dstID, a.creator, a.typ, a.name, newFile, a.u, a.mim, a.size, a.isImg, a.w, a.h, now); err != nil {
+		if _, err := tx.ExecContext(e.Ctx, `INSERT INTO attachments(id,card_id,creator_user_id,type,name,file,url,mime,size,is_image,width,height,has_thumb,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			nid, dstID, a.creator, a.typ, a.name, newFile, a.u, a.mim, a.size, a.isImg, a.w, a.h, hasThumb, now); err != nil {
 			return err
 		}
 		if srcCover.Valid && srcCover.String == a.id {

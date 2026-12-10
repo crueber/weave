@@ -1028,9 +1028,11 @@ func cardDeleteBulk(e *ops.Env, in DeleteBulkIn) (out DeleteBulkOut, err error) 
 	}()
 	for start := 0; start < len(ids); start += archiveBulkChunk {
 		var emissions []deleteEmission
+		var afters []func()
 		var chunk DeleteBulkOut
 		err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 			emissions = nil
+			afters = nil
 			for _, id := range ids[start:min(start+archiveBulkChunk, len(ids))] {
 				candidate, err := archivePlacementOnBoard(e.Ctx, tx, id, in.BoardID, kinds)
 				if err != nil {
@@ -1040,13 +1042,16 @@ func cardDeleteBulk(e *ops.Env, in DeleteBulkIn) (out DeleteBulkOut, err error) 
 					chunk.Skipped++
 					continue
 				}
-				data, deleted, err := deleteCardTx(e, tx, id, in.BoardID, false)
+				data, deleted, after, err := deleteCardTx(e, tx, id, in.BoardID, false)
 				if err != nil {
 					return err
 				}
 				if !deleted {
 					chunk.Skipped++
 					continue
+				}
+				if after != nil {
+					afters = append(afters, after)
 				}
 				chunk.Deleted++
 				emissions = append(emissions, deleteEmission{CardID: id, Data: data})
@@ -1055,6 +1060,9 @@ func cardDeleteBulk(e *ops.Env, in DeleteBulkIn) (out DeleteBulkOut, err error) 
 		})
 		if err != nil {
 			return out, err
+		}
+		for _, a := range afters {
+			a()
 		}
 		out.Deleted += chunk.Deleted
 		out.Skipped += chunk.Skipped

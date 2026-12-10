@@ -63,6 +63,7 @@ func (f Filter) HasMember(id string) bool { return slices.Contains(f.Members, id
 // Tile is the compact card representation rendered on board views.
 type Tile struct {
 	ID, ListID, ListName, Name string
+	Position                   float64
 	HasDescription             bool
 	Labels                     []TileLabel
 	Members                    []TileMember
@@ -276,14 +277,14 @@ type pageOpts struct {
 // loadPage assembles a board's page data using the caller's permissions, reusing the lists, labels,
 // members and watch state already loaded into d by board.get / board.public.get.
 func loadPage(e *ops.Env, d BoardDetail, v url.Values, readOnly bool) (*PageData, error) {
-	publicPrivacy := readOnly || !authz.IsBoardMember(e, d.Board.ID)
-	return loadPageWith(e, d, v, pageOpts{readOnly: readOnly, publicPrivacy: publicPrivacy, stripDesc: readOnly})
+	return loadPageWith(e, d, v, pageOpts{readOnly: readOnly, stripDesc: readOnly})
 }
 
 func loadPageWith(e *ops.Env, d BoardDetail, v url.Values, opts pageOpts) (*PageData, error) {
 	readOnly := opts.readOnly
 	b := d.Board
 	caps := authz.Board(e, b.ID)
+	publicPrivacy := opts.publicPrivacy || readOnly || !caps.IsMember
 	if readOnly {
 		// The /public/{token} page is a read-only rendering whoever looks at it: it offers no writes, no settings,
 		// no watching and no Inbox, only "Connect an agent" for a signed-in viewer (agent.prompt needs View, which
@@ -326,7 +327,7 @@ func loadPageWith(e *ops.Env, d BoardDetail, v url.Values, opts pageOpts) (*Page
 	if !readOnly {
 		pd.LiveBoardID = b.ID
 		_ = e.DB.QueryRowContext(e.Ctx, `SELECT name FROM projects WHERE id=?`, b.ProjectID).Scan(&pd.ProjectName)
-		if !opts.publicPrivacy {
+		if !publicPrivacy {
 			pd.Members = d.Members
 		}
 		if pd.Saved, err = filtersOf(e, b.ID); err != nil {
@@ -362,13 +363,13 @@ func loadPageWith(e *ops.Env, d BoardDetail, v url.Values, opts pageOpts) (*Page
 	if readOnly {
 		tileLevel = authz.None
 	}
-	tiles, err := loadTiles(e, b, tileLevel, idx, lists)
+	tiles, err := loadTiles(e, b, tileLevel, idx, lists, pd.Filter.Q != "" && !opts.stripDesc && !opts.summaryOnly)
 	if err != nil {
 		return nil, err
 	}
 	// Apply public privacy redaction and summary/description stripping BEFORE filtering
 	// so ?q= and ?member= cannot oracle hidden descriptions or anonymous/aliased real identities.
-	if opts.publicPrivacy {
+	if publicPrivacy {
 		applyPublicPrivacy(e, tiles, cols, opts.stripDesc, opts.summaryOnly)
 	}
 	me := ""

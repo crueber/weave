@@ -4,6 +4,7 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -97,10 +99,78 @@ func (e *Env) unauthorized() *Error {
 	return Unauthorized()
 }
 
-// File is an uploaded file for multipart ops.
+// File is an uploaded file for multipart ops. Small uploads (<= multipartMemory)
+// live in Data; larger uploads spool to a temp file at Path until Cleanup().
 type File struct {
 	Name, ContentType string
 	Data              []byte
+	Path              string
+	Size              int64
+}
+
+// Len returns the upload size in bytes.
+func (f *File) Len() int64 {
+	if f == nil {
+		return 0
+	}
+	if f.Size > 0 {
+		return f.Size
+	}
+	return int64(len(f.Data))
+}
+
+// Open returns a stream reader for the uploaded file.
+func (f *File) Open() (io.ReadCloser, error) {
+	if f == nil {
+		return nil, os.ErrNotExist
+	}
+	if f.Path != "" {
+		return os.Open(f.Path)
+	}
+	return io.NopCloser(bytes.NewReader(f.Data)), nil
+}
+
+// Bytes returns the full upload content as a slice.
+func (f *File) Bytes() ([]byte, error) {
+	if f == nil {
+		return nil, nil
+	}
+	if f.Path != "" {
+		return os.ReadFile(f.Path)
+	}
+	return f.Data, nil
+}
+
+// Cleanup removes any spooled temp file backing f.
+func (f *File) Cleanup() {
+	if f != nil && f.Path != "" {
+		_ = os.Remove(f.Path)
+		f.Path = ""
+	}
+}
+
+// Cleanup removes any spooled temp files owned by *ops.File fields of in.
+func Cleanup(in any) {
+	if in == nil {
+		return
+	}
+	rv := reflect.ValueOf(in)
+	if rv.Kind() == reflect.Ptr {
+		if rv.IsNil() {
+			return
+		}
+		rv = rv.Elem()
+	}
+	if rv.Kind() != reflect.Struct {
+		return
+	}
+	ft := reflect.TypeOf((*File)(nil))
+	for i := 0; i < rv.NumField(); i++ {
+		fv := rv.Field(i)
+		if fv.Type() == ft && !fv.IsNil() {
+			fv.Interface().(*File).Cleanup()
+		}
+	}
 }
 
 // Op describes one operation. Input struct tags:
@@ -392,18 +462,67 @@ func (o *Op) Bind(r *http.Request) (any, error) {
 				if fh, ok := r.MultipartForm.File[jsonName(f)]; ok && len(fh) > 0 {
 					fl, err := fh[0].Open()
 					if err != nil {
+						Cleanup(in.Interface())
 						return nil, Invalid("cannot read upload")
 					}
 					limit := o.bodyLimit()
-					buf, err := io.ReadAll(io.LimitReader(fl, limit+1))
-					fl.Close()
+					headCap := min(int64(multipartMemory), limit)
+					head, err := io.ReadAll(io.LimitReader(fl, headCap+1))
 					if err != nil {
+						fl.Close()
+						Cleanup(in.Interface())
 						return nil, Invalid("cannot read upload")
 					}
-					if int64(len(buf)) > limit {
+					if int64(len(head)) > limit {
+						fl.Close()
+						Cleanup(in.Interface())
 						return nil, TooLarge("request body too large (limit " + fmt.Sprint(limit) + " bytes)")
 					}
-					fv.Set(reflect.ValueOf(&File{Name: fh[0].Filename, ContentType: fh[0].Header.Get("Content-Type"), Data: buf}))
+					if int64(len(head)) <= multipartMemory {
+						fl.Close()
+						fv.Set(reflect.ValueOf(&File{
+							Name:        fh[0].Filename,
+							ContentType: fh[0].Header.Get("Content-Type"),
+							Data:        head,
+							Size:        int64(len(head)),
+						}))
+						continue
+					}
+					tmp, err := os.CreateTemp("", "weave-upload-*")
+					if err != nil {
+						fl.Close()
+						Cleanup(in.Interface())
+						return nil, err
+					}
+					if _, err := tmp.Write(head); err != nil {
+						tmp.Close()
+						_ = os.Remove(tmp.Name())
+						fl.Close()
+						Cleanup(in.Interface())
+						return nil, err
+					}
+					n := int64(len(head))
+					rem := limit - n + 1
+					copied, err := io.Copy(tmp, io.LimitReader(fl, rem))
+					fl.Close()
+					closeErr := tmp.Close()
+					if err != nil || closeErr != nil {
+						_ = os.Remove(tmp.Name())
+						Cleanup(in.Interface())
+						return nil, Invalid("cannot read upload")
+					}
+					n += copied
+					if n > limit {
+						_ = os.Remove(tmp.Name())
+						Cleanup(in.Interface())
+						return nil, TooLarge("request body too large (limit " + fmt.Sprint(limit) + " bytes)")
+					}
+					fv.Set(reflect.ValueOf(&File{
+						Name:        fh[0].Filename,
+						ContentType: fh[0].Header.Get("Content-Type"),
+						Path:        tmp.Name(),
+						Size:        n,
+					}))
 				}
 			}
 			continue
@@ -411,6 +530,7 @@ func (o *Op) Bind(r *http.Request) (any, error) {
 			name := jsonName(f)
 			if j, ok := body[name]; ok {
 				if err := json.Unmarshal(j, fv.Addr().Interface()); err != nil {
+					Cleanup(in.Interface())
 					return nil, Invalid(fmt.Sprintf("field %s: %v", name, err))
 				}
 				continue
@@ -423,11 +543,16 @@ func (o *Op) Bind(r *http.Request) (any, error) {
 		}
 		if have {
 			if err := setScalar(fv, raw); err != nil {
+				Cleanup(in.Interface())
 				return nil, Invalid(fmt.Sprintf("field %s: %v", wireName(f), err))
 			}
 		}
 	}
-	return in.Interface(), o.validate(in.Elem())
+	if err := o.validate(in.Elem()); err != nil {
+		Cleanup(in.Interface())
+		return nil, err
+	}
+	return in.Interface(), nil
 }
 
 func wireName(f reflect.StructField) string {

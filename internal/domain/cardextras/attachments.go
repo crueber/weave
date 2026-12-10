@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/cards"
 	"github.com/crueber/weave/internal/imgguard"
 	"github.com/crueber/weave/internal/ops"
 )
@@ -80,12 +83,13 @@ type MediaIn struct {
 }
 
 const attSelect = `SELECT a.id,a.card_id,c.name,a.creator_user_id,u.name,COALESCE(u.is_agent,0),COALESCE(u.public_name_mode,'default'),COALESCE(u.public_display_name,''),a.type,a.name,a.url,a.mime,COALESCE(a.size,0),a.is_image,a.width,a.height,
-	COALESCE(c.cover_attachment_id=a.id,0),a.created_at,a.file
+	COALESCE(c.cover_attachment_id=a.id,0),a.created_at,a.file,a.has_thumb
 	FROM attachments a JOIN cards c ON c.id=a.card_id LEFT JOIN users u ON u.id=a.creator_user_id`
 
 type attScanRow struct {
-	item AttachmentItem
-	file sql.NullString
+	item     AttachmentItem
+	file     sql.NullString
+	hasThumb int
 }
 
 func attRowScanner(redactPublic bool) func(*sql.Rows) (attScanRow, error) {
@@ -96,7 +100,7 @@ func attRowScanner(redactPublic bool) func(*sql.Rows) (attScanRow, error) {
 		var w, h sql.NullInt64
 		var img, cover, isAgent int
 		var mode, alias string
-		err := r.Scan(&a.ID, &a.CardID, &a.CardName, &cr, &cn, &isAgent, &mode, &alias, &a.Type, &a.Name, &urlv, &mime, &a.Size, &img, &w, &h, &cover, &a.CreatedAt, &row.file)
+		err := r.Scan(&a.ID, &a.CardID, &a.CardName, &cr, &cn, &isAgent, &mode, &alias, &a.Type, &a.Name, &urlv, &mime, &a.Size, &img, &w, &h, &cover, &a.CreatedAt, &row.file, &row.hasThumb)
 		a.CreatorID, a.CreatorName = publicUserIdentity(redactPublic, cr, cn, isAgent, mode, alias)
 		a.URL, a.Mime = strp(urlv), strp(mime)
 		a.IsImage, a.IsCover = img != 0, cover != 0
@@ -128,8 +132,16 @@ func loadAttachments(e *ops.Env, redactPublic bool, q string, args ...any) ([]At
 	for i, r := range rows {
 		a := r.item
 		if a.Type == "file" && a.IsImage && r.file.Valid {
-			if _, err := os.Stat(filepath.Join(dir, "files", path.Dir(r.file.String), "thumb.jpg")); err == nil {
+			switch r.hasThumb {
+			case 1:
 				a.ThumbnailURL = "/attachments/" + a.ID + "/thumbnail"
+			case -1:
+				if _, err := os.Stat(filepath.Join(dir, "files", path.Dir(r.file.String), "thumb.jpg")); err == nil {
+					a.ThumbnailURL = "/attachments/" + a.ID + "/thumbnail"
+					_, _ = e.DB.ExecContext(e.Ctx, `UPDATE attachments SET has_thumb=1 WHERE id=?`, a.ID)
+				} else {
+					_, _ = e.DB.ExecContext(e.Ctx, `UPDATE attachments SET has_thumb=0 WHERE id=?`, a.ID)
+				}
 			}
 		}
 		out[i] = a
@@ -175,17 +187,25 @@ func addStorage(q querier, e *ops.Env, delta int64) error {
 	return err
 }
 
-// makeThumb decodes an image and returns a JPEG thumbnail (<=thumbMax px) plus original dimensions.
-func makeThumb(data []byte) (thumb []byte, w, h int, ok bool) {
-	cfg, _, err := imgguard.Config(data)
+// makeThumbFile decodes an image from disk and returns a JPEG thumbnail (<=thumbMax px) plus original dimensions.
+func makeThumbFile(filePath string) (thumb []byte, w, h int, ok bool) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, 0, 0, false
+	}
+	defer f.Close()
+	cfg, _, err := imgguard.ConfigReader(f)
 	if errors.Is(err, imgguard.ErrTooLarge) {
 		return nil, cfg.Width, cfg.Height, true // valid image, too big to thumbnail safely
 	}
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return nil, 0, 0, false
 	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, 0, false
+	}
 	w, h = cfg.Width, cfg.Height
-	img, _, err := imgguard.Decode(data)
+	img, _, err := imgguard.DecodeReader(f)
 	if err != nil {
 		return nil, w, h, true
 	}
@@ -232,6 +252,46 @@ func attachmentPath(e *ops.Env, rel string) (string, bool) {
 }
 
 func init() {
+	cards.BeforeCardsDelete = func(e *ops.Env, tx *sql.Tx, cardIDs []string) (func(), error) {
+		if len(cardIDs) == 0 {
+			return func() {}, nil
+		}
+		var files []string
+		for i := 0; i < len(cardIDs); i += 500 {
+			chunk := cardIDs[i:min(i+500, len(cardIDs))]
+			ph := "?" + strings.Repeat(",?", len(chunk)-1)
+			args := make([]any, len(chunk))
+			for j, id := range chunk {
+				args[j] = id
+			}
+			rows, err := tx.QueryContext(e.Ctx, `SELECT file FROM attachments WHERE card_id IN (`+ph+`) AND type='file' AND file IS NOT NULL AND file<>''`, args...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var f string
+				if rows.Scan(&f) == nil && f != "" {
+					files = append(files, f)
+				}
+			}
+			if err := rows.Close(); err != nil {
+				return nil, err
+			}
+		}
+		if len(files) == 0 {
+			return func() {}, nil
+		}
+		return func() {
+			var freed int64
+			for _, f := range files {
+				freed += removeAttachmentFiles(e, f)
+			}
+			if freed > 0 {
+				_ = addStorage(e.DB, e, -freed)
+			}
+		}, nil
+	}
+
 	ops.Register(ops.Op{Name: "attachment.list", Summary: "List a card's attachments", Method: "GET", Path: "/cards/{cardId}/attachments",
 		Auth: ops.AuthPublic, UI: "GET /ui/cards/{id}/attachments"}, func(e *ops.Env, in CardIDIn) ([]AttachmentItem, error) {
 		boardID, err := authz.RequireCard(e, in.CardID, authz.View)
@@ -266,37 +326,72 @@ func init() {
 				return AttachmentItem{}, err
 			}
 		} else {
-			if len(in.File.Data) > maxUpload {
+			fileSize := in.File.Len()
+			if fileSize > maxUpload {
 				return AttachmentItem{}, ops.Invalid("file too large")
 			}
-			if err := checkUserQuota(e, int64(len(in.File.Data))); err != nil {
+			if err := checkUserQuota(e, fileSize); err != nil {
 				return AttachmentItem{}, err
 			}
 			fname := safeName(in.File.Name)
 			if name == "" {
 				name = fname
 			}
-			mime := http.DetectContentType(in.File.Data)
+			rel := "attachments/" + id + "/" + fname
+			dir := filepath.Join(dataDir(e), "files", "attachments", id)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return AttachmentItem{}, err
+			}
+			rc, err := in.File.Open()
+			if err != nil {
+				_ = os.RemoveAll(dir)
+				return AttachmentItem{}, err
+			}
+			dstPath := filepath.Join(dir, fname)
+			outFile, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+			if err != nil {
+				rc.Close()
+				_ = os.RemoveAll(dir)
+				return AttachmentItem{}, err
+			}
+			head, rerr := io.ReadAll(io.LimitReader(rc, 512))
+			if rerr != nil {
+				outFile.Close()
+				rc.Close()
+				_ = os.RemoveAll(dir)
+				return AttachmentItem{}, rerr
+			}
+			if _, werr := outFile.Write(head); werr != nil {
+				outFile.Close()
+				rc.Close()
+				_ = os.RemoveAll(dir)
+				return AttachmentItem{}, werr
+			}
+			nRest, copyErr := io.Copy(outFile, rc)
+			rc.Close()
+			closeErr := outFile.Close()
+			if copyErr != nil || closeErr != nil {
+				_ = os.RemoveAll(dir)
+				if copyErr != nil {
+					return AttachmentItem{}, copyErr
+				}
+				return AttachmentItem{}, closeErr
+			}
+			actualSize := int64(len(head)) + nRest
+			mime := http.DetectContentType(head)
 			if in.File.ContentType != "" && in.File.ContentType != "application/octet-stream" && mime == "application/octet-stream" {
 				mime = in.File.ContentType
 			}
 			if i := strings.Index(mime, ";"); i > 0 {
 				mime = mime[:i]
 			}
-			thumb, w, h, isImg := makeThumb(in.File.Data)
-			rel := "attachments/" + id + "/" + fname
-			dir := filepath.Join(dataDir(e), "files", "attachments", id)
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return AttachmentItem{}, err
-			}
-			if err := os.WriteFile(filepath.Join(dir, fname), in.File.Data, 0o644); err != nil {
-				_ = os.RemoveAll(dir)
-				return AttachmentItem{}, err
-			}
-			stored := int64(len(in.File.Data))
+			thumb, w, h, isImg := makeThumbFile(dstPath)
+			stored := actualSize
+			hasThumb := 0
 			if thumb != nil {
 				if err := os.WriteFile(filepath.Join(dir, "thumb.jpg"), thumb, 0o644); err == nil {
 					stored += int64(len(thumb))
+					hasThumb = 1
 				}
 			}
 			var wv, hv any
@@ -304,8 +399,8 @@ func init() {
 				wv, hv = w, h
 			}
 			err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-				if _, err := tx.ExecContext(e.Ctx, `INSERT INTO attachments(id,card_id,creator_user_id,type,name,file,mime,size,is_image,width,height,created_at) VALUES(?,?,?,'file',?,?,?,?,?,?,?,?)`,
-					id, in.CardID, e.User.UserID, clip(name, 255), rel, mime, len(in.File.Data), b2i(isImg), wv, hv, db.Now()); err != nil {
+				if _, err := tx.ExecContext(e.Ctx, `INSERT INTO attachments(id,card_id,creator_user_id,type,name,file,mime,size,is_image,width,height,has_thumb,created_at) VALUES(?,?,?,'file',?,?,?,?,?,?,?,?,?)`,
+					id, in.CardID, e.User.UserID, clip(name, 255), rel, mime, actualSize, b2i(isImg), wv, hv, hasThumb, db.Now()); err != nil {
 					return err
 				}
 				if isImg { // first image becomes the cover when the card has none
@@ -419,7 +514,7 @@ func init() {
 		if !ok {
 			return nil, ops.NotFound("attachment")
 		}
-		data, err := os.ReadFile(p)
+		f, err := os.Open(p)
 		if err != nil {
 			return nil, ops.NotFound("attachment file")
 		}
@@ -427,10 +522,18 @@ func init() {
 			ct = "application/octet-stream"
 		}
 		n := name.String
+		variant := "orig"
 		if thumb {
 			n = "thumbnail.jpg"
+			variant = "thumb"
 		}
-		return &ops.Stream{Name: n, ContentType: ct, Data: data}, nil
+		return &ops.Stream{
+			Name:         n,
+			ContentType:  ct,
+			ETag:         fmt.Sprintf(`"att-%s-%s"`, id, variant),
+			CacheControl: "private, max-age=300",
+			Reader:       f,
+		}, nil
 	}
 
 	ops.Register(ops.Op{Name: "attachment.download", Summary: "Download an attachment file (authorized by board access)", Method: "GET", Path: "/attachments/{id}/download/{name}",

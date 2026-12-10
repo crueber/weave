@@ -77,6 +77,9 @@ func init() {
 
 	boards.RemoveFromBoards = removePlacementsTx
 	boards.BeforeBoardsDelete = beforeBoardsDelete
+	boards.BeforeCardsDelete = func(e *ops.Env, tx *sql.Tx, cardIDs []string) (func(), error) {
+		return beforeCardsDelete(e, tx, cardIDs)
+	}
 }
 
 // ---- the placement core (inside a write transaction; no authz)
@@ -244,7 +247,20 @@ func beforeBoardsDelete(e *ops.Env, tx *sql.Tx, boardIDs []string) (func(), erro
 		}
 		out = append(out, k)
 	}
+	doomed, err := strs(e, tx, `SELECT DISTINCT id FROM (
+		SELECT card_id AS id FROM card_placements WHERE board_id IN (`+ph+`)
+		UNION
+		SELECT id FROM cards WHERE board_id IN (`+ph+`)
+	)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	attAfter, err := beforeCardsDelete(e, tx, doomed)
+	if err != nil {
+		return nil, err
+	}
 	return func() {
+		attAfter()
 		for _, k := range out {
 			changed := []string{"placements"}
 			if k.rehomed {
@@ -290,15 +306,17 @@ func cardPlace(e *ops.Env, in PlaceIn) (Card, error) {
 		return Card{}, ops.Invalid("a card can only be placed in an active or closing column")
 	}
 	var landed boards.LandResult
+	var rebalanced bool
 	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 		landed = boards.LandResult{}
 		if placedOn(e.Ctx, tx, in.ID, dst) {
 			return ops.Conflict("the card is already on that board")
 		}
-		pos, err := positionFor(e.Ctx, tx, in.ListID, in.ID, in.AfterID, in.BeforeID, in.Position)
+		pos, reb, err := positionFor(e.Ctx, tx, in.ListID, in.ID, in.AfterID, in.BeforeID, in.Position)
 		if err != nil {
 			return err
 		}
+		rebalanced = reb
 		now := db.Now()
 		_, err = tx.ExecContext(e.Ctx, `INSERT INTO card_placements(card_id,board_id,list_id,position,list_changed_at,is_home,placed_by,placed_at) VALUES(?,?,?,?,?,0,?,?)`,
 			in.ID, dst, in.ListID, pos, now, e.User.UserID, now)
@@ -324,7 +342,11 @@ func cardPlace(e *ops.Env, in PlaceIn) (Card, error) {
 		return c, err
 	}
 	// a placement event: it concerns the new board (agents listening on its columns see an arrival)
-	emitScoped(e, "", events.TypePlace, events.StreamPlaced, dst, in.ID, map[string]any{"card": c, "listId": in.ListID}, []string{dst})
+	placeData := map[string]any{"card": c, "listId": in.ListID}
+	if rebalanced {
+		placeData["rebalanced"] = true
+	}
+	emitScoped(e, "", events.TypePlace, events.StreamPlaced, dst, in.ID, placeData, []string{dst})
 	boards.EmitClosedElsewhere(e, dst, landed)
 	boards.EmitAutoArchived(e, landed)
 	a, err := authz.CardAccessFor(e, in.ID, dst)

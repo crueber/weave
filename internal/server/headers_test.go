@@ -1,9 +1,15 @@
 package server_test
 
 import (
+	"compress/gzip"
+	"context"
+	"io"
+	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSecurityHeaders(t *testing.T) {
@@ -132,5 +138,146 @@ func TestSharePageKeepsGlobalPolicy(t *testing.T) {
 	_, h, _ := e.rawReqH("GET", "/share/nope", nil, nil)
 	if got := h.Get("Content-Security-Policy"); !strings.Contains(got, "script-src 'self'") {
 		t.Errorf("share page lost the global policy: %q", got)
+	}
+}
+
+func TestStaticETagAndGzip(t *testing.T) {
+	e := newEnv(t)
+	cl := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+
+	req, _ := http.NewRequest("GET", e.ts.URL+"/static/boards_board.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	res, err := cl.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gzBody, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+
+	if res.StatusCode != 200 {
+		t.Fatalf("GET /static/boards_board.js status = %d", res.StatusCode)
+	}
+	etag := res.Header.Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag header")
+	}
+	if cc := res.Header.Get("Cache-Control"); cc != "public, no-cache" {
+		t.Errorf("Cache-Control = %q, want public, no-cache", cc)
+	}
+	if ce := res.Header.Get("Content-Encoding"); ce != "gzip" {
+		t.Errorf("Content-Encoding = %q, want gzip", ce)
+	}
+	if v := res.Header.Get("Vary"); !strings.Contains(v, "Accept-Encoding") {
+		t.Errorf("Vary = %q, want Accept-Encoding", v)
+	}
+	zr, err := gzip.NewReader(strings.NewReader(string(gzBody)))
+	if err != nil {
+		t.Fatalf("gzip decode: %v", err)
+	}
+	plain, _ := io.ReadAll(zr)
+	zr.Close()
+	if !strings.Contains(string(plain), "board") {
+		t.Errorf("unexpected static JS body length %d", len(plain))
+	}
+
+	// Conditional 304
+	req304, _ := http.NewRequest("GET", e.ts.URL+"/static/boards_board.js", nil)
+	req304.Header.Set("If-None-Match", etag)
+	res304, err := cl.Do(req304)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b304, _ := io.ReadAll(res304.Body)
+	res304.Body.Close()
+	if res304.StatusCode != http.StatusNotModified || len(b304) != 0 {
+		t.Errorf("If-None-Match: status=%d len=%d, want 304 and empty body", res304.StatusCode, len(b304))
+	}
+}
+
+func TestDynamicGzipAndBypass(t *testing.T) {
+	e := newEnv(t)
+	cl := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+
+	// Dynamic JSON compresses cleanly when Accept-Encoding: gzip is sent.
+	req, _ := http.NewRequest("GET", e.ts.URL+"/api/v1/_ops", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("Authorization", "Bearer "+e.admin)
+	res, err := cl.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gzBody, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("/api/v1/_ops status=%d encoding=%q", res.StatusCode, res.Header.Get("Content-Encoding"))
+	}
+	if !strings.Contains(res.Header.Get("Vary"), "Accept-Encoding") {
+		t.Errorf("Vary = %q, want Accept-Encoding", res.Header.Get("Vary"))
+	}
+	zr, err := gzip.NewReader(strings.NewReader(string(gzBody)))
+	if err != nil {
+		t.Fatalf("gzip decode: %v", err)
+	}
+	raw, _ := io.ReadAll(zr)
+	zr.Close()
+	if !strings.Contains(string(raw), "board.get") {
+		t.Errorf("decoded JSON missing expected ops payload")
+	}
+
+	// Auth paths and Cache-Control: no-store paths must NOT be gzipped (BREACH protection).
+	for _, path := range []string{"/auth/login", "/events?since=0"} {
+		r, _ := http.NewRequest("GET", e.ts.URL+path, nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		if strings.HasPrefix(path, "/events") {
+			r.Header.Set("Authorization", "Bearer "+e.admin)
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			r = r.WithContext(ctx)
+			resp, derr := cl.Do(r)
+			if derr == nil {
+				if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+					t.Errorf("%s compressed as %q, must bypass gzip", path, ce)
+				}
+				resp.Body.Close()
+			}
+			cancel()
+			continue
+		}
+		resp, derr := cl.Do(r)
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		resp.Body.Close()
+		if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+			t.Errorf("%s compressed as %q, must bypass gzip", path, ce)
+		}
+	}
+
+	// Dynamic response with Cache-Control: no-store must bypass gzip.
+	bd := e.newBoard("PubGzip")
+	pubMeta := e.must(e.admin, "POST", "/projects/"+bd.proj+"/public", map[string]any{"isPublic": true, "publicLevel": "summary"})
+	tok := pubMeta["publicToken"].(string)
+
+	pr, _ := http.NewRequest("GET", e.ts.URL+"/public/projects/"+tok+"/boards/"+bd.id, nil)
+	pr.Header.Set("Accept-Encoding", "gzip")
+	pres, perr := cl.Do(pr)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	pres.Body.Close()
+	if ce := pres.Header.Get("Content-Encoding"); ce != "" {
+		t.Errorf("no-store public project page compressed as %q, must bypass gzip", ce)
+	}
+}
+
+func TestServerShutdown(t *testing.T) {
+	e := newEnv(t)
+	var exited atomic.Bool
+	e.srv.Go(func(ctx context.Context) {
+		<-ctx.Done()
+		exited.Store(true)
+	})
+	e.srv.Shutdown()
+	if !exited.Load() {
+		t.Fatal("Server.Shutdown did not cancel and wait for Go worker")
 	}
 }

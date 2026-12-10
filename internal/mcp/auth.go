@@ -185,6 +185,8 @@ func newLimiter(rate float64) *limiter {
 	return &limiter{rate: rate, burst: b, m: map[string]*bkt{}, now: time.Now}
 }
 
+const maxLimiterKeys = 100000
+
 // take reports whether the caller may proceed and, when not, how long to wait.
 func (l *limiter) take(key string) (bool, time.Duration) {
 	if l.rate <= 0 {
@@ -203,6 +205,12 @@ func (l *limiter) take(key string) (bool, time.Duration) {
 	}
 	b := l.m[key]
 	if b == nil {
+		if len(l.m) >= maxLimiterKeys {
+			for k := range l.m {
+				delete(l.m, k)
+				break
+			}
+		}
 		b = &bkt{tokens: l.burst, last: now}
 		l.m[key] = b
 	}

@@ -47,13 +47,18 @@ func init() {
 	})
 
 	server.Hooks = append(server.Hooks, func(s *server.Server) error {
-		go func() {
+		s.Go(func(ctx context.Context) {
 			t := time.NewTicker(time.Minute)
 			defer t.Stop()
-			for range t.C {
-				_, _ = RunRecurrence(context.Background(), s.DB, s.Hub, time.Now())
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					_, _ = RunRecurrence(ctx, s.DB, s.Hub, time.Now())
+				}
 			}
-		}()
+		})
 		return nil
 	})
 }
@@ -262,7 +267,7 @@ func spawnNextAt(e *ops.Env, cardID string, now time.Time) (string, error) {
 				nextStart = &s
 			}
 		}
-		pos, err := positionFor(ce.Ctx, tx, list, "", "", "", nil)
+		pos, _, err := positionFor(ce.Ctx, tx, list, "", "", "", nil)
 		if err != nil {
 			return err
 		}

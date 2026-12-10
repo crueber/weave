@@ -519,6 +519,9 @@ type usersData struct {
 	Roles           []string
 	Q               string
 	ShowDeactivated bool
+	Cursor          string
+	NextURL         string
+	ResetURL        string
 	Flash, Error    string
 	// Orphans counts, per user id, the projects that would have no active manager left if that person were
 	// deactivated or deleted (OwnershipImpact; counts only, never names).
@@ -532,16 +535,42 @@ var OwnershipImpact func(ctx context.Context, d *db.DB, userIDs []string) map[st
 // Orphaned is the template helper for the per-user warning.
 func (d usersData) Orphaned(userID string) int { return d.Orphans[userID] }
 
+func adminUsersURL(qStr string, showDeact bool, cursor string) string {
+	v := url.Values{}
+	if qStr != "" {
+		v.Set("q", qStr)
+	}
+	if showDeact {
+		v.Set("includeDeactivated", "true")
+	}
+	if cursor != "" {
+		v.Set("cursor", cursor)
+	}
+	if enc := v.Encode(); enc != "" {
+		return "/admin/users?" + enc
+	}
+	return "/admin/users"
+}
+
 func renderUsers(c *web.Ctx, flash, errm string) error {
 	q := c.R.URL.Query()
 	if c.R.Method != "GET" {
 		q = url.Values{}
 	}
-	l, err := ops.Typed[UserList](c.Env, "user.list", &ListIn{Q: q.Get("q"), IncludeDeactivated: q.Get("includeDeactivated") == "true"})
+	qStr := q.Get("q")
+	showDeact := q.Get("includeDeactivated") == "true"
+	cursor := q.Get("cursor")
+	l, err := ops.Typed[UserList](c.Env, "user.list", &ListIn{Q: qStr, IncludeDeactivated: showDeact, Limit: 100, Cursor: cursor})
 	if err != nil {
 		return err
 	}
-	d := usersData{Users: l.Items, Roles: Roles, Q: q.Get("q"), ShowDeactivated: q.Get("includeDeactivated") == "true", Flash: flash, Error: errm}
+	d := usersData{Users: l.Items, Roles: Roles, Q: qStr, ShowDeactivated: showDeact, Cursor: cursor, Flash: flash, Error: errm}
+	if cursor != "" {
+		d.ResetURL = adminUsersURL(qStr, showDeact, "")
+	}
+	if l.NextCursor != "" {
+		d.NextURL = adminUsersURL(qStr, showDeact, l.NextCursor)
+	}
 	if OwnershipImpact != nil {
 		ids := make([]string, 0, len(l.Items))
 		for _, u := range l.Items {

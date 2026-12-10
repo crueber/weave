@@ -847,13 +847,16 @@ func dropCard(c *web.Ctx) error {
 	if err != nil || l.BoardID != boardID {
 		return ops.NotFound("list")
 	}
-	pos, err := PlaceCardBetween(c.R.Context(), c.Env.DB, listID, cardID, after, before)
+	pos, rebalanced, err := PlaceCardBetweenFlag(c.R.Context(), c.Env.DB, listID, cardID, after, before)
 	if err != nil {
 		return err
 	}
 	if draft { // dragged out of the Inbox onto a column: publish it there
 		if err := draftDrop(c, cardID, listID, pos); err != nil {
 			return err
+		}
+		if rebalanced {
+			emitRebalanced(c.Env, boardID, listID)
 		}
 		return refresh(c)
 	}
@@ -862,6 +865,9 @@ func dropCard(c *web.Ctx) error {
 		"afterId": {after}, "beforeId": {before}, "index": {c.R.FormValue("index")}}
 	if _, err := CallByForm(c.Env, "card.move", form); err != nil {
 		return err
+	}
+	if rebalanced {
+		emitRebalanced(c.Env, boardID, listID)
 	}
 	return refresh(c)
 }
@@ -893,5 +899,6 @@ func CallByForm(e *ops.Env, name string, form url.Values) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer ops.Cleanup(in)
 	return ops.Call(e, name, in)
 }

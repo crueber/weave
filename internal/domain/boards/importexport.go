@@ -185,8 +185,12 @@ func importBoard(e *ops.Env, in ImportIn) (Board, error) {
 	}
 	var data []byte
 	switch {
-	case in.File != nil && len(in.File.Data) > 0:
-		data = in.File.Data
+	case in.File != nil && in.File.Len() > 0:
+		var err error
+		data, err = in.File.Bytes()
+		if err != nil {
+			return Board{}, err
+		}
 	case in.Data != "":
 		data = []byte(in.Data)
 	default:

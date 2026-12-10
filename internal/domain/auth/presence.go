@@ -45,10 +45,16 @@ func init() {
 			var prev string
 			var seen *string
 			_ = e.DB.QueryRowContext(e.Ctx, `SELECT presence,last_seen_at FROM users WHERE id=?`, e.User.UserID).Scan(&prev, &seen)
+			eff := effectivePresence(prev, seen)
+			if prev == in.State && eff == in.State && seen != nil {
+				if t, err := time.Parse(time.RFC3339, *seen); err == nil && time.Since(t) < 60*time.Second {
+					return OKOut{true}, nil
+				}
+			}
 			if _, err := e.DB.ExecContext(e.Ctx, `UPDATE users SET presence=?,last_seen_at=? WHERE id=?`, in.State, db.Now(), e.User.UserID); err != nil {
 				return OKOut{}, err
 			}
-			if effectivePresence(prev, seen) != in.State && e.Hub != nil && e.Hub.HasAnySubscribers() {
+			if eff != in.State && e.Hub != nil && e.Hub.HasAnySubscribers() {
 				data := map[string]any{"userId": e.User.UserID, "state": in.State}
 				for _, viewerID := range presenceViewerIDs(e, e.User.UserID) {
 					room := "user:" + viewerID

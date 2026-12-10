@@ -20,6 +20,7 @@ func countRows(t *testing.T, e *ops.Env, table string) int {
 // still succeeds. Mirrors the update-op rule (see TestWebhookUpdateRejectsModifiedMaskedURL).
 func TestCreateRejectsMaskedURL(t *testing.T) {
 	w := seed(t)
+	t.Cleanup(notify.Wait)
 	services, hooks, actions := countRows(t, w.admin, "notification_services"), countRows(t, w.admin, "webhooks"), countRows(t, w.admin, "actions")
 
 	for _, sc := range []struct{ name, board string }{{"personal", ""}, {"board", "b1"}} {

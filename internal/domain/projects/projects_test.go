@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -175,7 +176,9 @@ func TestBackgroundImages(t *testing.T) {
 		t.Fatalf("apply failed: %+v", pp)
 	}
 	th := call[*ops.Stream](t, e, "project.background.file", projects.BackgroundFileIn{ID: p.ID, ImageID: img.ID, Variant: "thumbnail"})
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(th.Data))
+	thData, _ := io.ReadAll(th.Reader)
+	th.Reader.Close()
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(thData))
 	if err != nil || cfg.Width != 480 || cfg.Height != 240 {
 		t.Fatalf("thumbnail %v %v", cfg, err)
 	}

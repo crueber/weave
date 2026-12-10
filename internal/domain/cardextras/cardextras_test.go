@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -231,19 +232,23 @@ func TestAttachments(t *testing.T) {
 
 	// download: authorized users get the bytes, outsiders do not exist.
 	st := call[*ops.Stream](t, testutil.As(e, viewer), "attachment.download", cardextras.AttachmentDownloadIn{ID: doc.ID, Name: "notes.txt"})
-	if string(st.Data) != "hello world" || st.Name != "notes.txt" {
-		t.Fatalf("download: %+v", st)
+	stData, _ := io.ReadAll(st.Reader)
+	st.Reader.Close()
+	if string(stData) != "hello world" || st.Name != "notes.txt" {
+		t.Fatalf("download: %+v (%q)", st, stData)
 	}
 	wantErr(t, testutil.As(e, outsider), "attachment.download", cardextras.AttachmentDownloadIn{ID: doc.ID, Name: "x"}, "not_found")
 	wantErr(t, testutil.As(e, nil), "attachment.download", cardextras.AttachmentDownloadIn{ID: doc.ID, Name: "x"}, "not_found")
 	th := call[*ops.Stream](t, e, "attachment.thumbnail", cardextras.ThumbnailIn{ID: img.ID})
+	th.Reader.Close()
 	if th.ContentType != "image/jpeg" {
 		t.Fatal("thumb type")
 	}
 	wantErr(t, e, "attachment.thumbnail", cardextras.ThumbnailIn{ID: doc.ID}, "not_found")
 	// public board: anonymous may download.
 	_, _ = e.DB.Exec(`UPDATE boards SET is_public=1 WHERE id='b1'`)
-	call[*ops.Stream](t, testutil.As(e, nil), "attachment.download", cardextras.AttachmentDownloadIn{ID: doc.ID, Name: "x"})
+	pubSt := call[*ops.Stream](t, testutil.As(e, nil), "attachment.download", cardextras.AttachmentDownloadIn{ID: doc.ID, Name: "x"})
+	pubSt.Reader.Close()
 	_, _ = e.DB.Exec(`UPDATE boards SET is_public=0 WHERE id='b1'`)
 
 	// media filters

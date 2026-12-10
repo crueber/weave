@@ -26,28 +26,49 @@ import (
 // ev.Data["originId"] the origin row's id on a fan-out copy, ev.Data["actionAt"] the shared timestamp.
 var ActionWriter func(*ops.Env, ops.Event) bool = defaultActionWriter
 
+const (
+	bgWorkers   = 32
+	bgQueueSize = 4096
+)
+
 var (
-	wg    sync.WaitGroup
-	bgSem = make(chan struct{}, 64)
+	wg      sync.WaitGroup
+	bgOnce  sync.Once
+	bgQueue chan func()
 )
 
 // Wait blocks until all background deliveries (webhooks, notification services,
 // e-mail) started so far have finished. Used by tests and graceful shutdown.
 func Wait() { wg.Wait() }
 
-func bg(fn func()) {
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		bgSem <- struct{}{}
-		defer func() { <-bgSem }()
-		defer func() {
-			if r := recover(); r != nil {
-				log.Println("notify: background panic:", r)
+func startBGPool() {
+	bgQueue = make(chan func(), bgQueueSize)
+	for i := 0; i < bgWorkers; i++ {
+		go func() {
+			for fn := range bgQueue {
+				func() {
+					defer wg.Done()
+					defer func() {
+						if r := recover(); r != nil {
+							log.Println("notify: background panic:", r)
+						}
+					}()
+					fn()
+				}()
 			}
 		}()
-		fn()
-	}()
+	}
+}
+
+func bg(fn func()) {
+	bgOnce.Do(startBGPool)
+	wg.Add(1)
+	select {
+	case bgQueue <- fn:
+	default:
+		wg.Done()
+		log.Println("notify: background queue full, dropping task")
+	}
 }
 
 func init() { ops.EmitHook = Record }
@@ -85,7 +106,7 @@ func defaultActionWriter(e *ops.Env, ev ops.Event) bool {
 			VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM actions WHERE seq IS NOT NULL),?,?,?,?,?,?)`,
 			id, ev.BoardID, card, user, ev.Type, string(b), env.At, env.Type, nz(env.ListID), nz(env.FromListID), nz(env.ToListID), env.Marshal(), nz(str(ev.Data, "originId")))
 		if err == nil {
-			e.Hub.Tick()
+			e.Hub.TickBoard(ev.BoardID)
 			return true
 		}
 		if !db.IsUnique(err) {
@@ -809,7 +830,12 @@ func createNotifications(e *ops.Env, ev ops.Event) {
 	for _, n := range created {
 		n := n
 		if e.Hub != nil {
-			e.Hub.Publish(realtime.Event{Name: "notification", Room: "user:" + n.UserID, Data: map[string]any{"action": "create", "item": n}})
+			room := "user:" + n.UserID
+			data := map[string]any{"action": "create", "item": n}
+			if e.Hub.HasSubscribers(room) {
+				data["unread"] = unreadCountFor(e.Ctx, e.DB, n.UserID)
+			}
+			e.Hub.Publish(realtime.Event{Name: "notification", Room: room, Data: data})
 		}
 		d, ctx := e.DB, context.Background()
 		bg(func() { deliverToUser(ctx, d, n) })

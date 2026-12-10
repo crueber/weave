@@ -370,19 +370,30 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 	rows, err := e.DB.QueryContext(e.Ctx, `SELECT l.id,b.id,b.name,COALESCE(l.name,l.type),l.type,COALESCE(l.color,'') FROM lists l JOIN boards b ON b.id=l.board_id
 		WHERE b.project_id=? AND l.type IN ('active','closed') AND b.is_template=0 ORDER BY (b.id=?) DESC, b.position, l.position`, o.ProjectID, boardID)
 	if err == nil {
-		seen := map[string]bool{}
+		var raw []ListOpt
+		seenCand := map[string]bool{}
+		var candIDs []string
 		for rows.Next() {
 			var l ListOpt
-			_ = rows.Scan(&l.ID, &l.BoardID, &l.BoardName, &l.Name, &l.Type, &l.Color)
-			if _, ok := seen[l.BoardID]; !ok {
-				_, placed := a.Boards[l.BoardID]
-				seen[l.BoardID] = (l.BoardID == boardID || !placed) && authz.BoardLevel(e, l.BoardID) >= authz.Edit
-			}
-			if seen[l.BoardID] {
-				o.Lists = append(o.Lists, l)
+			if rows.Scan(&l.ID, &l.BoardID, &l.BoardName, &l.Name, &l.Type, &l.Color) == nil {
+				raw = append(raw, l)
+				if _, seen := seenCand[l.BoardID]; !seen {
+					_, placed := a.Boards[l.BoardID]
+					cand := l.BoardID == boardID || !placed
+					seenCand[l.BoardID] = cand
+					if cand {
+						candIDs = append(candIDs, l.BoardID)
+					}
+				}
 			}
 		}
 		rows.Close()
+		levels := authz.BoardLevels(e, candIDs)
+		for _, l := range raw {
+			if seenCand[l.BoardID] && levels[l.BoardID] >= authz.Edit {
+				o.Lists = append(o.Lists, l)
+			}
+		}
 	}
 	o, err = optionsPeople(e, o, boardID)
 	if err == nil && !isMember {

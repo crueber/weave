@@ -179,7 +179,8 @@ func registerBoardOps() {
 		UI: ui("GET", "/projects/{projectId}/boards")}, boardList)
 	ops.Register(ops.Op{Name: "board.get", Summary: "Get a board with lists, labels, label groups and members", Method: "GET", Path: "/boards/{id}",
 		UI: "GET /boards/{id}"}, func(e *ops.Env, in BoardGetIn) (BoardDetail, error) {
-		lvl := authz.BoardLevel(e, in.ID)
+		caps := authz.Board(e, in.ID)
+		lvl := caps.Level
 		if lvl < authz.View {
 			return BoardDetail{}, ops.NotFound("board")
 		}
@@ -190,7 +191,7 @@ func registerBoardOps() {
 		if lvl < authz.Manage {
 			b.PublicToken = ""
 		}
-		d, err := loadDetail(e, b, lvl, authz.IsBoardMember(e, b.ID))
+		d, err := loadDetail(e, b, lvl, caps.IsMember)
 		if err != nil {
 			return d, err
 		}

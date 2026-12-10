@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"net/mail"
 	"os"
@@ -155,6 +156,35 @@ func scanUser(r rowScanner) (*User, error) {
 	return u, nil
 }
 
+func scanDirectoryUser(r rowScanner) (*User, error) {
+	u := &User{}
+	var lastSeen *string
+	if err := r.Scan(&u.ID, &u.Username, &u.Name, &u.Role, &u.avatarFile, &u.Presence, &lastSeen, &u.IsDeactivated, &u.IsAgent); err != nil {
+		return nil, err
+	}
+	u.Presence = effectivePresence(u.Presence, lastSeen)
+	if u.avatarFile != "" {
+		u.AvatarURL = "/avatars/" + u.ID + "?v=" + sha(u.avatarFile)[:8]
+	}
+	return u, nil
+}
+
+func encodeUserCursor(name, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(strings.ToLower(name) + "\x00" + id))
+}
+
+func decodeUserCursor(cursor string) (string, string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return "", "", ops.Invalid("invalid cursor")
+	}
+	i := strings.IndexByte(string(raw), 0)
+	if i < 0 {
+		return "", "", ops.Invalid("invalid cursor")
+	}
+	return string(raw[:i]), string(raw[i+1:]), nil
+}
+
 func loadUser(e *ops.Env, id string) (*User, error) {
 	u, err := scanUser(e.DB.QueryRowContext(e.Ctx, `SELECT `+userCols+` FROM users WHERE id=? AND deleted_at IS NULL`, id))
 	if err == sql.ErrNoRows {
@@ -254,11 +284,14 @@ type IDIn struct {
 	ID string `path:"id" desc:"user id, or \"me\""`
 }
 type UserList struct {
-	Items []*User `json:"items"`
+	Items      []*User `json:"items"`
+	NextCursor string  `json:"nextCursor,omitempty"`
 }
 type ListIn struct {
 	Q                  string `query:"q" desc:"filter by name, username or (admin) email"`
 	IncludeDeactivated bool   `query:"includeDeactivated" desc:"admin only: include deactivated accounts"`
+	Limit              int    `query:"limit" desc:"maximum items to return (default 1000, max 1000)"`
+	Cursor             string `query:"cursor" desc:"pagination cursor from previous nextCursor"`
 }
 type UpdateIn struct {
 	ID                string  `path:"id" desc:"user id, or \"me\""`
@@ -320,19 +353,28 @@ func b2i(b bool) int {
 func init() {
 	ops.Register(ops.Op{Name: "user.list", Summary: "List users (admins see everything, others a directory of active users; guests and workers only see accounts that share a board with them)", Method: "GET", Path: "/users", UI: "GET /admin/users"},
 		func(e *ops.Env, in ListIn) (UserList, error) {
-			q := `SELECT ` + userCols + ` FROM users WHERE deleted_at IS NULL`
+			limit := in.Limit
+			if limit <= 0 || limit > 1000 {
+				limit = 1000
+			}
+			cols := `id,username,name,role,COALESCE(avatar,''),presence,last_seen_at,is_deactivated,is_agent`
+			admin := isAdmin(e)
+			if admin {
+				cols = userCols
+			}
+			q := `SELECT ` + cols + ` FROM users WHERE deleted_at IS NULL`
 			var args []any
 			if directoryRestricted(e) { // guests/workers only see accounts they share a board with
 				sub, subArgs := visibleUsersSQL(e)
 				q += ` AND id IN (` + sub + `)`
 				args = append(args, subArgs...)
 			}
-			if !(isAdmin(e) && in.IncludeDeactivated) {
+			if !(admin && in.IncludeDeactivated) {
 				q += ` AND is_deactivated=0`
 			}
 			if in.Q != "" {
 				like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(in.Q) + "%"
-				if isAdmin(e) {
+				if admin {
 					q += ` AND (name LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\' OR email LIKE ? ESCAPE '\')`
 					args = append(args, like, like, like)
 				} else {
@@ -340,20 +382,53 @@ func init() {
 					args = append(args, like, like)
 				}
 			}
-			rows, err := e.DB.QueryContext(e.Ctx, q+` ORDER BY name COLLATE NOCASE LIMIT 1000`, args...)
+			if in.Cursor != "" {
+				cName, cID, err := decodeUserCursor(in.Cursor)
+				if err != nil {
+					return UserList{}, err
+				}
+				q += ` AND (LOWER(name) > ? OR (LOWER(name) = ? AND id > ?))`
+				args = append(args, cName, cName, cID)
+			}
+			args = append(args, limit+1)
+			rows, err := e.DB.QueryContext(e.Ctx, q+` ORDER BY LOWER(name), id LIMIT ?`, args...)
 			if err != nil {
 				return UserList{}, err
 			}
-			defer rows.Close()
 			out := UserList{Items: []*User{}}
 			for rows.Next() {
-				u, err := scanUser(rows)
+				var u *User
+				if admin {
+					u, err = scanUser(rows)
+				} else {
+					u, err = scanDirectoryUser(rows)
+				}
 				if err != nil {
+					rows.Close()
 					return out, err
 				}
-				out.Items = append(out.Items, redact(e, u))
+				out.Items = append(out.Items, u)
 			}
-			return out, rows.Err()
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return out, err
+			}
+			rows.Close()
+			if len(out.Items) > limit {
+				last := out.Items[limit-1]
+				out.NextCursor = encodeUserCursor(last.Name, last.ID)
+				out.Items = out.Items[:limit]
+			}
+			if !admin && e.User != nil {
+				for i, u := range out.Items {
+					if u.ID == e.User.UserID {
+						if full, err := loadUser(e, u.ID); err == nil {
+							out.Items[i] = full
+						}
+					}
+				}
+			}
+			return out, nil
 		})
 
 	ops.Register(ops.Op{Name: "user.get", Summary: "Get one user", Method: "GET", Path: "/users/{id}", UI: "GET /admin/users"},
@@ -534,7 +609,11 @@ func init() {
 			if in.File == nil {
 				return nil, ops.Invalid("file is required")
 			}
-			png, err := normalizeAvatar(in.File.Data)
+			avatarBytes, err := in.File.Bytes()
+			if err != nil {
+				return nil, err
+			}
+			png, err := normalizeAvatar(avatarBytes)
 			if err != nil {
 				return nil, ops.Invalid(err.Error())
 			}

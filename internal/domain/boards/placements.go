@@ -19,7 +19,13 @@ import (
 // empty): the positions are the placements in that column, the dropped card itself excluded, and a collapsed gap
 // rebalances the column's placements. Siblings are looked up in listID only.
 func PlaceCardBetween(ctx context.Context, q querier, listID, cardID, afterID, beforeID string) (float64, error) {
-	return placeBetween(
+	pos, _, err := PlaceCardBetweenFlag(ctx, q, listID, cardID, afterID, beforeID)
+	return pos, err
+}
+
+// PlaceCardBetweenFlag is PlaceCardBetween and also reports whether the column was rebalanced.
+func PlaceCardBetweenFlag(ctx context.Context, q querier, listID, cardID, afterID, beforeID string) (float64, bool, error) {
+	return placeBetweenFlag(
 		func(id string) (float64, bool) {
 			if id == "" {
 				return 0, false

@@ -137,10 +137,37 @@ type bgDims struct {
 	w, h int
 }
 
+const maxBgDimsCache = 4096
+
 // bgDimsCache caches decoded (width, height) by absolute file path so rendering board settings
 // does not re-open and DecodeConfig every background image on disk. Uploaded files are immutable
 // (each upload gets a fresh db.NewID()) and entries are evicted on delete.
-var bgDimsCache sync.Map // fullPath (string) -> bgDims
+var (
+	bgDimsMu    sync.RWMutex
+	bgDimsCache = map[string]bgDims{}
+)
+
+func getBgDims(path string) (bgDims, bool) {
+	bgDimsMu.RLock()
+	d, ok := bgDimsCache[path]
+	bgDimsMu.RUnlock()
+	return d, ok
+}
+
+func setBgDims(path string, d bgDims) {
+	bgDimsMu.Lock()
+	if len(bgDimsCache) >= maxBgDimsCache {
+		bgDimsCache = map[string]bgDims{}
+	}
+	bgDimsCache[path] = d
+	bgDimsMu.Unlock()
+}
+
+func delBgDims(path string) {
+	bgDimsMu.Lock()
+	delete(bgDimsCache, path)
+	bgDimsMu.Unlock()
+}
 
 func boardBgDims(e *ops.Env, file string) (int, int) {
 	d, err := filesDir(e)
@@ -148,8 +175,7 @@ func boardBgDims(e *ops.Env, file string) (int, int) {
 		return 0, 0
 	}
 	fullPath := filepath.Join(d, file)
-	if v, ok := bgDimsCache.Load(fullPath); ok {
-		dims := v.(bgDims)
+	if dims, ok := getBgDims(fullPath); ok {
 		return dims.w, dims.h
 	}
 	f, err := os.Open(fullPath)
@@ -161,7 +187,7 @@ func boardBgDims(e *ops.Env, file string) (int, int) {
 	if err != nil {
 		return 0, 0
 	}
-	bgDimsCache.Store(fullPath, bgDims{w: cfg.Width, h: cfg.Height})
+	setBgDims(fullPath, bgDims{w: cfg.Width, h: cfg.Height})
 	return cfg.Width, cfg.Height
 }
 
@@ -198,7 +224,7 @@ func removeBoardBackgroundFiles(files []string) {
 	dirs := map[string]bool{}
 	for _, f := range files {
 		_ = os.Remove(f)
-		bgDimsCache.Delete(f)
+		delBgDims(f)
 		dirs[filepath.Dir(f)] = true
 	}
 	for d := range dirs {
@@ -334,13 +360,17 @@ func registerBoardBackgroundOps() {
 		if err := authz.RequireBoard(e, in.ID, authz.Edit); err != nil {
 			return BackgroundImage{}, err
 		}
-		if in.File == nil || len(in.File.Data) == 0 {
+		if in.File == nil || in.File.Len() == 0 {
 			return BackgroundImage{}, ops.Invalid("file is required")
 		}
-		if len(in.File.Data) > maxBoardBackgroundBytes {
+		if in.File.Len() > maxBoardBackgroundBytes {
 			return BackgroundImage{}, ops.Invalid("image too large (max 20MB)")
 		}
-		img, format, err := imgguard.Decode(in.File.Data)
+		data, err := in.File.Bytes()
+		if err != nil {
+			return BackgroundImage{}, err
+		}
+		img, format, err := imgguard.Decode(data)
 		if errors.Is(err, imgguard.ErrTooLarge) {
 			return BackgroundImage{}, ops.Invalid(err.Error())
 		}
@@ -365,7 +395,7 @@ func registerBoardBackgroundOps() {
 		if err != nil {
 			return BackgroundImage{}, err
 		}
-		if err := os.WriteFile(filepath.Join(root, rel), in.File.Data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, rel), data, 0o644); err != nil {
 			return BackgroundImage{}, err
 		}
 		if err := os.WriteFile(filepath.Join(root, thumbOf(rel)), thumb, 0o644); err != nil {
@@ -374,14 +404,14 @@ func registerBoardBackgroundOps() {
 		}
 		now := db.Now()
 		if _, err := e.DB.ExecContext(e.Ctx, `INSERT INTO board_background_images(id,board_id,file,size,created_at) VALUES(?,?,?,?,?)`,
-			id, in.ID, rel, len(in.File.Data), now); err != nil {
+			id, in.ID, rel, len(data), now); err != nil {
 			_ = os.Remove(filepath.Join(root, rel))
 			_ = os.Remove(filepath.Join(root, thumbOf(rel)))
 			return BackgroundImage{}, err
 		}
 		b := img.Bounds()
-		bgDimsCache.Store(filepath.Join(root, rel), bgDims{w: b.Dx(), h: b.Dy()})
-		out := BackgroundImage{ID: id, BoardID: in.ID, Size: int64(len(in.File.Data)), Width: b.Dx(), Height: b.Dy(), CreatedAt: now}
+		setBgDims(filepath.Join(root, rel), bgDims{w: b.Dx(), h: b.Dy()})
+		out := BackgroundImage{ID: id, BoardID: in.ID, Size: int64(len(data)), Width: b.Dx(), Height: b.Dy(), CreatedAt: now}
 		emit(e, "backgroundImageCreate", "backgroundImage.created", in.ID, map[string]any{"id": id, "boardId": in.ID})
 		if in.Apply {
 			ii := id
@@ -423,7 +453,7 @@ func registerBoardBackgroundOps() {
 		if root, err := filesDir(e); err == nil {
 			full := filepath.Join(root, file)
 			_ = os.Remove(full)
-			bgDimsCache.Delete(full)
+			delBgDims(full)
 			_ = os.Remove(filepath.Join(root, thumbOf(file)))
 			_ = os.Remove(filepath.Dir(full))
 		}

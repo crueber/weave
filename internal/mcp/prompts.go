@@ -12,7 +12,7 @@ import (
 	"github.com/crueber/weave/internal/ops"
 )
 
-func (c *caller) addPrompts(srv *sdk.Server) {
+func (s *Server) addPrompts(srv *sdk.Server) {
 	arg := func(name, desc string, req bool) *sdk.PromptArgument {
 		return &sdk.PromptArgument{Name: name, Description: desc, Required: req}
 	}
@@ -20,6 +20,10 @@ func (c *caller) addPrompts(srv *sdk.Server) {
 	add := func(name, title, desc string, args []*sdk.PromptArgument) {
 		srv.AddPrompt(&sdk.Prompt{Name: name, Title: title, Description: desc, Arguments: args},
 			func(ctx context.Context, req *sdk.GetPromptRequest) (res *sdk.GetPromptResult, err error) {
+				c, cerr := s.callerFromCtx(ctx)
+				if cerr != nil {
+					return nil, cerr
+				}
 				defer func() { c.a.audit("prompts/get", name, outcomeOf(err)) }()
 				return c.prompt(ctx, name, req.Params.Arguments)
 			})

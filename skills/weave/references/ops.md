@@ -2799,6 +2799,8 @@ List users (admins see everything, others a directory of active users; guests an
 |---|---|---|---|---|
 | `--q` | query | string |  | filter by name, username or (admin) email |
 | `--includeDeactivated` | query | bool |  | admin only: include deactivated accounts |
+| `--limit` | query | number |  | maximum items to return (default 1000, max 1000) |
+| `--cursor` | query | string |  | pagination cursor from previous nextCursor |
 
 ### `weave user preferences.update`
 

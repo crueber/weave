@@ -824,23 +824,6 @@ func dispatchWebhooks(e *ops.Env, ev ops.Event, evs []ops.Event, home string) {
 	if !eventSet[typ] {
 		return
 	}
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT `+whCols+` FROM webhooks`)
-	if err != nil {
-		return
-	}
-	var all []WebhookOut
-	for rows.Next() {
-		w, _ := scanWebhook(rows)
-		all = append(all, w)
-	}
-	rows.Close()
-	if len(all) == 0 {
-		return
-	}
-	actorID := ""
-	if e.User != nil {
-		actorID = e.User.UserID
-	}
 	if len(evs) == 0 {
 		evs = []ops.Event{ev}
 	}
@@ -863,6 +846,14 @@ func dispatchWebhooks(e *ops.Env, ev ops.Event, evs []ops.Event, home string) {
 			}
 			r.Close()
 		}
+	}
+	all, err := queryScopedWebhooks(e, typ, boards, projectOf)
+	if err != nil || len(all) == 0 {
+		return
+	}
+	actorID := ""
+	if e.User != nil {
+		actorID = e.User.UserID
 	}
 	// pick: the home board's copy when it matches, else the first matching copy (-1: none)
 	pick := func(match func(b string) bool) int {
@@ -924,52 +915,43 @@ func dispatchNotificationWebhooks(e *ops.Env, created []NotificationOut) {
 	if e.User != nil {
 		actorID = e.User.UserID
 	}
-	// notificationCreate is never sent to board-scoped webhooks (not in BoardWebhookEvents).
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT `+whCols+` FROM webhooks WHERE board_id IS NULL`)
-	if err != nil {
-		return
-	}
-	var hooks []WebhookOut
-	needProject := false
-	for rows.Next() {
-		w, _ := scanWebhook(rows)
-		if !webhookMatchesEvent(w, "notificationCreate", actorID) {
-			continue
-		}
-		if w.ProjectID != "" {
-			needProject = true
-		}
-		hooks = append(hooks, w)
-	}
-	rows.Close()
-	if len(hooks) == 0 {
-		return
-	}
 	projectOf := map[string]string{}
-	if needProject {
-		var args []any
-		seen := map[string]bool{}
-		for _, n := range created {
-			if n.BoardID != "" && !seen[n.BoardID] {
-				seen[n.BoardID] = true
-				args = append(args, n.BoardID)
-			}
+	var bargs []any
+	seenB := map[string]bool{}
+	for _, n := range created {
+		if n.BoardID != "" && !seenB[n.BoardID] {
+			seenB[n.BoardID] = true
+			bargs = append(bargs, n.BoardID)
 		}
-		if len(args) > 0 {
-			if r, err := e.DB.QueryContext(e.Ctx, `SELECT id,project_id FROM boards WHERE id IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...); err == nil {
-				for r.Next() {
-					var b, p string
-					if r.Scan(&b, &p) == nil {
-						projectOf[b] = p
-					}
+	}
+	if len(bargs) > 0 {
+		if r, err := e.DB.QueryContext(e.Ctx, `SELECT id,project_id FROM boards WHERE id IN (?`+strings.Repeat(",?", len(bargs)-1)+`)`, bargs...); err == nil {
+			for r.Next() {
+				var b, p string
+				if r.Scan(&b, &p) == nil {
+					projectOf[b] = p
 				}
-				r.Close()
 			}
+			r.Close()
 		}
+	}
+	// notificationCreate is never sent to board-scoped webhooks (not in BoardWebhookEvents).
+	hooks, err := queryScopedWebhooks(e, "notificationCreate", nil, projectOf)
+	if err != nil || len(hooks) == 0 {
+		return
+	}
+	var matched []WebhookOut
+	for _, w := range hooks {
+		if webhookMatchesEvent(w, "notificationCreate", actorID) {
+			matched = append(matched, w)
+		}
+	}
+	if len(matched) == 0 {
+		return
 	}
 	for _, n := range created {
 		var payload string
-		for _, w := range hooks {
+		for _, w := range matched {
 			if w.ProjectID != "" && projectOf[n.BoardID] != w.ProjectID {
 				continue
 			}
@@ -984,6 +966,55 @@ func dispatchNotificationWebhooks(e *ops.Env, created []NotificationOut) {
 			startDelivery(e.DB, id, true, 0)
 		}
 	}
+}
+
+func queryScopedWebhooks(e *ops.Env, typ string, boards []string, projectOf map[string]string) ([]WebhookOut, error) {
+	var args []any
+	var projPh []string
+	seenP := map[string]bool{}
+	for _, p := range projectOf {
+		if p != "" && !seenP[p] {
+			seenP[p] = true
+			projPh = append(projPh, p)
+		}
+	}
+	projClause := `project_id IS NULL`
+	if len(projPh) > 0 {
+		projClause = `(project_id IS NULL OR project_id IN (?` + strings.Repeat(",?", len(projPh)-1) + `))`
+	}
+	var bPh []string
+	if boardEventSet[typ] {
+		seenB := map[string]bool{}
+		for _, b := range boards {
+			if b != "" && !seenB[b] {
+				seenB[b] = true
+				bPh = append(bPh, b)
+			}
+		}
+	}
+	var q string
+	if len(bPh) > 0 {
+		q = `SELECT ` + whCols + ` FROM webhooks WHERE (board_id IN (?` + strings.Repeat(",?", len(bPh)-1) + `) OR (board_id IS NULL AND ` + projClause + `))`
+		for _, b := range bPh {
+			args = append(args, b)
+		}
+	} else {
+		q = `SELECT ` + whCols + ` FROM webhooks WHERE board_id IS NULL AND ` + projClause
+	}
+	for _, p := range projPh {
+		args = append(args, p)
+	}
+	rows, err := e.DB.QueryContext(e.Ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WebhookOut
+	for rows.Next() {
+		w, _ := scanWebhook(rows)
+		out = append(out, w)
+	}
+	return out, nil
 }
 
 func insertDelivery(ctx context.Context, d *db.DB, webhookID, event, payload string) (string, error) {
@@ -1612,8 +1643,20 @@ func loadDelivery(ctx context.Context, d *db.DB, id string, withPayload bool) (D
 }
 
 func pruneWebhookDeliveries(ctx context.Context, d *db.DB) {
-	if _, err := d.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE created_at < ?`, time.Now().UTC().AddDate(0, 0, -30).Format(time.RFC3339)); err != nil {
-		log.Println("notify: prune webhook deliveries:", err)
+	cut := time.Now().UTC().AddDate(0, 0, -30).Format(time.RFC3339)
+	const batchSize = 1000
+	for ctx.Err() == nil {
+		res, err := d.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE id IN (
+			SELECT id FROM webhook_deliveries WHERE created_at < ? LIMIT ?
+		)`, cut, batchSize)
+		if err != nil {
+			log.Println("notify: prune webhook deliveries:", err)
+			return
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n < batchSize {
+			return
+		}
 	}
 }
 

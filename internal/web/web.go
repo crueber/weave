@@ -210,6 +210,7 @@ func (c *Ctx) Do(op string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer ops.Cleanup(in)
 	return o.Handler(c.Env, in)
 }
 

@@ -67,6 +67,7 @@ type Instance struct {
 	idpAddr  string
 	httpSrv  *http.Server
 	idpSrv   *http.Server
+	srv      *server.Server
 	db       *db.DB
 	cancel   context.CancelFunc
 	lockPath string
@@ -180,11 +181,16 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		idpLn       net.Listener
 		httpSrv     *http.Server
 		idpSrv      *http.Server
+		srv         *server.Server
 		d           *db.DB
+		stopStreams context.CancelFunc
 		needCleanup = true
 	)
 	defer func() {
 		if needCleanup {
+			if stopStreams != nil {
+				stopStreams()
+			}
 			if httpSrv != nil {
 				_ = httpSrv.Close()
 			} else if ln != nil {
@@ -194,6 +200,11 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 				_ = idpSrv.Close()
 			} else if idpLn != nil {
 				_ = idpLn.Close()
+			}
+			if srv != nil {
+				srv.Shutdown()
+				notify.ShutdownWebhooks()
+				notify.Wait()
 			}
 			if d != nil {
 				_ = d.Close()
@@ -281,26 +292,31 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 			State:          desktopupdate.FileState{Path: desktopupdate.DefaultStatePath(dataDir)},
 		})
 	}
-	s := &server.Server{
+	base, stop := context.WithCancel(context.Background())
+	stopStreams = stop
+	srv = &server.Server{
 		Cfg: cfg,
 		DB:  d,
 		Hub: realtime.New(),
 		Svc: svc,
 	}
+	srv.SetBaseContext(base)
 	for _, hook := range server.Hooks {
-		if err := hook(s); err != nil {
+		if err := hook(srv); err != nil {
+			stop()
 			return nil, err
 		}
 	}
-	h, err := s.Handler()
+	h, err := srv.Handler()
 	if err != nil {
+		stop()
 		return nil, err
 	}
 
 	if err := writeFileAtomic(urlPath, []byte(baseURL+"\n"), 0o600); err != nil {
+		stop()
 		return nil, fmt.Errorf("desktop: write %s: %w", urlPath, err)
 	}
-	base, stopStreams := context.WithCancel(context.Background())
 	httpSrv = &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           h,
@@ -321,8 +337,9 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 		idpAddr:      idpAddr,
 		httpSrv:      httpSrv,
 		idpSrv:       idpSrv,
+		srv:          srv,
 		db:           d,
-		cancel:       stopStreams,
+		cancel:       stop,
 		lockPath:     lockPath,
 		urlPath:      urlPath,
 		shutdownDone: make(chan struct{}),
@@ -330,7 +347,7 @@ func Start(ctx context.Context, opts Options) (*Instance, error) {
 }
 
 // Shutdown gracefully stops SSE streams, the HTTP server, the embedded OIDC
-// issuer, webhook workers, and the SQLite database, and removes runtime lock files.
+// issuer, server workers, webhook workers, and the SQLite database, and removes runtime lock files.
 func (i *Instance) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -351,7 +368,11 @@ func (i *Instance) Shutdown(ctx context.Context) error {
 				errs = append(errs, err)
 			}
 		}
+		if i.srv != nil {
+			i.srv.Shutdown()
+		}
 		notify.ShutdownWebhooks()
+		notify.Wait()
 		if i.db != nil {
 			if err := i.db.Close(); err != nil {
 				errs = append(errs, err)

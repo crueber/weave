@@ -69,13 +69,18 @@ func init() {
 	events.SnapshotsOn = snapshotsOn
 
 	server.Hooks = append(server.Hooks, func(s *server.Server) error {
-		go func() {
+		s.Go(func(ctx context.Context) {
 			t := time.NewTicker(20 * time.Second)
 			defer t.Stop()
-			for range t.C {
-				_, _ = SweepClaims(context.Background(), s.DB, s.Hub, time.Now())
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					_, _ = SweepClaims(ctx, s.DB, s.Hub, time.Now())
+				}
 			}
-		}()
+		})
 		return nil
 	})
 }

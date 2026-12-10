@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -622,14 +623,14 @@ func registerUI() {
 		if err != nil {
 			return err
 		}
-		return writeStream(c.W, out.(*ops.Stream))
+		return writeStream(c.W, c.R, out.(*ops.Stream))
 	})
 	web.RoutePublic("GET /attachments/{id}/thumbnail", func(c *web.Ctx) error {
 		out, err := c.Do("attachment.thumbnail")
 		if err != nil {
 			return err
 		}
-		return writeStream(c.W, out.(*ops.Stream))
+		return writeStream(c.W, c.R, out.(*ops.Stream))
 	})
 
 	// Board media view.
@@ -658,7 +659,10 @@ func registerUI() {
 }
 
 // writeStream sends a file inline only for safe raster/video/audio types; everything else downloads.
-func writeStream(w http.ResponseWriter, st *ops.Stream) error {
+func writeStream(w http.ResponseWriter, r *http.Request, st *ops.Stream) error {
+	if st.Reader != nil {
+		defer st.Reader.Close()
+	}
 	disp := "attachment"
 	ct := strings.ToLower(strings.TrimSpace(st.ContentType))
 	if (strings.HasPrefix(ct, "image/") && !strings.Contains(ct, "svg")) || strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/") || ct == "application/pdf" {
@@ -669,13 +673,43 @@ func writeStream(w http.ResponseWriter, st *ops.Stream) error {
 			ct = "application/octet-stream"
 		}
 	}
-	w.Header().Set("Content-Type", ct)
+	cc := st.CacheControl
+	if cc == "" {
+		cc = "private, max-age=300"
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Cache-Control", cc)
+	if st.ETag != "" {
+		w.Header().Set("ETag", st.ETag)
+		if r != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && attETagMatches(r.Header.Get("If-None-Match"), st.ETag) {
+			w.WriteHeader(http.StatusNotModified)
+			return nil
+		}
+	}
+	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disp, urlEscape(st.Name)))
+	if st.Reader != nil {
+		_, err := io.Copy(w, st.Reader)
+		return err
+	}
 	_, err := w.Write(st.Data)
 	return err
+}
+
+func attETagMatches(inm, etag string) bool {
+	if inm == "" || etag == "" {
+		return false
+	}
+	norm := func(s string) string { return strings.TrimPrefix(strings.TrimSpace(s), "W/") }
+	want := norm(etag)
+	for _, part := range strings.Split(inm, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || norm(p) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func urlEscape(s string) string {

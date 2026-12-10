@@ -49,7 +49,7 @@
   </div>{{end}}
 </section>{{end}}
 
-{{define "boards_tile"}}{{$t := .T}}{{$p := .P}}{{$fl := boardsTileFillLabel $t $p}}<article class="boards-tile{{if $t.Closed}} is-closed{{end}}" id="tile-{{$t.ID}}" data-id="{{$t.ID}}"{{if $t.AlsoOn}} data-also="{{$t.AlsoOn}}"{{end}} role="listitem"{{boardsTileFill $t $p}}{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>
+{{define "boards_tile"}}{{$t := .T}}{{$p := .P}}{{$fl := boardsTileFillLabel $t $p}}<article class="boards-tile{{if $t.Closed}} is-closed{{end}}" id="tile-{{$t.ID}}" data-id="{{$t.ID}}" data-list="{{$t.ListID}}" data-pos="{{printf "%.17g" $t.Position}}"{{if $t.AlsoOn}} data-also="{{$t.AlsoOn}}"{{end}}{{if and $t.Blocked (not $p.ReadOnly)}} data-blocked="1"{{end}}{{if $t.Labels}} data-labels="{{range $i, $l := $t.Labels}}{{if $i}} {{end}}{{$l.ID}}{{end}}"{{end}} role="listitem"{{boardsTileFill $t $p}}{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>
   {{if $t.CoverID}}<div class="boards-tile-cover"><img src="{{if $p.CoverURLPrefix}}{{$p.CoverURLPrefix}}/{{$t.ID}}/cover{{else}}/attachments/{{$t.CoverID}}/thumbnail{{end}}" alt="" loading="lazy" draggable="false"></div>{{end}}
   {{if $fl}}{{/* fill mode: the first coloured label drives the card fill; other named labels get neutral text chips */}}
   {{$rest := boardsChipLabels $t $p}}{{if $rest}}<div class="boards-tile-labels boards-lchips">{{range $rest}}<span class="boards-lchip"{{boardsLabelPatAttr .Pattern}} title="{{.Name}}">{{if boardsValidLabelIcon .Icon}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{.Name}}</span>{{end}}</div>{{end}}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
@@ -128,22 +129,44 @@ func ListBackgrounds(e *ops.Env, projectID string) ([]BackgroundImage, error) {
 	if err := authz.RequireProject(e, projectID, authz.View); err != nil {
 		return nil, err
 	}
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id,project_id,COALESCE(size,0),created_at,file FROM background_images WHERE project_id=? ORDER BY created_at,id`, projectID)
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id,project_id,COALESCE(size,0),width,height,created_at,file FROM background_images WHERE project_id=? ORDER BY created_at,id`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []BackgroundImage{}
+	type fixDim struct {
+		id, file string
+	}
+	var missing []fixDim
 	for rows.Next() {
 		var b BackgroundImage
 		var file string
-		if err := rows.Scan(&b.ID, &b.ProjectID, &b.Size, &b.CreatedAt, &file); err != nil {
+		if err := rows.Scan(&b.ID, &b.ProjectID, &b.Size, &b.Width, &b.Height, &b.CreatedAt, &file); err != nil {
 			return nil, err
 		}
-		b.Width, b.Height = dims(e, file)
+		if b.Width <= 0 || b.Height <= 0 {
+			missing = append(missing, fixDim{id: b.ID, file: file})
+		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for _, m := range missing {
+		w, h := dims(e, m.file)
+		if w > 0 && h > 0 {
+			for i := range out {
+				if out[i].ID == m.id {
+					out[i].Width, out[i].Height = w, h
+					break
+				}
+			}
+			_, _ = e.DB.ExecContext(e.Ctx, `UPDATE background_images SET width=?,height=? WHERE id=?`, w, h, m.id)
+		}
+	}
+	return out, nil
 }
 
 func init() {
@@ -157,13 +180,17 @@ func init() {
 		if err := authz.RequireProject(e, in.ID, authz.Manage); err != nil {
 			return BackgroundImage{}, err
 		}
-		if in.File == nil || len(in.File.Data) == 0 {
+		if in.File == nil || in.File.Len() == 0 {
 			return BackgroundImage{}, ops.Invalid("file is required")
 		}
-		if len(in.File.Data) > maxBackgroundBytes {
+		if in.File.Len() > maxBackgroundBytes {
 			return BackgroundImage{}, ops.Invalid("image too large (max 20MB)")
 		}
-		img, format, err := imgguard.Decode(in.File.Data)
+		data, err := in.File.Bytes()
+		if err != nil {
+			return BackgroundImage{}, err
+		}
+		img, format, err := imgguard.Decode(data)
 		if errors.Is(err, imgguard.ErrTooLarge) {
 			return BackgroundImage{}, ops.Invalid(err.Error())
 		}
@@ -188,22 +215,22 @@ func init() {
 		if err != nil {
 			return BackgroundImage{}, err
 		}
-		if err := os.WriteFile(filepath.Join(root, rel), in.File.Data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, rel), data, 0o644); err != nil {
 			return BackgroundImage{}, err
 		}
 		if err := os.WriteFile(filepath.Join(root, thumbOf(rel)), thumb, 0o644); err != nil {
 			_ = os.Remove(filepath.Join(root, rel))
 			return BackgroundImage{}, err
 		}
+		b := img.Bounds()
 		now := db.Now()
-		if _, err := e.DB.ExecContext(e.Ctx, `INSERT INTO background_images(id,project_id,file,size,created_at) VALUES(?,?,?,?,?)`,
-			id, in.ID, rel, len(in.File.Data), now); err != nil {
+		if _, err := e.DB.ExecContext(e.Ctx, `INSERT INTO background_images(id,project_id,file,size,width,height,created_at) VALUES(?,?,?,?,?,?,?)`,
+			id, in.ID, rel, len(data), b.Dx(), b.Dy(), now); err != nil {
 			_ = os.Remove(filepath.Join(root, rel))
 			_ = os.Remove(filepath.Join(root, thumbOf(rel)))
 			return BackgroundImage{}, err
 		}
-		b := img.Bounds()
-		out := BackgroundImage{ID: id, ProjectID: in.ID, Size: int64(len(in.File.Data)), Width: b.Dx(), Height: b.Dy(), CreatedAt: now}
+		out := BackgroundImage{ID: id, ProjectID: in.ID, Size: int64(len(data)), Width: b.Dx(), Height: b.Dy(), CreatedAt: now}
 		publish(e, "backgroundImage.created", in.ID, out)
 		if in.Apply {
 			t, ii := "image", id
@@ -278,11 +305,17 @@ func init() {
 			default:
 				return nil, ops.Invalid("variant must be original or thumbnail")
 			}
-			data, err := os.ReadFile(filepath.Join(root, name))
+			f, err := os.Open(filepath.Join(root, name))
 			if err != nil {
 				return nil, ops.NotFound("background image file")
 			}
-			return &ops.Stream{Name: in.ImageID + filepath.Ext(name), ContentType: ct, Data: data}, nil
+			return &ops.Stream{
+				Name:         in.ImageID + filepath.Ext(name),
+				ContentType:  ct,
+				ETag:         fmt.Sprintf(`"pbg-%s-%s"`, in.ImageID, in.Variant),
+				CacheControl: "private, max-age=86400, immutable",
+				Reader:       f,
+			}, nil
 		})
 }
 

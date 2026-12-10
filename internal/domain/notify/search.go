@@ -77,8 +77,33 @@ func Search(e *ops.Env, in SearchIn) (SearchOut, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	q := `SELECT kind,ref_id,board_id,title,snippet(search_idx,4,char(2),char(3),'…',14) FROM search_idx WHERE search_idx MATCH ?`
-	args := []any{fq}
+	var q string
+	var args []any
+	if in.BoardID == "" {
+		if e.User != nil {
+			uid := e.User.UserID
+			q = `WITH vis_boards(id) AS (
+				SELECT id FROM boards WHERE is_public=1
+				UNION
+				SELECT b.id FROM boards b JOIN project_managers pm ON pm.project_id=b.project_id WHERE pm.user_id=?
+				UNION
+				SELECT bm.board_id FROM board_memberships bm WHERE bm.user_id=?
+				UNION
+				SELECT bm.board_id FROM board_memberships bm JOIN user_group_members ugm ON ugm.group_id=bm.group_id WHERE ugm.user_id=?
+			), vis_projects(id) AS (
+				SELECT project_id FROM project_managers WHERE user_id=?
+				UNION
+				SELECT b.project_id FROM boards b JOIN board_memberships bm ON bm.board_id=b.id WHERE bm.user_id=?
+				UNION
+				SELECT b.project_id FROM boards b JOIN board_memberships bm ON bm.board_id=b.id JOIN user_group_members ugm ON ugm.group_id=bm.group_id WHERE ugm.user_id=?
+			) `
+			args = append(args, uid, uid, uid, uid, uid, uid)
+		} else {
+			q = `WITH vis_boards(id) AS (SELECT id FROM boards WHERE is_public=1) `
+		}
+	}
+	q += `SELECT kind,ref_id,board_id,title,snippet(search_idx,4,char(2),char(3),'…',14) FROM search_idx WHERE search_idx MATCH ?`
+	args = append(args, fq)
 	if in.Kind != "" {
 		q += ` AND kind=?`
 		args = append(args, in.Kind)
@@ -89,9 +114,18 @@ func Search(e *ops.Env, in SearchIn) (SearchOut, error) {
 		q += ` AND (board_id=? OR (kind='card' AND EXISTS(SELECT 1 FROM card_placements p WHERE p.card_id=search_idx.ref_id AND p.board_id=?))
 			OR (kind='comment' AND EXISTS(SELECT 1 FROM comments m JOIN card_placements p ON p.card_id=m.card_id WHERE m.id=search_idx.ref_id AND p.board_id=?)))`
 		args = append(args, in.BoardID, in.BoardID, in.BoardID)
+	} else {
+		// Restrict to accessible items before ORDER BY rank LIMIT so inaccessible rows cannot crowd out accessible hits.
+		projCond := ``
+		if e.User != nil {
+			projCond = ` OR (kind='project' AND ref_id IN (SELECT id FROM vis_projects))`
+		}
+		q += ` AND ((kind='board' AND ref_id IN (SELECT id FROM vis_boards))` + projCond + `
+			OR (kind='card' AND EXISTS(SELECT 1 FROM card_placements cp WHERE cp.card_id=search_idx.ref_id AND cp.board_id IN (SELECT id FROM vis_boards)))
+			OR (kind='comment' AND EXISTS(SELECT 1 FROM comments cm JOIN card_placements cp ON cp.card_id=cm.card_id WHERE cm.id=search_idx.ref_id AND cp.board_id IN (SELECT id FROM vis_boards))))`
 	}
 	q += ` ORDER BY rank LIMIT ?`
-	args = append(args, limit*8)
+	args = append(args, limit*4)
 	rows, err := e.DB.QueryContext(e.Ctx, q, args...)
 	if err != nil {
 		return out, err

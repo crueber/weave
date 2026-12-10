@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crueber/weave/internal/authz"
@@ -67,12 +68,35 @@ func dataDir(e *ops.Env) string {
 	return ""
 }
 
+const (
+	storageCacheTTL     = 30 * time.Second
+	maxStorageCacheDirs = 64
+)
+
+type storageCacheEntry struct {
+	out StorageOut
+	at  time.Time
+}
+
+var (
+	storageCacheMu sync.Mutex
+	storageCache   = map[string]storageCacheEntry{}
+)
+
 func storage(e *ops.Env) StorageOut {
 	var s StorageOut
 	dir := dataDir(e)
 	if dir == "" {
 		return s
 	}
+	now := time.Now()
+	storageCacheMu.Lock()
+	if ent, ok := storageCache[dir]; ok && now.Sub(ent.at) < storageCacheTTL {
+		storageCacheMu.Unlock()
+		return ent.out
+	}
+	storageCacheMu.Unlock()
+
 	filesDir := filepath.Join(dir, "files")
 	filesPrefix := filesDir + string(os.PathSeparator)
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -95,6 +119,13 @@ func storage(e *ops.Env) StorageOut {
 		return nil
 	})
 	s.DBBytes = s.TotalBytes - s.FilesBytes
+
+	storageCacheMu.Lock()
+	if len(storageCache) >= maxStorageCacheDirs {
+		storageCache = map[string]storageCacheEntry{}
+	}
+	storageCache[dir] = storageCacheEntry{out: s, at: time.Now()}
+	storageCacheMu.Unlock()
 	return s
 }
 

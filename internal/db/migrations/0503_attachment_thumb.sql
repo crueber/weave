@@ -1,0 +1,1 @@
+ALTER TABLE attachments ADD COLUMN has_thumb INTEGER NOT NULL DEFAULT -1;

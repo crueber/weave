@@ -93,6 +93,15 @@ func unreadCount(e *ops.Env) int {
 	return c
 }
 
+func unreadCountFor(ctx context.Context, d *db.DB, userID string) int {
+	var p ops.Principal
+	if err := d.QueryRowContext(ctx, `SELECT id,role,name,is_agent FROM users WHERE id=? AND deleted_at IS NULL AND is_deactivated=0`, userID).
+		Scan(&p.UserID, &p.Role, &p.Name, &p.IsAgent); err != nil {
+		return 0
+	}
+	return unreadCount(&ops.Env{Ctx: ctx, DB: d, User: &p})
+}
+
 // notificationVisible: the notification belongs to the caller and, when it is about a board, the caller can still
 // view that board (the same rule as notification.list).
 func notificationVisible(e *ops.Env, id string) bool {
@@ -105,7 +114,12 @@ func notificationVisible(e *ops.Env, id string) bool {
 
 func pushUpdate(e *ops.Env, action string, data any) {
 	if e.Hub != nil {
-		e.Hub.Publish(realtime.Event{Name: "notification", Room: "user:" + e.User.UserID, Data: map[string]any{"action": action, "item": data}})
+		room := "user:" + e.User.UserID
+		payload := map[string]any{"action": action, "item": data}
+		if e.Hub.HasSubscribers(room) {
+			payload["unread"] = unreadCount(e)
+		}
+		e.Hub.Publish(realtime.Event{Name: "notification", Room: room, Data: payload})
 	}
 }
 

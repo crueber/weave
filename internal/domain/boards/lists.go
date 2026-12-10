@@ -579,8 +579,10 @@ func registerListOps() {
 		// taken off this one (card.unplace's rules: a home here moves to its oldest other placement), never deleted.
 		var gone, unplaced []string
 		rehomed := map[string]string{}
+		var afterDelete func()
 		err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 			gone, unplaced, rehomed = nil, nil, map[string]string{}
+			afterDelete = func() {}
 			rows, err := tx.QueryContext(e.Ctx, `SELECT p.card_id,(SELECT COUNT(*) FROM card_placements o WHERE o.card_id=p.card_id) FROM card_placements p
 				WHERE p.list_id=? ORDER BY p.position, p.card_id`, l.ID)
 			if err != nil {
@@ -609,6 +611,11 @@ func registerListOps() {
 					rehomed[id] = h
 				}
 			}
+			a, err := beforeCardsDelete(e, tx, gone)
+			if err != nil {
+				return err
+			}
+			afterDelete = a
 			for _, id := range gone {
 				if _, err := tx.ExecContext(e.Ctx, `DELETE FROM cards WHERE id=?`, id); err != nil {
 					return err
@@ -619,6 +626,7 @@ func registerListOps() {
 		if err != nil {
 			return l, err
 		}
+		afterDelete()
 		for _, id := range gone { // the card was on this board only (its one placement was here)
 			emitCardOn(e, "cardDelete", "card.deleted", "", l.BoardID, id, map[string]any{"listId": l.ID, "cleared": true}, []string{l.BoardID})
 		}

@@ -11,13 +11,14 @@ import (
 )
 
 // loadTiles reads the compact card tiles of a board's columns (read-only SQL
-// over tables owned by the cards/cardextras domains).
-func loadTiles(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]int, lists []List) ([]Tile, error) {
-	return loadTilesOnly(e, b, boardLevel, idx, lists, nil)
+// over tables owned by the cards/cardextras domains). Descriptions are fetched
+// only when needDesc is true (text filter ?q=).
+func loadTiles(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]int, lists []List, needDesc bool) ([]Tile, error) {
+	return loadTilesOnly(e, b, boardLevel, idx, lists, nil, needDesc)
 }
 
 // loadTilesOnly is loadTiles restricted to the given card ids (all cards when ids is empty).
-func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]int, lists []List, ids []string) ([]Tile, error) {
+func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]int, lists []List, ids []string, needDesc bool) ([]Tile, error) {
 	names := map[string]string{}
 	for _, l := range lists {
 		if l.Name != nil {
@@ -33,8 +34,12 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 		}
 		joinLists, whereLists = "", ""
 	}
+	descCol := `CASE WHEN TRIM(COALESCE(c.description,''))<>'' THEN 1 ELSE 0 END`
+	if needDesc {
+		descCol = `COALESCE(c.description,'')`
+	}
 	// the cards placed on this board (each exactly once: one placement per card and board), in this board's columns
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT c.id,p.list_id,c.name,COALESCE(c.description,''),COALESCE(c.start_date,''),COALESCE(c.due_date,''),COALESCE(c.is_due_completed,0),
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT c.id,p.list_id,p.position,c.name,`+descCol+`,COALESCE(c.start_date,''),COALESCE(c.due_date,''),COALESCE(c.is_due_completed,0),
 		c.comments_total,c.is_closed,COALESCE(c.updated_at,c.created_at),
 		COALESCE(c.cover_attachment_id,''),
 		COALESCE(cu.name,''), COALESCE(c.claimed_until,''),
@@ -53,10 +58,18 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 		var t Tile
 		var done bool
 		var upd string
-		if err := rows.Scan(&t.ID, &t.ListID, &t.Name, &t.desc, &t.StartRaw, &t.DueRaw, &done, &t.Comments, &t.Closed, &upd,
-			&t.CoverID, &t.ClaimedBy, &t.ClaimedUntilRaw, &t.Running, &t.Place); err != nil {
+		var hasDesc int
+		var scanErr error
+		if needDesc {
+			scanErr = rows.Scan(&t.ID, &t.ListID, &t.Position, &t.Name, &t.desc, &t.StartRaw, &t.DueRaw, &done, &t.Comments, &t.Closed, &upd,
+				&t.CoverID, &t.ClaimedBy, &t.ClaimedUntilRaw, &t.Running, &t.Place)
+		} else {
+			scanErr = rows.Scan(&t.ID, &t.ListID, &t.Position, &t.Name, &hasDesc, &t.StartRaw, &t.DueRaw, &done, &t.Comments, &t.Closed, &upd,
+				&t.CoverID, &t.ClaimedBy, &t.ClaimedUntilRaw, &t.Running, &t.Place)
+		}
+		if scanErr != nil {
 			rows.Close()
-			return nil, err
+			return nil, scanErr
 		}
 		if _, ok := idx[t.ListID]; !ok {
 			continue
@@ -67,7 +80,11 @@ func loadTilesOnly(e *ops.Env, b Board, boardLevel authz.Level, idx map[string]i
 			t.ClaimedBy, t.ClaimedUntilRaw = "", ""
 		}
 		t.ListName = names[t.ListID]
-		t.HasDescription = strings.TrimSpace(t.desc) != ""
+		if needDesc {
+			t.HasDescription = strings.TrimSpace(t.desc) != ""
+		} else {
+			t.HasDescription = hasDesc != 0
+		}
 		if d, ok := parseTime(t.StartRaw); ok {
 			t.Start = d.Format("Jan 2")
 		}

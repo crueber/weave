@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
@@ -37,5 +38,19 @@ func TestLimiterAndSlots(t *testing.T) {
 	r1()
 	if _, ok := sl.acquire("u"); !ok {
 		t.Errorf("a released slot is not reusable")
+	}
+}
+
+func TestLimiterMapBounded(t *testing.T) {
+	l := newLimiter(10)
+	now := time.Now()
+	l.now = func() time.Time { return now }
+	for i := 0; i < maxLimiterKeys+500; i++ {
+		if ok, _ := l.take("u-" + strconv.Itoa(i)); !ok {
+			t.Fatalf("unexpected throttle on fresh key %d", i)
+		}
+	}
+	if len(l.m) > maxLimiterKeys {
+		t.Fatalf("limiter map grew to %d > max %d", len(l.m), maxLimiterKeys)
 	}
 }

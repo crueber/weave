@@ -70,8 +70,10 @@ type publicProjectRegistry struct {
 	db  *db.DB
 	hub *realtime.Hub
 
-	mu    sync.Mutex
-	rooms map[string]*publicProjectBroadcaster // projectID -> active broadcaster
+	mu     sync.Mutex
+	closed bool
+	rooms  map[string]*publicProjectBroadcaster // projectID -> active broadcaster
+	wg     sync.WaitGroup
 }
 
 func newPublicProjectRegistry(d *db.DB, hub *realtime.Hub) *publicProjectRegistry {
@@ -84,6 +86,12 @@ func newPublicProjectRegistry(d *db.DB, hub *realtime.Hub) *publicProjectRegistr
 
 func (r *publicProjectRegistry) Subscribe(projectID, level string) (*publicSub, func()) {
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		sub := &publicSub{ch: make(chan pubFrame)}
+		close(sub.ch)
+		return sub, func() {}
+	}
 	b := r.rooms[projectID]
 	if b == nil {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -96,7 +104,11 @@ func (r *publicProjectRegistry) Subscribe(projectID, level string) (*publicSub, 
 			cancel:    cancel,
 		}
 		r.rooms[projectID] = b
-		go b.run(ctx, r)
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			b.run(ctx, r)
+		}()
 	}
 	sub := &publicSub{ch: make(chan pubFrame, 32)}
 	b.mu.Lock()
@@ -119,6 +131,26 @@ func (r *publicProjectRegistry) Subscribe(projectID, level string) (*publicSub, 
 			}
 		})
 	}
+}
+
+func (r *publicProjectRegistry) Shutdown() {
+	pubRegMu.Lock()
+	delete(pubRegs, r)
+	pubRegMu.Unlock()
+
+	r.mu.Lock()
+	r.closed = true
+	active := make([]*publicProjectBroadcaster, 0, len(r.rooms))
+	for _, b := range r.rooms {
+		active = append(active, b)
+	}
+	r.rooms = map[string]*publicProjectBroadcaster{}
+	r.mu.Unlock()
+
+	for _, b := range active {
+		b.cancel()
+	}
+	r.wg.Wait()
 }
 
 func (r *publicProjectRegistry) Revoke(projectID string) {
@@ -283,10 +315,11 @@ func isPublicStructuralSyncRow(row events.Row, prof feedProfile, emittedSeq, emi
 }
 
 func (b *publicProjectBroadcaster) run(ctx context.Context, reg *publicProjectRegistry) {
-	ticks, cancelTicks := b.hub.SubscribeTicks()
-	defer cancelTicks()
+	tickSub := b.hub.SubscribeBoardTicks()
+	defer tickSub.Close()
+	ticks := tickSub.C()
 	projectRoom := "project:" + b.projectID
-	hubCh, cancelHub := b.hub.Subscribe(func(room string) bool { return room == projectRoom })
+	hubCh, cancelHub := b.hub.SubscribeRooms(projectRoom)
 	defer cancelHub()
 
 	active, level, boardIDs, meta := b.loadBoards(ctx)
@@ -294,6 +327,7 @@ func (b *publicProjectBroadcaster) run(ctx context.Context, reg *publicProjectRe
 		reg.Revoke(b.projectID)
 		return
 	}
+	tickSub.SetBoards(boardIDs)
 	prof := feedPublicSummary
 	if level == "full" {
 		prof = feedPublicFull
@@ -309,6 +343,7 @@ func (b *publicProjectBroadcaster) run(ctx context.Context, reg *publicProjectRe
 			return false, false
 		}
 		boardIDs, meta = ids, m
+		tickSub.SetBoards(boardIDs)
 		if lv == "full" {
 			projector.profile = feedPublicFull
 		} else {

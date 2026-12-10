@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crueber/weave/internal/domain/boards"
+	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/testutil"
 )
 
@@ -199,5 +200,76 @@ func TestQuickAndKPickLabelGroupsCollapse(t *testing.T) {
 	qReopened := w.Body.String()
 	if strings.Contains(qReopened, "is-collapsed") || !strings.Contains(qReopened, "Bug") || !strings.Contains(qReopened, "Feature") {
 		t.Fatalf("expected deselect to re-open group options: %s", qReopened)
+	}
+}
+
+func TestTileFragmentMetadataAndPrivacy(t *testing.T) {
+	e := fixture(t)
+	b := newBoard(t, e, "TileMeta")
+	l := addList(t, e, b.ID, "Todo")
+	lab1 := call[boards.Label](t, e, "label.create", boards.LabelCreateIn{BoardID: b.ID, Name: "Bug", Color: "berry-red"})
+	lab2 := call[boards.Label](t, e, "label.create", boards.LabelCreateIn{BoardID: b.ID, Name: "Ops", Color: "blue"})
+	addCard(t, e, b.ID, l.ID, "blocker", "Blocker", 100, "")
+	addCard(t, e, b.ID, l.ID, "target", "Target", 65536.5, "")
+
+	if _, err := e.DB.Exec(`INSERT INTO card_labels(card_id,label_id) VALUES('target',?),('target',?)`, lab1.ID, lab2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(`INSERT INTO card_links(id,src_card_id,dst_card_id,type,created_at) VALUES('cl1','target','blocker','depends_on','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(`INSERT INTO users(id,email,name,role,public_name_mode,created_at) VALUES('alice','alice@x.io','Alice','boardUser','anonymous','2026-01-01T00:00:00Z'),('outsider','out@x.io','Outsider','boardUser','default','2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(`INSERT INTO board_memberships(id,board_id,user_id,role,created_at) VALUES('bm-a',?,'alice','editor','2026-01-01T00:00:00Z')`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(`INSERT INTO card_memberships(card_id,user_id) VALUES('target','alice')`); err != nil {
+		t.Fatal(err)
+	}
+
+	m := mux(e)
+	code, body := get(t, m, "/ui/cards/target/tile", true)
+	if code != 200 {
+		t.Fatalf("member tile status = %d", code)
+	}
+	for _, want := range []string{
+		`data-list="` + l.ID + `"`,
+		`data-pos="65536.5"`,
+		`data-blocked="1"`,
+		`data-labels="` + lab1.ID + ` ` + lab2.ID + `"`,
+		`Alice`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("member tile missing %s:\n%s", want, body)
+		}
+	}
+
+	// Signed-in non-member viewing a public board must get applyPublicPrivacy redaction on /tile.
+	call[boards.Board](t, e, "board.setPublic", boards.BoardPublicIn{ID: b.ID, IsPublic: true})
+	outEnv := testutil.As(e, &ops.Principal{UserID: "outsider", Role: "boardUser", Name: "Outsider"})
+	om := mux(outEnv)
+	ocode, obody := get(t, om, "/ui/cards/target/tile", true)
+	if ocode != 200 {
+		t.Fatalf("public outsider tile status = %d", ocode)
+	}
+	if strings.Contains(obody, "Alice") || !strings.Contains(obody, "Anonymous") {
+		t.Errorf("outsider tile leaked non-redacted member name:\n%s", obody)
+	}
+	if strings.Contains(obody, `data-blocked="1"`) {
+		t.Errorf("outsider tile leaked data-blocked:\n%s", obody)
+	}
+
+	// Archived cards return 404 from /tile so client patcher removes them cleanly.
+	var archID string
+	if err := e.DB.QueryRow(`SELECT id FROM lists WHERE board_id=? AND type='archive'`, b.ID).Scan(&archID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(`UPDATE card_placements SET list_id=?,is_home=1 WHERE card_id='target' AND board_id=?`, archID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	acode, _ := get(t, m, "/ui/cards/target/tile", true)
+	if acode != 404 {
+		t.Errorf("archived tile status = %d, want 404", acode)
 	}
 }

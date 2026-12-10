@@ -21,7 +21,66 @@ import (
 //go:embed migrations/*.sql
 var migFS embed.FS
 
-type DB struct{ *sql.DB }
+type cfgEntry struct {
+	val string
+	ok  bool
+}
+
+type DB struct {
+	*sql.DB
+	cfgMu    sync.RWMutex
+	cfgCache map[string]cfgEntry
+}
+
+// GetConfigRaw reads a raw value from the config table, caching hits and misses per DB instance.
+func (d *DB) GetConfigRaw(ctx context.Context, key string) (string, bool, error) {
+	if d == nil || d.DB == nil {
+		return "", false, sql.ErrConnDone
+	}
+	d.cfgMu.RLock()
+	if d.cfgCache != nil {
+		if e, ok := d.cfgCache[key]; ok {
+			d.cfgMu.RUnlock()
+			return e.val, e.ok, nil
+		}
+	}
+	d.cfgMu.RUnlock()
+
+	var v string
+	err := d.QueryRowContext(ctx, `SELECT value FROM config WHERE key=?`, key).Scan(&v)
+	var ent cfgEntry
+	switch {
+	case err == nil:
+		ent = cfgEntry{val: v, ok: true}
+	case errors.Is(err, sql.ErrNoRows):
+		ent = cfgEntry{ok: false}
+	default:
+		return "", false, err
+	}
+	d.cfgMu.Lock()
+	if d.cfgCache == nil {
+		d.cfgCache = map[string]cfgEntry{}
+	}
+	d.cfgCache[key] = ent
+	d.cfgMu.Unlock()
+	return ent.val, ent.ok, nil
+}
+
+// InvalidateConfig clears cached config table entries for keys, or the entire cache if no keys are given.
+func (d *DB) InvalidateConfig(keys ...string) {
+	if d == nil {
+		return
+	}
+	d.cfgMu.Lock()
+	if len(keys) == 0 {
+		d.cfgCache = nil
+	} else if d.cfgCache != nil {
+		for _, k := range keys {
+			delete(d.cfgCache, k)
+		}
+	}
+	d.cfgMu.Unlock()
+}
 
 // sqliteFileURI escapes characters that have special meaning in SQLite file: URIs.
 func sqliteFileURI(path string) string {
@@ -37,7 +96,7 @@ func Open(path string) (*DB, error) {
 	}
 	// Writes are serialized by SQLite (IMMEDIATE tx + busy_timeout); allow readers to fan out.
 	sdb.SetMaxOpenConns(8)
-	d := &DB{sdb}
+	d := &DB{DB: sdb}
 	if err := d.migrate(); err != nil {
 		_ = sdb.Close()
 		return nil, err
@@ -73,7 +132,7 @@ func OpenReadOnly(path string) (*DB, error) {
 		if extra != "" {
 			fmt.Fprintf(os.Stderr, "weave: warning: %s opened as immutable (read-only directory, %v): changes still in the WAL are not seen; stop the server first for an exact report\n", path, last)
 		}
-		return &DB{sdb}, nil
+		return &DB{DB: sdb}, nil
 	}
 	return nil, last
 }

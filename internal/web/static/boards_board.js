@@ -251,10 +251,21 @@
     }
     return next().then(function (finalDoc) { return finalDoc ? finalDoc.body.innerHTML : null; });
   }
+  var pendingRefresh = false;
+  var pendingTiles = {}, pendingDeletes = {}, patchTimer = null;
+  function clearPendingPatches() {
+    clearTimeout(patchTimer);
+    patchTimer = null;
+    pendingTiles = {};
+    pendingDeletes = {};
+  }
   B.refresh = function (force) {
     // Archive / Trash owns its table: SSE and scheduled refreshes must not replace rows or a selection.
     if (archiveMode() && !force) return;
     var id = B.boardId(); if (!id || !B.body()) return;
+    if (document.hidden && !force) { pendingRefresh = true; return; }
+    pendingRefresh = false;
+    clearPendingPatches();
     if (archiveMode()) {
       var a = archiveView();
       if (!a || archiveBusy()) return;
@@ -288,29 +299,210 @@
   };
   B.schedule = function (ms) { if (archiveMode()) return; clearTimeout(timer); timer = setTimeout(B.refresh, ms || 300); };
 
+  var structuralEvents = {
+    'board.updated': true, 'board.deleted': true,
+    'list.created': true, 'list.updated': true, 'list.deleted': true, 'list.moved': true, 'list.cleared': true,
+    'listener.joined': true, 'listener.left': true
+  };
+  var filterMetaEvents = {
+    'card.updated': true, 'card.claimed': true, 'card.released': true,
+    'card.member.added': true, 'card.member.removed': true,
+    'card.label.added': true, 'card.label.removed': true,
+    'card.placement.changed': true
+  };
+  var detailEvents = {
+    'comment.created': true, 'comment.deleted': true,
+    'task.created': true, 'task.updated': true, 'task.deleted': true,
+    'tasklist.created': true, 'tasklist.updated': true, 'tasklist.deleted': true,
+    'attachment.created': true, 'attachment.updated': true, 'attachment.deleted': true,
+    'time.updated': true
+  };
   var liveNames = [
     'board.updated', 'board.deleted',
-    'list.created', 'list.updated', 'list.deleted', 'list.moved',
+    'list.created', 'list.updated', 'list.deleted', 'list.moved', 'list.cleared',
     'card.created', 'card.updated', 'card.deleted', 'card.moved', 'card.claimed', 'card.released',
     'card.placed', 'card.unplaced', 'card.placement.changed',
-    'label.created', 'label.updated', 'label.deleted', 'label.added', 'label.removed',
-    'member.added', 'member.removed',
-    'boardMembership.created', 'boardMembership.updated', 'boardMembership.deleted',
-    'cardMembership.created', 'cardMembership.deleted',
-    'cardLabel.created', 'cardLabel.deleted',
-    'task.created', 'task.updated', 'task.deleted', 'task.moved',
-    'taskList.created', 'taskList.updated', 'taskList.deleted', 'taskList.moved',
-    'comment.created', 'comment.updated', 'comment.deleted',
+    'label.created', 'label.updated', 'label.deleted',
+    'card.member.added', 'card.member.removed',
+    'card.label.added', 'card.label.removed',
+    'task.created', 'task.updated', 'task.deleted',
+    'tasklist.created', 'tasklist.updated', 'tasklist.deleted',
+    'comment.created', 'comment.deleted',
     'attachment.created', 'attachment.updated', 'attachment.deleted',
-    'customFieldValue.created', 'customFieldValue.updated', 'customFieldValue.deleted',
     'listener.joined', 'listener.left', 'time.updated'
   ];
-  function scheduleRefresh() { if (B.boardId()) B.schedule(300); }
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && pendingRefresh && B.boardId()) {
+      pendingRefresh = false;
+      B.schedule(50);
+    }
+  });
+  function scheduleRefresh() { clearPendingPatches(); if (B.boardId()) B.schedule(300); }
+  function isKanban() { return !archiveMode() && !!B.lists(); }
+  function hasActiveFilter() {
+    if (document.querySelector('.boards-chips')) return true;
+    var p = new URLSearchParams(B.search());
+    return !!(p.get('q') || p.get('label') || p.get('member') || p.get('due'));
+  }
+  function hasBlockedTiles() { return !!document.querySelector('.boards-tile[data-blocked="1"]'); }
+  function removeTileLocal(id) {
+    var cur = document.getElementById('tile-' + id); if (!cur) return;
+    var col = cur.closest('.boards-col');
+    if (col && busyCol(col)) { B.schedule(1200); return; }
+    cur.remove();
+    if (col) { col.__sig = null; B.recount(col); }
+  }
+  function insertTileOrdered(col, tile) {
+    var box = col.querySelector('.boards-cards');
+    if (!box) { B.schedule(200); return; }
+    var pos = parseFloat(tile.dataset.pos), id = tile.dataset.id || '';
+    if (isNaN(pos)) { B.schedule(200); return; }
+    var ref = null, ch = box.children;
+    for (var i = 0; i < ch.length; i++) {
+      var o = ch[i];
+      if (!o.classList || !o.classList.contains('boards-tile') || o === tile || o.classList.contains('is-pending')) continue;
+      var op = parseFloat(o.dataset.pos), oid = o.dataset.id || '';
+      if (isNaN(op)) continue;
+      if (op > pos || (op === pos && oid > id)) { ref = o; break; }
+    }
+    box.insertBefore(tile, ref || box.querySelector('.boards-empty-list'));
+  }
+  function applyTileElement(tile) {
+    var id = tile && tile.dataset && tile.dataset.id, listId = tile && tile.dataset && tile.dataset.list;
+    if (!id) return;
+    var targetCol = listId ? document.getElementById('col-' + listId) : null;
+    if (!targetCol) { removeTileLocal(id); return; }
+    var cur = document.getElementById('tile-' + id), oldCol = cur ? cur.closest('.boards-col') : null;
+    if ((oldCol && busyCol(oldCol)) || busyCol(targetCol)) { B.schedule(1200); return; }
+    var hadFocus = !!(cur && cur.contains(document.activeElement));
+    if (cur && oldCol === targetCol && cur.dataset.pos === tile.dataset.pos) {
+      cur.replaceWith(tile);
+      B.process(tile);
+      targetCol.__sig = null;
+    } else {
+      if (cur) cur.remove();
+      insertTileOrdered(targetCol, tile);
+      B.process(tile);
+      targetCol.__sig = null;
+      B.recount(targetCol);
+      if (oldCol && oldCol !== targetCol) { oldCol.__sig = null; B.recount(oldCol); }
+    }
+    if (hadFocus) {
+      var l = tile.querySelector('.boards-tile-link');
+      if (l) l.focus({ preventScroll: true });
+    }
+  }
+  function patchCount() {
+    var n = 0, k;
+    for (k in pendingTiles) if (Object.prototype.hasOwnProperty.call(pendingTiles, k)) n++;
+    for (k in pendingDeletes) if (Object.prototype.hasOwnProperty.call(pendingDeletes, k)) n++;
+    return n;
+  }
+  function queueTile(id) { delete pendingDeletes[id]; pendingTiles[id] = true; schedulePatch(); }
+  function queueDelete(id) { delete pendingTiles[id]; pendingDeletes[id] = true; schedulePatch(); }
+  function schedulePatch() {
+    if (document.hidden) { clearPendingPatches(); pendingRefresh = true; return; }
+    if (!isKanban()) { clearPendingPatches(); scheduleRefresh(); return; }
+    if (patchCount() > 5) { clearPendingPatches(); B.schedule(200); return; }
+    clearTimeout(patchTimer);
+    patchTimer = setTimeout(flushPatch, 150);
+  }
+  function flushPatch() {
+    patchTimer = null;
+    if (document.hidden) { clearPendingPatches(); pendingRefresh = true; return; }
+    if (!isKanban()) { clearPendingPatches(); scheduleRefresh(); return; }
+    if (B.dragging) { clearTimeout(patchTimer); patchTimer = setTimeout(flushPatch, 1200); return; }
+    var delIds = Object.keys(pendingDeletes), tileIds = Object.keys(pendingTiles);
+    pendingDeletes = {}; pendingTiles = {};
+    if (delIds.length + tileIds.length > 5) { B.schedule(200); return; }
+    delIds.forEach(removeTileLocal);
+    var boardQ = B.boardQ();
+    tileIds.forEach(function (id) {
+      fetch('/ui/cards/' + id + '/tile' + boardQ, { credentials: 'same-origin', headers: { 'HX-Request': 'true', 'X-Requested-With': 'weave' } })
+        .then(function (r) {
+          if (r.status === 404) { removeTileLocal(id); return null; }
+          if (!r.ok) { B.schedule(300); return null; }
+          return r.text();
+        })
+        .then(function (html) {
+          if (!html || !isKanban()) return;
+          var tile = B.fragment(html).firstElementChild;
+          if (!tile || !tile.classList.contains('boards-tile')) { B.schedule(300); return; }
+          applyTileElement(tile);
+        })
+        .catch(function () { B.schedule(300); });
+    });
+  }
+  function onLiveEvent(name, ev) {
+    if (!B.boardId()) return;
+    var msg = null;
+    try { msg = JSON.parse((ev && ev.data) || '{}'); } catch (err) { scheduleRefresh(); return; }
+    var d = (msg && msg.data) || {}, cardId = d.cardId || d.id || '';
+    if (!isKanban() || d.rebalanced || d.draft || d.auto === 'applyTemplate' || d.auto === 'bulkRestore' || d.auto === 'bulkDelete') {
+      scheduleRefresh(); return;
+    }
+    if (structuralEvents[name]) { scheduleRefresh(); return; }
+    if (name === 'label.created') return;
+    if (name === 'label.updated' || name === 'label.deleted') {
+      if (d.groupId || !d.id) { scheduleRefresh(); return; }
+      var matches = document.querySelectorAll('.boards-tile[data-labels~="' + esc(d.id) + '"]');
+      if (!matches.length) return;
+      if (matches.length > 5) { scheduleRefresh(); return; }
+      for (var i = 0; i < matches.length; i++) {
+        var tid = matches[i].dataset.id;
+        if (tid) queueTile(tid);
+      }
+      return;
+    }
+    if (name === 'card.deleted' || name === 'card.unplaced') {
+      if (!cardId) { scheduleRefresh(); return; }
+      if (hasBlockedTiles()) { scheduleRefresh(); return; }
+      if (hasActiveFilter()) {
+        if (document.getElementById('tile-' + cardId)) scheduleRefresh();
+        return;
+      }
+      queueDelete(cardId);
+      return;
+    }
+    if (name === 'card.moved') {
+      if (!cardId || hasActiveFilter()) { scheduleRefresh(); return; }
+      var toCol = d.toListId ? document.getElementById('col-' + d.toListId) : null;
+      var cur = document.getElementById('tile-' + cardId), fromCol = cur ? cur.closest('.boards-col') : null;
+      if (hasBlockedTiles() && ((toCol && toCol.dataset.listType === 'closed') || (fromCol && fromCol.dataset.listType === 'closed'))) {
+        scheduleRefresh(); return;
+      }
+      if (d.toListId && !toCol) { queueDelete(cardId); return; }
+      queueTile(cardId);
+      return;
+    }
+    if (name === 'card.created' || name === 'card.placed') {
+      if (!cardId || hasActiveFilter()) { scheduleRefresh(); return; }
+      queueTile(cardId);
+      return;
+    }
+    if (filterMetaEvents[name]) {
+      if (!cardId || hasActiveFilter()) { scheduleRefresh(); return; }
+      if (name === 'card.updated' && Array.isArray(d.changed) && d.changed.indexOf('isClosed') >= 0 && hasBlockedTiles()) {
+        scheduleRefresh(); return;
+      }
+      queueTile(cardId);
+      return;
+    }
+    if (detailEvents[name]) {
+      if (!cardId) { scheduleRefresh(); return; }
+      if (!document.getElementById('tile-' + cardId)) return;
+      queueTile(cardId);
+      return;
+    }
+    scheduleRefresh();
+  }
   // The tab's one realtime stream belongs to notify_live.js (layout); the board adds its room and
   // listeners to it. After a dropped connection comes back, refresh once (rooms have no replay).
   var live = window.WeaveLive;
   if (live) {
-    liveNames.concat(['message', 'reconnect']).forEach(function (n) { live.on(n, scheduleRefresh); });
+    liveNames.forEach(function (n) { live.on(n, function (ev) { onLiveEvent(n, ev); }); });
+    live.on('message', scheduleRefresh);
+    live.on('reconnect', scheduleRefresh);
     live.on('list.updated', autoArchived);
   }
   function setup() {
@@ -322,7 +514,7 @@
     if (es) { es.close(); es = null; }
     if (!id || !window.EventSource) return;
     es = new EventSource('/events?rooms=board:' + encodeURIComponent(id));
-    liveNames.forEach(function (n) { es.addEventListener(n, scheduleRefresh); });
+    liveNames.forEach(function (n) { es.addEventListener(n, function (ev) { onLiveEvent(n, ev); }); });
     es.onmessage = scheduleRefresh;
     es.addEventListener('list.updated', autoArchived);
   }

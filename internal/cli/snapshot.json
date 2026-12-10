@@ -7613,6 +7613,20 @@
     "type": "bool",
     "required": false,
     "desc": "admin only: include deactivated accounts"
+   },
+   {
+    "name": "limit",
+    "in": "query",
+    "type": "number",
+    "required": false,
+    "desc": "maximum items to return (default 1000, max 1000)"
+   },
+   {
+    "name": "cursor",
+    "in": "query",
+    "type": "string",
+    "required": false,
+    "desc": "pagination cursor from previous nextCursor"
    }
   ]
  },

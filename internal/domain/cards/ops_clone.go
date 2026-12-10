@@ -214,15 +214,17 @@ func cardDuplicate(e *ops.Env, in DuplicateIn) (Card, error) {
 	}
 	var newID string
 	var landed boards.LandResult
+	var rebalanced bool
 	err = runCloneTxEnv(e, func(ce *ops.Env, tx *sql.Tx) error {
 		after := ""
 		if !src.IsDraft {
 			after = src.ID
 		}
-		pos, err := positionFor(ce.Ctx, tx, src.ListID, "", after, "", nil)
+		pos, reb, err := positionFor(ce.Ctx, tx, src.ListID, "", after, "", nil)
 		if err != nil {
 			return err
 		}
+		rebalanced = reb
 		newID, landed, err = cloneCard(ce, tx, src, cloneOpts{Name: name, ListID: src.ListID, Position: pos, StartDate: src.StartDate, DueDate: src.DueDate, Recurrence: src.Recurrence, IsDraft: src.IsDraft})
 		return err
 	})
@@ -231,7 +233,11 @@ func cardDuplicate(e *ops.Env, in DuplicateIn) (Card, error) {
 	}
 	c, err := loadCard(e, e.DB, newID)
 	if err == nil {
-		emit(e, "cardCreate", "card.created", boardID, newID, map[string]any{"card": c, "listId": c.ListID, "duplicatedFrom": in.ID})
+		d := map[string]any{"card": c, "listId": c.ListID, "duplicatedFrom": in.ID}
+		if rebalanced {
+			d["rebalanced"] = true
+		}
+		emit(e, "cardCreate", "card.created", boardID, newID, d)
 	}
 	boards.EmitAutoArchived(e, landed)
 	return c, err
@@ -354,7 +360,7 @@ func fromTemplate(e *ops.Env, in FromTemplateIn) (Card, error) {
 	var newID string
 	var landed boards.LandResult
 	err = runCloneTxEnv(e, func(ce *ops.Env, tx *sql.Tx) error {
-		pos, err := positionFor(ce.Ctx, tx, in.ListID, "", "", "", in.Position)
+		pos, _, err := positionFor(ce.Ctx, tx, in.ListID, "", "", "", in.Position)
 		if err != nil {
 			return err
 		}
@@ -538,7 +544,7 @@ func draftPublish(e *ops.Env, in PublishIn) (Card, error) {
 	}
 	var landed boards.LandResult
 	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-		pos, err := positionFor(e.Ctx, tx, in.ListID, in.ID, "", "", in.Position)
+		pos, _, err := positionFor(e.Ctx, tx, in.ListID, in.ID, "", "", in.Position)
 		if err != nil {
 			return err
 		}

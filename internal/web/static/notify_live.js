@@ -103,7 +103,7 @@
     var d = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * Math.pow(2, Math.max(0, failures - 1)));
     retryTimer = setTimeout(function () {
       retryTimer = null;
-      if (parked || (document.hidden && !rooms().length)) return; // reconnects on visibility instead
+      if (parked || document.hidden) return; // reconnects on visibility instead
       connect();
     }, d * (0.8 + Math.random() * 0.4));
   }
@@ -165,10 +165,28 @@
     last = n;
   }
 
+  function setBadgeCount(n) {
+    if (!badge) return;
+    n = Math.max(0, Math.floor(n));
+    if (n > 0) {
+      var pill = document.createElement('span');
+      pill.className = 'notify-count';
+      pill.textContent = String(n);
+      badge.replaceChildren(document.createTextNode('Inbox '), pill);
+    } else {
+      badge.textContent = 'Inbox';
+    }
+  }
+
   function onNotification(ev) {
-    var action = '';
-    try { action = (JSON.parse(ev.data).data || {}).action || ''; } catch (err) { /* refetch anyway */ }
-    refreshBadge();
+    var action = '', unread = null;
+    try {
+      var data = JSON.parse(ev.data).data || {};
+      action = data.action || '';
+      if (typeof data.unread === 'number') unread = data.unread;
+    } catch (err) { /* refetch anyway */ }
+    if (unread !== null && badge) setBadgeCount(unread);
+    else refreshBadge();
     if (action === 'create') {
       var fresh = document.getElementById('notify-fresh');
       if (fresh) fresh.hidden = false;
@@ -178,7 +196,7 @@
   function onVisibility() {
     if (document.hidden) {
       clearTimeout(parkTimer);
-      if (!rooms().length) parkTimer = setTimeout(park, PARK_AFTER_MS);
+      parkTimer = setTimeout(park, PARK_AFTER_MS);
       return;
     }
     clearTimeout(parkTimer);
@@ -187,7 +205,7 @@
     else if (!es && !retryTimer && started) connect();
   }
   function park() {
-    if (!document.hidden || rooms().length) return;
+    if (!document.hidden) return;
     parked = true; dropped = true;
     clearTimeout(retryTimer); retryTimer = null;
     close();
@@ -213,7 +231,7 @@
       var fresh = document.getElementById('notify-fresh');
       if (fresh && e.detail && e.detail.target && e.detail.target.id === 'notify-list') fresh.hidden = true;
     });
-    if (document.hidden && !rooms().length) { parked = true; dropped = true; startPolling(); return; }
+    if (document.hidden) { parked = true; dropped = true; startPolling(); return; }
     connect();
   }
 
@@ -234,9 +252,8 @@
       var before = streamURL();
       roomsBy[owner] = (list || []).filter(Boolean);
       if (!roomsBy[owner].length) delete roomsBy[owner];
-      if (started && streamURL() !== before) {
-        if (rooms().length && parked) { parked = false; stopPolling(); }
-        if (!parked) connect();
+      if (started && streamURL() !== before && !parked) {
+        connect();
       }
     },
     setProject: function (id) {

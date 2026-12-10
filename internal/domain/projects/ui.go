@@ -3,6 +3,8 @@ package projects
 import (
 	"encoding/json"
 	"html/template"
+	"io"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -227,9 +229,27 @@ func init() {
 			return err
 		}
 		st := out.(*ops.Stream)
+		if st.Reader != nil {
+			defer st.Reader.Close()
+		}
+		cc := st.CacheControl
+		if cc == "" {
+			cc = "private, max-age=86400"
+		}
+		c.W.Header().Set("Cache-Control", cc)
+		if st.ETag != "" {
+			c.W.Header().Set("ETag", st.ETag)
+			if (c.R.Method == http.MethodGet || c.R.Method == http.MethodHead) && pbgETagMatches(c.R.Header.Get("If-None-Match"), st.ETag) {
+				c.W.WriteHeader(http.StatusNotModified)
+				return nil
+			}
+		}
 		c.W.Header().Set("Content-Type", st.ContentType)
-		c.W.Header().Set("Cache-Control", "private, max-age=86400")
-		_, _ = c.W.Write(st.Data)
+		if st.Reader != nil {
+			_, _ = io.Copy(c.W, st.Reader)
+		} else {
+			_, _ = c.W.Write(st.Data)
+		}
 		return nil
 	})
 
@@ -626,4 +646,19 @@ func renderSection(c *web.Ctx, id, section string, done bool) error {
 	}
 	d.Done = done
 	return c.RenderBlock("projects_settings.html", "projects_set_"+section, d)
+}
+
+func pbgETagMatches(inm, etag string) bool {
+	if inm == "" || etag == "" {
+		return false
+	}
+	norm := func(s string) string { return strings.TrimPrefix(strings.TrimSpace(s), "W/") }
+	want := norm(etag)
+	for _, part := range strings.Split(inm, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || norm(p) == want {
+			return true
+		}
+	}
+	return false
 }

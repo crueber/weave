@@ -365,11 +365,13 @@ func cardCreate(e *ops.Env, in CreateIn) (Card, error) {
 	id := db.NewID()
 	now := db.Now()
 	var landed boards.LandResult
+	var rebalanced bool
 	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-		pos, err := positionFor(e.Ctx, tx, in.ListID, "", "", "", in.Position)
+		pos, reb, err := positionFor(e.Ctx, tx, in.ListID, "", "", "", in.Position)
 		if err != nil {
 			return err
 		}
+		rebalanced = reb
 		_, err = tx.ExecContext(e.Ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,start_date,due_date,list_changed_at,created_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, boardID, in.ListID, e.User.UserID, pos, name, desc, start, due, now, now)
 		if err != nil {
@@ -402,7 +404,11 @@ func cardCreate(e *ops.Env, in CreateIn) (Card, error) {
 	if err != nil {
 		return c, err
 	}
-	emit(e, "cardCreate", "card.created", boardID, id, map[string]any{"card": c, "listId": in.ListID})
+	evData := map[string]any{"card": c, "listId": in.ListID}
+	if rebalanced {
+		evData["rebalanced"] = true
+	}
+	emit(e, "cardCreate", "card.created", boardID, id, evData)
 	boards.EmitAutoArchived(e, landed) // the column's archive-after rule (never the new card itself)
 	return c, nil
 }
@@ -529,9 +535,11 @@ func cardDelete(e *ops.Env, in IDIn) (Deleted, error) {
 		return Deleted{}, ops.Invalid("card must be in the trash list before it can be deleted")
 	}
 	var gone deletedCardData
+	var afterDelete func()
 	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 		var deleted bool
-		gone, deleted, err = deleteCardTx(e, tx, in.ID, boardID, true)
+		afterDelete = func() {}
+		gone, deleted, afterDelete, err = deleteCardTx(e, tx, in.ID, boardID, true)
 		if err == nil && !deleted {
 			err = ops.Conflict("card changed before it could be deleted")
 		}
@@ -539,6 +547,9 @@ func cardDelete(e *ops.Env, in IDIn) (Deleted, error) {
 	})
 	if err != nil {
 		return Deleted{}, err
+	}
+	if afterDelete != nil {
+		afterDelete()
 	}
 	// a card-level event: it concerns every board the card was on (named, as the placements are gone)
 	evData := map[string]any{"name": gone.Name, "listId": gone.ListID}
@@ -569,6 +580,17 @@ func readCardTrashState(ctx context.Context, q querier, cardID string) (cardTras
 	return s, err
 }
 
+// BeforeCardsDelete is installed by the cardextras domain to capture attachment file paths before
+// cards are deleted (cascade removes attachment rows) and remove disk files + update storage_usage after commit.
+var BeforeCardsDelete func(e *ops.Env, tx *sql.Tx, cardIDs []string) (after func(), err error)
+
+func beforeCardsDelete(e *ops.Env, tx *sql.Tx, cardIDs []string) (func(), error) {
+	if BeforeCardsDelete == nil || len(cardIDs) == 0 {
+		return func() {}, nil
+	}
+	return BeforeCardsDelete(e, tx, cardIDs)
+}
+
 type deletedCardData struct {
 	Name, ListID string
 	Boards       []string
@@ -577,31 +599,35 @@ type deletedCardData struct {
 // deleteCardTx rechecks eligibility inside the write transaction, reads the event data before the placements cascade,
 // and deletes the card. allowDraftTemplate preserves card.delete's existing draft/template exception; bulk delete passes
 // false and therefore skips anything that is not fully in trash.
-func deleteCardTx(e *ops.Env, tx *sql.Tx, cardID, boardID string, allowDraftTemplate bool) (deletedCardData, bool, error) {
+func deleteCardTx(e *ops.Env, tx *sql.Tx, cardID, boardID string, allowDraftTemplate bool) (deletedCardData, bool, func(), error) {
 	var out deletedCardData
 	state, err := readCardTrashState(e.Ctx, tx, cardID)
 	if err != nil {
-		return out, false, err
+		return out, false, nil, err
 	}
 	if state.InTrash < state.Placed && !(allowDraftTemplate && (state.Draft || state.Template)) {
-		return out, false, nil
+		return out, false, nil, nil
 	}
 	c, err := loadCardOn(e, tx, cardID, boardID)
 	if err != nil {
-		return out, false, err
+		return out, false, nil, err
 	}
 	out.Name, out.ListID = c.Name, c.ListID
 	out.Boards, err = placementBoards(e, tx, cardID)
 	if err != nil {
-		return out, false, err
+		return out, false, nil, err
+	}
+	after, err := beforeCardsDelete(e, tx, []string{cardID})
+	if err != nil {
+		return out, false, nil, err
 	}
 	if _, err := tx.ExecContext(e.Ctx, `DELETE FROM card_editing WHERE card_id=?`, cardID); err != nil {
-		return out, false, err
+		return out, false, nil, err
 	}
 	if _, err := tx.ExecContext(e.Ctx, `DELETE FROM cards WHERE id=?`, cardID); err != nil {
-		return out, false, err
+		return out, false, nil, err
 	}
-	return out, true, nil
+	return out, true, after, nil
 }
 
 // doMove moves ONE placement of a card (card.move, the claim/release moves, closing into a closing column): the one
@@ -631,15 +657,17 @@ func doMove(e *ops.Env, id, boardHint, listID string, explicit *float64, afterID
 	_ = e.DB.QueryRowContext(e.Ctx, `SELECT type FROM lists WHERE id=?`, old.ListID).Scan(&stype)
 	listChanged := old.ListID != listID
 	var landed boards.LandResult
+	var rebalanced bool
 	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 		landed = boards.LandResult{}
 		if dstBoard != srcBoard && placedOn(e.Ctx, tx, id, dstBoard) { // placed there meanwhile
 			return ops.Conflict("the card is already on that board")
 		}
-		pos, err := positionFor(e.Ctx, tx, listID, id, afterID, beforeID, explicit)
+		pos, reb, err := positionFor(e.Ctx, tx, listID, id, afterID, beforeID, explicit)
 		if err != nil {
 			return err
 		}
+		rebalanced = reb
 		now := db.Now()
 		// the move is a write of the card's placement on the source board (migration 0404); the cards columns follow
 		// the home placement through the mirror triggers, and updated_at stays a card write
@@ -705,6 +733,9 @@ func doMove(e *ops.Env, id, boardHint, listID string, explicit *float64, afterID
 	// or re-open it causes still notifies everyone following the card (closed is per card).
 	// On a cross-board relocation, omit the source board and source column ids so another board's ids never enter Data.
 	moveData := map[string]any{"card": c, "toListId": listID, "trash": dtype == "trash"}
+	if rebalanced {
+		moveData["rebalanced"] = true
+	}
 	if dstBoard == srcBoard {
 		moveData["fromListId"] = old.ListID
 		moveData["fromBoardId"] = srcBoard
@@ -781,7 +812,7 @@ func cardArchive(e *ops.Env, in ArchiveIn) (Card, error) {
 			} else {
 				stype = p.ListType
 			}
-			pos, err := positionFor(e.Ctx, tx, target, in.ID, "", "", nil)
+			pos, _, err := positionFor(e.Ctx, tx, target, in.ID, "", "", nil)
 			if err != nil {
 				return err
 			}
@@ -911,7 +942,7 @@ func restoreCardTx(e *ops.Env, tx *sql.Tx, cardID, boardID string) (restoreTxRes
 	now := db.Now()
 	var lands []boards.Landing
 	for _, r := range todo {
-		pos, err := positionFor(e.Ctx, tx, r.target, cardID, "", "", nil)
+		pos, _, err := positionFor(e.Ctx, tx, r.target, cardID, "", "", nil)
 		if err != nil {
 			return out, false, err
 		}

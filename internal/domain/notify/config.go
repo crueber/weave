@@ -37,10 +37,7 @@ func ConfigDB(ctx context.Context, d *db.DB, key string) string {
 	if v := os.Getenv(envName(key)); v != "" {
 		return v
 	}
-	var v string
-	if err := d.QueryRowContext(ctx, `SELECT value FROM config WHERE key=?`, key).Scan(&v); err != nil && err != sql.ErrNoRows {
-		return ""
-	}
+	v, _, _ := d.GetConfigRaw(ctx, key)
 	return v
 }
 
@@ -372,34 +369,42 @@ func init() {
 			if err != nil {
 				return SettingsView{}, err
 			}
+			e.DB.InvalidateConfig()
 			Record(e, ops.Event{Type: "configUpdate", Name: "config.updated", Room: "global", Data: map[string]any{"item": map[string]any{"keys": changedKeys(in)}}})
 			return settingsView(e), nil
 		})
 	ops.Register(ops.Op{Name: "config.logo.upload", Summary: "Upload the branding logo", Method: "POST", MaxBody: 2 << 20, Path: "/config/logo", Auth: ops.AuthAdmin, UI: "POST /ui/admin/config/logo"},
 		func(e *ops.Env, in LogoIn) (OKOut, error) {
-			if in.Logo == nil || len(in.Logo.Data) == 0 {
+			if in.Logo == nil || in.Logo.Len() == 0 {
 				return OKOut{}, ops.Invalid("logo file required")
 			}
-			if len(in.Logo.Data) > 1<<20 {
+			if in.Logo.Len() > 1<<20 {
 				return OKOut{}, ops.Invalid("logo must be at most 1 MiB")
+			}
+			logoData, err := in.Logo.Bytes()
+			if err != nil {
+				return OKOut{}, err
 			}
 			ct := strings.ToLower(strings.SplitN(in.Logo.ContentType, ";", 2)[0])
 			if !logoTypes[ct] {
 				if strings.HasSuffix(strings.ToLower(in.Logo.Name), ".svg") {
 					ct = "image/svg+xml"
 				} else {
-					ct = sniffType(in.Logo.Data)
+					ct = sniffType(logoData)
 				}
 			}
 			if !logoTypes[ct] {
 				return OKOut{}, ops.Invalid("unsupported image type")
 			}
-			err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
-				if err := setConfig(tx, "branding.logoData", base64.StdEncoding.EncodeToString(in.Logo.Data)); err != nil {
+			err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+				if err := setConfig(tx, "branding.logoData", base64.StdEncoding.EncodeToString(logoData)); err != nil {
 					return err
 				}
 				return setConfig(tx, "branding.logoType", ct)
 			})
+			if err == nil {
+				e.DB.InvalidateConfig("branding.logoData", "branding.logoType")
+			}
 			return OKOut{err == nil}, err
 		})
 	ops.Register(ops.Op{Name: "config.logo.delete", Summary: "Remove the branding logo", Method: "DELETE", Path: "/config/logo", Auth: ops.AuthAdmin, UI: "POST /ui/admin/config/logo/delete"},
@@ -410,6 +415,9 @@ func init() {
 				}
 				return setConfig(tx, "branding.logoType", "")
 			})
+			if err == nil {
+				e.DB.InvalidateConfig("branding.logoData", "branding.logoType")
+			}
 			return OKOut{err == nil}, err
 		})
 	ops.Register(ops.Op{Name: "config.logo.get", Summary: "Download the branding logo", Method: "GET", Path: "/config/logo", Auth: ops.AuthPublic, Binary: true, UI: "GET /branding/logo"},
