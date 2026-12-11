@@ -93,10 +93,10 @@ type MoveIn struct {
 	ParentID string `json:"parentId" desc:"New parent project id (you must manage it); empty moves the project to the top level"`
 }
 
-// Children returns the direct sub-projects of parentID that the caller can View (never the others: no name, id or count).
+// Children returns the direct sub-projects of parentID that the caller can open (direct view or container holding visible descendants).
 func Children(e *ops.Env, parentID string) ([]Project, error) {
-	if err := authz.RequireProject(e, parentID, authz.View); err != nil {
-		return nil, err
+	if !authz.CanOpenProject(e, parentID) {
+		return nil, ops.NotFound("project")
 	}
 	rows, err := e.DB.QueryContext(e.Ctx, `SELECT `+projCols+` FROM projects p WHERE p.parent_id=? ORDER BY p.name COLLATE NOCASE, p.id`, uid(e), parentID)
 	if err != nil {
@@ -121,6 +121,11 @@ func Children(e *ops.Env, parentID string) ([]Project, error) {
 	for _, p := range all {
 		l := lv[p.ID]
 		if l < authz.View {
+			if !authz.HasVisibleDescendant(e, p.ID) {
+				continue
+			}
+			redactContainer(&p, nil)
+			out = append(out, p)
 			continue
 		}
 		p.CanManage = l >= authz.Manage
@@ -128,6 +133,7 @@ func Children(e *ops.Env, parentID string) ([]Project, error) {
 		if !p.CanManage {
 			p.PublicToken = ""
 		}
+		applyInheritance(e, &p)
 		out = append(out, p)
 	}
 	return out, nil
@@ -150,7 +156,15 @@ func moveProject(e *ops.Env, in MoveIn) (Project, error) {
 			return err
 		}
 		_, err := tx.ExecContext(e.Ctx, `UPDATE projects SET parent_id=?,updated_at=? WHERE id=?`, nullStr(in.ParentID), db.Now(), in.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		for _, hook := range boards.ProjectMoveHooks {
+			if err := hook(e, tx, in.ID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return Project{}, err

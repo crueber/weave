@@ -2,6 +2,7 @@ package projects
 
 import (
 	"database/sql"
+	"encoding/json"
 	"html/template"
 	"regexp"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"github.com/crueber/weave/internal/agentprompt"
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/domain/notify"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/realtime"
@@ -79,10 +81,24 @@ type Project struct {
 	PublicSlug         string        `json:"publicSlug,omitempty" desc:"optional vanity slug for /p/{slug} (active only while isPublic is true)"`
 	PublicLevel        string        `json:"publicLevel,omitempty" desc:"summary (titles, labels, due/closed, covers) | full (complete read-only cards)"`
 	PublicLiveActivity bool          `json:"publicLiveActivity" desc:"true when live activity updates are enabled on the public project page"`
-	ParentID           string        `json:"parentId,omitempty" desc:"parent project id; absent for a top-level project, and when you cannot open the parent"`
-	Ancestors          []authz.Crumb `json:"ancestors,omitempty" desc:"the parents you can open, outermost first (parents you cannot open are left out; project.get only)"`
-	CreatedAt          string        `json:"createdAt"`
-	UpdatedAt          string        `json:"updatedAt"`
+	ParentID                  string        `json:"parentId,omitempty" desc:"parent project id; absent for a top-level project, and when you cannot open the parent"`
+	Ancestors                 []authz.Crumb `json:"ancestors,omitempty" desc:"the parents you can open, outermost first (parents you cannot open are left out; project.get only)"`
+	IsContainer               bool          `json:"isContainer,omitempty" desc:"true when you can open this project only as a container holding visible sub-projects (its own boards, description and settings are hidden)"`
+	UseProjectLabelsOverride  bool          `json:"useProjectLabelsOverride,omitempty" desc:"true when this project explicitly overrides project-wide labels rather than inheriting"`
+	UseProjectLabelsInherited bool          `json:"useProjectLabelsInherited,omitempty" desc:"true when project-wide labels is currently inherited from an ancestor project"`
+	UseProjectLabelsSource    string        `json:"useProjectLabelsSource,omitempty" desc:"name of the ancestor project providing project-wide labels when inherited"`
+	BackgroundOverride        bool          `json:"backgroundOverride,omitempty" desc:"true when this project explicitly overrides its background rather than inheriting"`
+	BackgroundInherited       bool          `json:"backgroundInherited,omitempty" desc:"true when the current background is inherited from an ancestor project"`
+	BackgroundSource          string        `json:"backgroundSource,omitempty" desc:"name of the ancestor project providing the background when inheriting"`
+	AgentPromptOverride            bool          `json:"agentPromptOverride,omitempty" desc:"true when this project explicitly overrides the project agent prompt rather than inheriting"`
+	AgentPromptInherited           bool          `json:"agentPromptInherited,omitempty" desc:"true when the active custom agent prompt is inherited from an ancestor project"`
+	AgentPromptSource              string        `json:"agentPromptSource,omitempty" desc:"name of the ancestor project providing the agent prompt when inheriting"`
+	LabelIconCategories            []string      `json:"labelIconCategories,omitempty" desc:"enabled label icon category slugs in pickers for boards in this project"`
+	LabelIconCategoriesOverride    bool          `json:"labelIconCategoriesOverride,omitempty" desc:"true when this project explicitly overrides label icon categories rather than inheriting"`
+	LabelIconCategoriesInherited   bool          `json:"labelIconCategoriesInherited,omitempty" desc:"true when label icon categories are inherited from an ancestor project"`
+	LabelIconCategoriesSource      string        `json:"labelIconCategoriesSource,omitempty" desc:"name of the ancestor project providing label icon categories when inherited"`
+	CreatedAt                      string        `json:"createdAt"`
+	UpdatedAt                      string        `json:"updatedAt"`
 }
 
 // BackgroundCSS renders the inline style for a project's background.
@@ -182,15 +198,24 @@ func IsManager(e *ops.Env, projectID string) bool {
 	return authz.ProjectLevel(e, projectID) >= authz.Manage
 }
 
-// Get returns a project the caller may view (not_found otherwise).
+// Get returns a project the caller may open as a member or container (not_found otherwise).
 func Get(e *ops.Env, id string) (Project, error) {
 	l := authz.ProjectLevel(e, id)
-	if l == authz.None {
+	isContainer := l == authz.None && authz.HasVisibleDescendant(e, id)
+	if l == authz.None && !isContainer {
 		return Project{}, ops.NotFound("project")
 	}
 	p, err := scanProject(e.DB.QueryRowContext(e.Ctx, `SELECT `+projCols+` FROM projects p WHERE p.id=?`, uid(e), id))
 	if err != nil {
 		return p, ops.NotFound("project")
+	}
+	anc := authz.VisibleAncestors(e, id)
+	if isContainer {
+		redactContainer(&p, anc)
+		if p.ParentID != "" && !authz.CanOpenProject(e, p.ParentID) {
+			p.ParentID = ""
+		}
+		return p, nil
 	}
 	p.CanManage = l >= authz.Manage
 	p.CanCreateBoard = authz.CanCreateBoardWith(e, l, p.BoardCreation)
@@ -198,8 +223,81 @@ func Get(e *ops.Env, id string) (Project, error) {
 		p.PublicToken = ""
 	}
 	p.ParentID = authz.ParentVisible(e, id)
-	p.Ancestors = authz.VisibleAncestors(e, id)
+	p.Ancestors = anc
+	applyInheritance(e, &p)
 	return p, nil
+}
+
+func redactContainer(p *Project, anc []authz.Crumb) {
+	p.IsContainer = true
+	p.Description = ""
+	p.IsHidden = false
+	p.UseProjectLabels = false
+	p.BackgroundType = ""
+	p.BackgroundColor = ""
+	p.BackgroundGradient = ""
+	p.BackgroundImageID = ""
+	p.OwnerManagerID = ""
+	p.IsFavorite = false
+	p.ManagerUserIDs = []string{}
+	p.BoardCount = 0
+	p.CanManage = false
+	p.BoardCreation = ""
+	p.CanCreateBoard = false
+	p.AgentPrompt = ""
+	p.IsPublic = false
+	p.PublicToken = ""
+	p.PublicSlug = ""
+	p.PublicLevel = ""
+	p.PublicLiveActivity = false
+	p.UseProjectLabelsOverride = false
+	p.UseProjectLabelsInherited = false
+	p.UseProjectLabelsSource = ""
+	p.BackgroundOverride = false
+	p.BackgroundInherited = false
+	p.BackgroundSource = ""
+	p.AgentPromptOverride = false
+	p.AgentPromptInherited = false
+	p.AgentPromptSource = ""
+	p.LabelIconCategories = nil
+	p.LabelIconCategoriesOverride = false
+	p.LabelIconCategoriesInherited = false
+	p.LabelIconCategoriesSource = ""
+	p.Ancestors = anc
+}
+
+func applyInheritance(e *ops.Env, p *Project) {
+	lbl := db.EffectiveUseProjectLabels(e.Ctx, e.DB, p.ID)
+	p.UseProjectLabels = lbl.Value
+	p.UseProjectLabelsOverride = lbl.Override
+	p.UseProjectLabelsInherited = lbl.Inherited
+	if lbl.Inherited {
+		p.UseProjectLabelsSource = lbl.SourceName
+	}
+	bg := db.EffectiveBackgroundOf(e.Ctx, e.DB, p.ID)
+	p.BackgroundType = bg.Type
+	p.BackgroundColor = bg.Color
+	p.BackgroundGradient = bg.Gradient
+	p.BackgroundImageID = bg.ImageID
+	p.BackgroundOverride = bg.Override
+	p.BackgroundInherited = bg.Inherited
+	if !bg.Override && bg.SourceID != "" && bg.SourceID != p.ID {
+		p.BackgroundSource = bg.SourceName
+	}
+	pr := db.EffectiveAgentPrompt(e.Ctx, e.DB, p.ID)
+	p.AgentPrompt = pr.Prompt
+	p.AgentPromptOverride = pr.Override
+	p.AgentPromptInherited = pr.Inherited
+	if !pr.Override && pr.SourceID != "" && pr.SourceID != p.ID {
+		p.AgentPromptSource = pr.SourceName
+	}
+	ico := db.EffectiveLabelIconCategories(e.Ctx, e.DB, p.ID, boards.AllLabelIconCategoryIDs())
+	p.LabelIconCategories = ico.Values
+	p.LabelIconCategoriesOverride = ico.Override
+	p.LabelIconCategoriesInherited = ico.Inherited
+	if !ico.Override && ico.SourceID != "" && ico.SourceID != p.ID {
+		p.LabelIconCategoriesSource = ico.SourceName
+	}
 }
 
 // ListOpts filters List.
@@ -217,16 +315,50 @@ func List(e *ops.Env, o ListOpts) ([]Project, error) {
 	if e.User == nil {
 		return nil, ops.Unauthorized()
 	}
-	q := `SELECT ` + projCols + ` FROM projects p WHERE 1=1`
-	args := []any{uid(e)}
-	// the projects the caller manages or holds a board membership in (authz.ProjectLevel >= View); the admin role
-	// adds none
-	q += ` AND (p.id IN (SELECT project_id FROM project_managers WHERE user_id=?) OR p.id IN (
+	// Collect the projects the caller directly views, plus any read-only container ancestors needed to reach them.
+	directCond := `(p.id IN (SELECT project_id FROM project_managers WHERE user_id=?) OR p.id IN (
 		SELECT b.project_id FROM boards b JOIN board_memberships m ON m.board_id=b.id WHERE m.user_id=? OR
 		m.group_id IN (SELECT group_id FROM user_group_members WHERE user_id=?)))`
-	args = append(args, e.User.UserID, e.User.UserID, e.User.UserID)
+	directArgs := []any{e.User.UserID, e.User.UserID, e.User.UserID}
+	hiddenCond := ""
 	if !o.IncludeHidden {
-		q += ` AND p.is_hidden=0`
+		hiddenCond = ` AND p.is_hidden=0`
+	}
+	drows, err := e.DB.QueryContext(e.Ctx, `SELECT p.id FROM projects p WHERE `+directCond+hiddenCond, directArgs...)
+	if err != nil {
+		return nil, err
+	}
+	var directIDs []string
+	for drows.Next() {
+		var id string
+		if drows.Scan(&id) == nil {
+			directIDs = append(directIDs, id)
+		}
+	}
+	if err := drows.Err(); err != nil {
+		drows.Close()
+		return nil, err
+	}
+	drows.Close()
+
+	containerSet := authz.ContainerAncestors(e, directIDs)
+	containerIDs := make([]string, 0, len(containerSet))
+	for cid := range containerSet {
+		containerIDs = append(containerIDs, cid)
+	}
+
+	q := `SELECT ` + projCols + ` FROM projects p WHERE 1=1`
+	args := []any{uid(e)}
+	if len(containerIDs) > 0 {
+		ph := "?" + strings.Repeat(",?", len(containerIDs)-1)
+		q += ` AND ((` + directCond + hiddenCond + `) OR p.id IN (` + ph + `))`
+		args = append(args, directArgs...)
+		for _, cid := range containerIDs {
+			args = append(args, cid)
+		}
+	} else {
+		q += ` AND ` + directCond + hiddenCond
+		args = append(args, directArgs...)
 	}
 	if s := strings.TrimSpace(o.Search); s != "" {
 		q += ` AND p.name LIKE ? ESCAPE '\'`
@@ -258,31 +390,41 @@ func List(e *ops.Env, o ListOpts) ([]Project, error) {
 	}
 	rows.Close()
 	ids := make([]string, len(out))
+	openable := make(map[string]bool, len(out))
 	for i := range out {
 		ids[i] = out[i].ID
+		openable[out[i].ID] = true
 	}
 	lv := authz.ProjectLevels(e, ids)
-	var parents []string
-	for i := range out {
-		if out[i].ParentID != "" {
-			parents = append(parents, out[i].ParentID)
-		}
-	}
-	plv := authz.ProjectLevels(e, parents)
 	kept := out[:0]
 	for i := range out {
 		l := lv[out[i].ID]
+		if l == authz.None {
+			if !containerSet[out[i].ID] {
+				continue
+			}
+			redactContainer(&out[i], nil)
+			if out[i].ParentID != "" && !openable[out[i].ParentID] && !authz.CanOpenProject(e, out[i].ParentID) {
+				out[i].ParentID = ""
+			}
+			if o.TopOnly && out[i].ParentID != "" {
+				continue
+			}
+			kept = append(kept, out[i])
+			continue
+		}
 		out[i].CanManage = l >= authz.Manage
 		out[i].CanCreateBoard = authz.CanCreateBoardWith(e, l, out[i].BoardCreation)
 		if !out[i].CanManage {
 			out[i].PublicToken = ""
 		}
-		if out[i].ParentID != "" && plv[out[i].ParentID] < authz.View {
+		if out[i].ParentID != "" && !openable[out[i].ParentID] && !authz.CanOpenProject(e, out[i].ParentID) {
 			out[i].ParentID = "" // an id the caller cannot open is not disclosed
 		}
 		if o.TopOnly && out[i].ParentID != "" {
 			continue
 		}
+		applyInheritance(e, &out[i])
 		kept = append(kept, out[i])
 	}
 	return kept, nil
@@ -293,6 +435,7 @@ func (p Project) EventView() Project {
 	p.PublicToken = ""
 	// the actor's view of the tree is not for the room: other subscribers may not be able to open the parents
 	p.ParentID, p.Ancestors = "", nil
+	p.UseProjectLabelsSource, p.BackgroundSource, p.AgentPromptSource, p.LabelIconCategoriesSource = "", "", "", ""
 	return p
 }
 
@@ -328,17 +471,22 @@ type CreateIn struct {
 }
 
 type UpdateIn struct {
-	ID                 string  `path:"id" desc:"Project id"`
-	Name               *string `json:"name" desc:"Project name (max 128)"`
-	Description        *string `json:"description" desc:"Description (max 1024); empty clears"`
-	IsHidden           *bool   `json:"isHidden" desc:"Hide from the home page"`
-	UseProjectLabels   *bool   `json:"useProjectLabels" desc:"Share one label set across all boards of the project"`
-	BackgroundType     *string `json:"backgroundType" desc:"color | gradient | image | empty to clear"`
-	BackgroundColor    *string `json:"backgroundColor" desc:"Hex colour like #1d6fa5 (type color)"`
-	BackgroundGradient *string `json:"backgroundGradient" desc:"Named gradient (type gradient), e.g. ocean-dive"`
-	BackgroundImageID  *string `json:"backgroundImageId" desc:"Uploaded background image id (type image)"`
-	BoardCreation      *string `json:"boardCreation" desc:"Who may create boards: owners (project managers only, the default) | members (also anyone with access to a board of the project; they become the new board's owner)"`
-	AgentPrompt        *string `json:"agentPrompt" desc:"This project's text for the project agent prompt, plain text with {tokens} such as {project_name} {boards} {connect} {questionnaire} (max 20000 characters); empty string, or text equal to the default, goes back to the admin default"`
+	ID                      string  `path:"id" desc:"Project id"`
+	Name                    *string `json:"name" desc:"Project name (max 128)"`
+	Description             *string `json:"description" desc:"Description (max 1024); empty clears"`
+	IsHidden                *bool   `json:"isHidden" desc:"Hide from the home page"`
+	UseProjectLabels        *bool   `json:"useProjectLabels" desc:"Share one label set across all boards of the project"`
+	InheritUseProjectLabels *bool   `json:"inheritUseProjectLabels" desc:"Reset project-wide labels back to inheriting from the parent project (sub-projects only)"`
+	BackgroundType          *string `json:"backgroundType" desc:"color | gradient | image | empty to clear"`
+	BackgroundColor         *string `json:"backgroundColor" desc:"Hex colour like #1d6fa5 (type color)"`
+	BackgroundGradient      *string `json:"backgroundGradient" desc:"Named gradient (type gradient), e.g. ocean-dive"`
+	BackgroundImageID       *string `json:"backgroundImageId" desc:"Uploaded background image id (type image)"`
+	InheritBackground       *bool   `json:"inheritBackground" desc:"Reset background back to inheriting from the parent project (sub-projects only)"`
+	BoardCreation           *string `json:"boardCreation" desc:"Who may create boards: owners (project managers only, the default) | members (also anyone with access to a board of the project; they become the new board's owner)"`
+	AgentPrompt                *string   `json:"agentPrompt" desc:"This project's text for the project agent prompt, plain text with {tokens} such as {project_name} {boards} {connect} {questionnaire} (max 20000 characters); empty string, or text equal to the default, goes back to the admin default"`
+	InheritAgentPrompt         *bool     `json:"inheritAgentPrompt" desc:"Reset agent prompt back to inheriting from the parent project (sub-projects only)"`
+	LabelIconCategories        *[]string `json:"labelIconCategories" desc:"Enabled monochrome label icon categories in pickers for boards in this project (builtin, arrows, geometric, weather, card-suits, music, religious, dice, zodiac, math)"`
+	InheritLabelIconCategories *bool     `json:"inheritLabelIconCategories" desc:"Reset label icon categories back to inheriting from the parent project (sub-projects only)"`
 }
 
 type DeleteIn struct {
@@ -497,17 +645,33 @@ func updateProject(e *ops.Env, in UpdateIn) (Project, error) {
 			return Project{}, ops.Invalid("backgroundType must be color, gradient, image or empty")
 		}
 	}
+	var newIcoJSON string
+	if in.LabelIconCategories != nil {
+		cats, err := boards.NormalizeLabelIconCategories(*in.LabelIconCategories)
+		if err != nil {
+			return Project{}, err
+		}
+		b, _ := json.Marshal(cats)
+		newIcoJSON = string(b)
+	}
 	err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 		var cur Project
-		err := tx.QueryRowContext(e.Ctx, `SELECT name,COALESCE(description,''),is_hidden,use_project_labels,COALESCE(background_type,''),
-			COALESCE(background_color,''),COALESCE(background_gradient,''),COALESCE(background_image_id,''),COALESCE(agent_prompt,''),board_creation
-			FROM projects WHERE id=?`, in.ID).Scan(&cur.Name, &cur.Description, &cur.IsHidden, &cur.UseProjectLabels,
-			&cur.BackgroundType, &cur.BackgroundColor, &cur.BackgroundGradient, &cur.BackgroundImageID, &cur.AgentPrompt, &cur.BoardCreation)
+		var lblOvr, bgOvr, promptOvr, icoOvr bool
+		var icoJSON string
+		var parentID string
+		err := tx.QueryRowContext(e.Ctx, `SELECT name,COALESCE(description,''),is_hidden,use_project_labels,COALESCE(use_project_labels_override,0),COALESCE(background_type,''),
+			COALESCE(background_color,''),COALESCE(background_gradient,''),COALESCE(background_image_id,''),COALESCE(background_override,0),COALESCE(agent_prompt,''),COALESCE(agent_prompt_override,0),board_creation,COALESCE(parent_id,''),
+			COALESCE(label_icon_categories,''),COALESCE(label_icon_categories_override,0)
+			FROM projects WHERE id=?`, in.ID).Scan(&cur.Name, &cur.Description, &cur.IsHidden, &cur.UseProjectLabels, &lblOvr,
+			&cur.BackgroundType, &cur.BackgroundColor, &cur.BackgroundGradient, &cur.BackgroundImageID, &bgOvr, &cur.AgentPrompt, &promptOvr, &cur.BoardCreation, &parentID, &icoJSON, &icoOvr)
 		if err != nil {
 			if db.IsNoRows(err) {
 				return ops.NotFound("project")
 			}
 			return err
+		}
+		if (in.InheritUseProjectLabels != nil && *in.InheritUseProjectLabels || in.InheritBackground != nil && *in.InheritBackground || in.InheritAgentPrompt != nil && *in.InheritAgentPrompt || in.InheritLabelIconCategories != nil && *in.InheritLabelIconCategories) && parentID == "" {
+			return ops.Invalid("only sub-projects can inherit settings from a parent project")
 		}
 		if in.Name != nil {
 			cur.Name = newName
@@ -518,35 +682,65 @@ func updateProject(e *ops.Env, in UpdateIn) (Project, error) {
 		if in.IsHidden != nil {
 			cur.IsHidden = *in.IsHidden
 		}
-		if in.UseProjectLabels != nil {
+		if in.InheritUseProjectLabels != nil && *in.InheritUseProjectLabels {
+			lblOvr = false
+			cur.UseProjectLabels = false
+		} else if in.UseProjectLabels != nil {
 			cur.UseProjectLabels = *in.UseProjectLabels
+			lblOvr = true
 		}
-		if in.BackgroundColor != nil {
-			cur.BackgroundColor = *in.BackgroundColor
-		}
-		if in.BackgroundGradient != nil {
-			cur.BackgroundGradient = *in.BackgroundGradient
-		}
-		if in.BackgroundImageID != nil {
-			if *in.BackgroundImageID != "" {
-				var n int
-				if err := tx.QueryRowContext(e.Ctx, `SELECT COUNT(*) FROM background_images WHERE id=? AND project_id=?`, *in.BackgroundImageID, in.ID).Scan(&n); err != nil {
-					return err
-				}
-				if n == 0 {
-					return ops.NotFound("background image")
-				}
+		if in.InheritBackground != nil && *in.InheritBackground {
+			bgOvr = false
+			cur.BackgroundType = ""
+			cur.BackgroundColor = ""
+			cur.BackgroundGradient = ""
+			cur.BackgroundImageID = ""
+		} else {
+			if in.BackgroundColor != nil {
+				cur.BackgroundColor = *in.BackgroundColor
 			}
-			cur.BackgroundImageID = *in.BackgroundImageID
+			if in.BackgroundGradient != nil {
+				cur.BackgroundGradient = *in.BackgroundGradient
+			}
+			if in.BackgroundImageID != nil {
+				if *in.BackgroundImageID != "" {
+					var n int
+					if err := tx.QueryRowContext(e.Ctx, `SELECT COUNT(*) FROM background_images WHERE id=? AND project_id=?`, *in.BackgroundImageID, in.ID).Scan(&n); err != nil {
+						return err
+					}
+					if n == 0 {
+						return ops.NotFound("background image")
+					}
+				}
+				cur.BackgroundImageID = *in.BackgroundImageID
+			}
+			if in.BackgroundType != nil {
+				cur.BackgroundType = *in.BackgroundType
+			}
+			if in.BackgroundType != nil || in.BackgroundColor != nil || in.BackgroundGradient != nil || in.BackgroundImageID != nil {
+				bgOvr = true
+			}
 		}
-		if in.AgentPrompt != nil {
+		if in.InheritAgentPrompt != nil && *in.InheritAgentPrompt {
+			promptOvr = false
+			cur.AgentPrompt = ""
+		} else if in.AgentPrompt != nil {
 			cur.AgentPrompt = newPrompt
+			if parentID != "" {
+				promptOvr = true
+			} else {
+				promptOvr = newPrompt != ""
+			}
+		}
+		if in.InheritLabelIconCategories != nil && *in.InheritLabelIconCategories {
+			icoOvr = false
+			icoJSON = ""
+		} else if in.LabelIconCategories != nil {
+			icoOvr = true
+			icoJSON = newIcoJSON
 		}
 		if in.BoardCreation != nil {
 			cur.BoardCreation = *in.BoardCreation
-		}
-		if in.BackgroundType != nil {
-			cur.BackgroundType = *in.BackgroundType
 		}
 		switch cur.BackgroundType {
 		case "color":
@@ -562,9 +756,11 @@ func updateProject(e *ops.Env, in UpdateIn) (Project, error) {
 				return ops.Invalid("backgroundImageId is required for type image")
 			}
 		}
-		_, err = tx.ExecContext(e.Ctx, `UPDATE projects SET name=?,description=?,is_hidden=?,use_project_labels=?,background_type=?,background_color=?,
-			background_gradient=?,background_image_id=?,agent_prompt=?,board_creation=?,updated_at=? WHERE id=?`, cur.Name, nullStr(cur.Description), cur.IsHidden, cur.UseProjectLabels,
-			nullStr(cur.BackgroundType), nullStr(cur.BackgroundColor), nullStr(cur.BackgroundGradient), nullStr(cur.BackgroundImageID), nullStr(cur.AgentPrompt), cur.BoardCreation, db.Now(), in.ID)
+		_, err = tx.ExecContext(e.Ctx, `UPDATE projects SET name=?,description=?,is_hidden=?,use_project_labels=?,use_project_labels_override=?,background_type=?,background_color=?,
+			background_gradient=?,background_image_id=?,background_override=?,agent_prompt=?,agent_prompt_override=?,board_creation=?,label_icon_categories=?,label_icon_categories_override=?,updated_at=? WHERE id=?`,
+			cur.Name, nullStr(cur.Description), cur.IsHidden, cur.UseProjectLabels, lblOvr,
+			nullStr(cur.BackgroundType), nullStr(cur.BackgroundColor), nullStr(cur.BackgroundGradient), nullStr(cur.BackgroundImageID), bgOvr,
+			nullStr(cur.AgentPrompt), promptOvr, cur.BoardCreation, nullStr(icoJSON), icoOvr, db.Now(), in.ID)
 		return err
 	})
 	if err != nil {

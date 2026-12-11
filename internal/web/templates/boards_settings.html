@@ -137,11 +137,10 @@
     <label title="No pattern"><input type="radio" name="pattern" value="" data-pat-slug=""{{if not (boardsValidLabelPattern .Pattern)}} checked{{end}}><span class="bs-pat-mini is-none"></span><small>None</small></label>
     {{range boardsLabelPatterns}}<label title="{{.Label}}"><input type="radio" name="pattern" value="{{.Slug}}" data-pat-slug="{{.Slug}}"{{if eq .Slug $.Pattern}} checked{{end}}><span class="bs-pat-mini" data-label-pattern="{{.Slug}}"></span><small>{{.Label}}</small></label>{{end}}
   </div></details>{{end}}
-{{define "bs_label_ico_pop"}}<details class="bs-pop bs-pop-ico"><summary class="bs-ico-mini{{if not (boardsValidLabelIcon .Icon)}} is-none{{end}}" aria-label="Icon: {{if boardsValidLabelIcon .Icon}}{{.Icon}}{{else}}None{{end}}" title="Icon: {{if boardsValidLabelIcon .Icon}}{{.Icon}}{{else}}None{{end}}">{{if boardsValidLabelIcon .Icon}}<svg class="ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{else}}<span aria-hidden="true">&#9675;</span>{{end}}</summary>
-  <div class="bs-ico-pop" role="radiogroup" aria-label="Icon">
-    <label title="No icon"><input type="radio" name="icon" value="" data-ico-slug=""{{if not (boardsValidLabelIcon .Icon)}} checked{{end}}><span class="bs-ico-cell is-none" aria-hidden="true">&times;</span><span class="sr-only">None</span></label>
-    {{range boardsLabelIcons}}<label title="{{.Label}}"><input type="radio" name="icon" value="{{.Slug}}" data-ico-slug="{{.Slug}}"{{if eq .Slug $.Icon}} checked{{end}}><span class="bs-ico-cell"><svg class="ico" aria-hidden="true"><use href="#li-{{.Slug}}"/></svg></span><span class="sr-only">{{.Label}}</span></label>{{end}}
-  </div></details>{{end}}
+{{define "bs_label_ico_pop"}}<span class="bs-ico-wrap" data-ico-field>
+  <input type="hidden" name="icon" value="{{if boardsSVGIconSlug .Icon}}{{boardsSVGIconSlug .Icon}}{{else}}{{.Icon}}{{end}}">
+  <button type="button" class="bs-ico-mini{{if not (boardsValidLabelIcon .Icon)}} is-none{{end}}" data-ico-trigger aria-haspopup="dialog" aria-expanded="false" aria-label="{{if boardsValidLabelIcon .Icon}}Icon: {{.Icon}}{{else}}Choose icon{{end}}" title="{{if boardsValidLabelIcon .Icon}}Icon: {{.Icon}}{{else}}Icon{{end}}">{{if boardsValidLabelIcon .Icon}}{{template "label_icon" dict "Icon" .Icon "Class" ""}}{{else}}<span aria-hidden="true">&#9675;</span>{{end}}</button>
+</span>{{end}}
 
 {{define "boards_set_labels_in"}}<section id="set-labels" class="boards-sec bs-panel{{if eq .Active "labels"}} is-active{{end}}" data-panel="labels" aria-labelledby="set-labels-h">
   <div class="bs-sec-head"><h2 id="set-labels-h">Labels</h2></div>
@@ -173,7 +172,7 @@
       {{range $sg.Labels}}{{$grp := deref .GroupID}}{{if $lo}}
         <div class="bs-label bs-ro" data-id="{{.ID}}">
           <span class="bs-swatch{{if not (boardsHasColor .Color)}} bs-swatch-none{{end}}"{{if boardsHasColor .Color}} style="background:{{boardsHexOf .Color}}"{{end}}{{boardsLabelPatAttr .Pattern}} role="img" aria-label="Colour: {{if boardsHasColor .Color}}{{.Color}}{{else}}None{{end}}"></span>
-          {{if boardsValidLabelIcon .Icon}}<span class="bs-ico-mini"><svg class="ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg></span>{{end}}
+          {{if boardsValidLabelIcon .Icon}}<span class="bs-ico-mini">{{template "label_icon" dict "Icon" .Icon "Class" ""}}</span>{{end}}
           <span class="bs-ro-name">{{if .Name}}{{deref .Name}}{{else}}<i>Unnamed label</i>{{end}}</span>
           {{if boardsValidLabelPattern .Pattern}}<span class="boards-badge">{{.Pattern}}</span>{{end}}
         </div>
@@ -211,6 +210,27 @@
       <label class="sr-only" for="bs-newgroup">New group name</label><input id="bs-newgroup" name="name" placeholder="New group name" required>
       <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="singleSelect" value="true"><input type="hidden" name="singleSelect" value="false"><i aria-hidden="true"></i></span> Single select</label>
       <input type="hidden" name="_board" value="{{.Board.ID}}"><button>Add group</button></form>
+  </div>{{end}}
+  {{if $.Caps.CanEditLabels}}<div id="bs-ico-picker" class="bs-ico-picker" role="dialog" aria-label="Choose label icon" hidden>
+    <div class="bs-ico-head">
+      <input type="search" class="bs-ico-search" data-ico-search placeholder="Search icons and symbols..." aria-label="Search icons and symbols" autocomplete="off">
+      <button type="button" class="bs-ico-clear" data-ico-pick="" data-ico-kind="none">Clear</button>
+    </div>
+    {{if .IconCategories}}
+    <div class="bs-ico-tabs" role="group" aria-label="Icon categories">
+      <button type="button" class="bs-ico-tab is-active" data-ico-tab="all" aria-pressed="true">All</button>
+      {{range .IconCategories}}<button type="button" class="bs-ico-tab" data-ico-tab="{{.ID}}" aria-pressed="false">{{.Title}}</button>{{end}}
+    </div>
+    <div class="bs-ico-body">
+      {{range .IconCategories}}{{$cat := .}}<section class="bs-ico-group" data-ico-cat="{{$cat.ID}}">
+        <h3 class="bs-ico-cat-h">{{$cat.Title}}</h3>
+        <div class="bs-ico-grid">
+          {{range $cat.Items}}<button type="button" class="bs-ico-cell" data-ico-pick="{{.Value}}" data-ico-kind="{{if .IsSVG}}svg{{else}}sym{{end}}"{{if not .IsSVG}} data-ico-glyph="{{boardsSymbolGlyph .Value}}"{{end}} data-ico-q="{{.Label}} {{.Keywords}} {{$cat.Title}} {{.Value}}" title="{{.Label}}" aria-label="{{.Label}}">{{template "label_icon" dict "Icon" .Value "Class" ""}}</button>{{end}}
+        </div>
+      </section>{{end}}
+      <p class="bs-ico-empty" data-ico-empty hidden>No matching icons</p>
+    </div>
+    {{else}}<p class="bs-empty-row">All icon categories are disabled in Project settings.</p>{{end}}
   </div>{{end}}
 </section>{{end}}
 
@@ -326,8 +346,8 @@
 {{define "bs_cc_preview"}}{{$a := "#8a5cf0"}}{{$b := "#d6455d"}}{{$an := "Design"}}{{$bn := "Urgent"}}{{$pat := ""}}{{$icoA := ""}}{{$icoB := ""}}{{$hasA := false}}{{$hasB := false}}
   {{range .LabelRows}}{{$h := boardsHexOf .Color}}{{if and (not $hasA) $h}}{{$a = $h}}{{$an = deref .Name}}{{if boardsValidLabelIcon .Icon}}{{$icoA = .Icon}}{{end}}{{$hasA = true}}{{else if and (not $hasB) (or .Name $h)}}{{$b = $h}}{{$bn = deref .Name}}{{if boardsValidLabelIcon .Icon}}{{$icoB = .Icon}}{{else}}{{$icoB = ""}}{{end}}{{$hasB = true}}{{end}}{{if and (not $pat) (boardsValidLabelPattern .Pattern)}}{{$pat = .Pattern}}{{end}}{{end}}
   <article class="boards-tile bs-cc-tile"{{if eq .Board.CardColorMode "fill"}} data-card-fill="1" style="--card-color:{{$a}}"{{if $pat}} data-card-pattern="{{$pat}}"{{end}}{{end}}>
-    {{if eq .Board.CardColorMode "fill"}}<div class="boards-tile-labels boards-lchips"><span class="boards-lchip">{{if $icoB}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{$icoB}}"/></svg>{{end}}{{if $bn}}{{$bn}}{{else}}High{{end}}</span></div>
-    {{else}}<div class="boards-tile-labels"><span class="boards-label bs-cc-label" style="background:{{$a}}"{{boardsLabelPatAttr $pat}}><span class="boards-label-text">{{if $icoA}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{$icoA}}"/></svg>{{end}}{{$an}}</span></span><span class="boards-label bs-cc-label"{{if $b}} style="background:{{$b}}"{{else}} data-label-neutral="1"{{end}}><span class="boards-label-text">{{if $icoB}}<svg class="ico boards-lab-ico" aria-hidden="true"><use href="#li-{{$icoB}}"/></svg>{{end}}{{if $bn}}{{$bn}}{{else}}High{{end}}</span></span></div>{{end}}
+    {{if eq .Board.CardColorMode "fill"}}<div class="boards-tile-labels boards-lchips"><span class="boards-lchip">{{if $icoB}}{{template "label_icon" dict "Icon" $icoB "Class" "boards-lab-ico"}}{{end}}{{if $bn}}{{$bn}}{{else}}High{{end}}</span></div>
+    {{else}}<div class="boards-tile-labels"><span class="boards-label bs-cc-label" style="background:{{$a}}"{{boardsLabelPatAttr $pat}}><span class="boards-label-text">{{if $icoA}}{{template "label_icon" dict "Icon" $icoA "Class" "boards-lab-ico"}}{{end}}{{$an}}</span></span><span class="boards-label bs-cc-label"{{if $b}} style="background:{{$b}}"{{else}} data-label-neutral="1"{{end}}><span class="boards-label-text">{{if $icoB}}{{template "label_icon" dict "Icon" $icoB "Class" "boards-lab-ico"}}{{end}}{{if $bn}}{{$bn}}{{else}}High{{end}}</span></span></div>{{end}}
     <div class="boards-tile-name"><span class="boards-tile-link">Write the launch announcement</span></div>
     <div class="boards-tile-meta"><span class="boards-due boards-due-overdue">Overdue &middot; Nov 9</span></div>
   </article>{{end}}

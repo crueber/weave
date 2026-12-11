@@ -4,7 +4,7 @@
   <header class="projects-hero{{if .Data.P.BackgroundType}} has-bg{{end}}{{if eq .Data.P.BackgroundType "image"}} has-image{{end}}">
     <div class="projects-hero-band" style="{{projects_hero .Data.P}}" aria-hidden="true"></div>
     <div class="projects-hero-tools">
-      {{template "projects-star" dict "P" .Data.P "Ctx" "page"}}
+      {{if .Data.Caps.CanFavorite}}{{template "projects-star" dict "P" .Data.P "Ctx" "page"}}{{end}}
       <a class="projects-hero-btn" href="/projects/{{.Data.P.ID}}/calendar">Calendar</a>
       {{if .Data.Caps.CanConnectAgent}}<button type="button" class="projects-hero-btn" data-cap="project-connect-agent" hx-get="/ui/agent-prompt?scope=project&amp;id={{.Data.P.ID}}" hx-target="#modal" hx-swap="innerHTML">Connect an agent</button>{{end}}
       {{if .Data.Caps.CanManage}}<a class="projects-hero-btn" data-cap="project-settings" href="/projects/{{.Data.P.ID}}/settings">Project settings</a>{{end}}
@@ -19,7 +19,7 @@
     </div>
   </header>
   <div id="projects-children" class="projects-children-slot" hx-get="/ui/projects/{{.Data.P.ID}}/children" hx-trigger="load" hx-swap="outerHTML"></div>
-  <div class="projects-boards">
+  {{if not .Data.P.IsContainer}}<div class="projects-boards">
     <div class="projects-boards-head">
       <h2>Boards</h2>
       <div class="plive-bar" role="group" aria-label="Live activity controls">
@@ -29,7 +29,7 @@
       </div>
     </div>
     {{template "projects-boards-body" .Data}}
-  </div>
+  </div>{{end}}
 </section>
 <div id="plive-root" class="plive" role="region" aria-label="Live project activity" hidden></div>
 <div id="plive-sr" class="sr-only" aria-live="polite" aria-atomic="true"></div>
@@ -40,7 +40,7 @@
 {{define "projects-children"}}{{with .Data}}{{if or .Items .CanCreate}}<section id="projects-children" class="projects-boards projects-children" aria-labelledby="projects-children-h">
   <div class="projects-boards-head"><h2 id="projects-children-h">Sub-projects</h2>
     {{if .CanCreate}}<button type="button" class="projects-hero-btn" data-cap="project-new-subproject" hx-get="/ui/projects/{{.P.ID}}/new" hx-target="#modal">New sub-project</button>{{end}}</div>
-  {{if .Items}}<div class="projects-grid">{{range .Items}}<a class="projects-board psub" href="/projects/{{.P.ID}}" data-subproject-id="{{.P.ID}}" data-subproject-name="{{.P.Name}}"{{if .P.CanCreateBoard}} data-board-drop="1"{{end}}><span class="pb-head"><span class="pb-name" title="{{.P.Name}}">{{.P.Name}}</span></span><span class="psub-meta"><b>{{.Open}}</b> open &middot; {{.Boards}} board{{if ne .Boards 1}}s{{end}}</span></a>{{end}}</div>{{end}}
+  {{if .Items}}<div class="projects-grid">{{range .Items}}<a class="projects-board psub" href="/projects/{{.P.ID}}" data-subproject-id="{{.P.ID}}" data-subproject-name="{{.P.Name}}"{{if .P.CanCreateBoard}} data-board-drop="1"{{end}}><span class="pb-head"><span class="pb-name" title="{{.P.Name}}">{{.P.Name}}</span></span><span class="psub-meta"><b>{{.Open}}</b> open &middot; {{if .P.IsContainer}}sub-projects{{else}}{{.Boards}} board{{if ne .Boards 1}}s{{end}}{{end}}</span></a>{{end}}</div>{{end}}
 </section>{{else}}<div id="projects-children" hidden></div>{{end}}{{end}}{{end}}
 
 {{define "projects-new-sub"}}{{with .Data}}<form class="projects-dialog" hx-post="/ui/projects" hx-target="#toasts" hx-swap="beforeend">

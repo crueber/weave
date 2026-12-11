@@ -505,16 +505,22 @@ type projBoardMeta struct {
 // Boards are ordered root project first, then descendant projects by name/id, and by position/id within a board's
 // project.
 func projectBoardsViewable(e *ops.Env, projectID, boardFilter string, includeSubprojects bool) (string, []projBoardMeta, []string, error) {
-	if err := authz.RequireProject(e, projectID, authz.View); err != nil {
-		return "", nil, nil, err
+	if !authz.CanOpenProject(e, projectID) {
+		return "", nil, nil, ops.NotFound("project")
 	}
 	var projName string
 	if err := e.DB.QueryRowContext(e.Ctx, `SELECT name FROM projects WHERE id=?`, projectID).Scan(&projName); err != nil {
 		return "", nil, nil, ops.NotFound("project")
 	}
-	projectIDs := []string{projectID}
+	var projectIDs []string
+	if authz.ProjectLevel(e, projectID) >= authz.View {
+		projectIDs = append(projectIDs, projectID)
+	}
 	if includeSubprojects {
 		projectIDs = append(projectIDs, authz.VisibleSubtree(e, projectID)...)
+	}
+	if len(projectIDs) == 0 {
+		return projName, nil, nil, nil
 	}
 	qargs := make([]any, 0, len(projectIDs)+1)
 	for _, id := range projectIDs {

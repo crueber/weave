@@ -1728,7 +1728,7 @@ Create a label on a board (project-wide when the project uses project labels)
 | `--name` | body | string |  | label name (may be empty for colour/pattern/icon-only labels) |
 | `--color` | body | string |  | palette colour name (e.g. berry-red), #rrggbb, or empty for no colour |
 | `--pattern` | body | string |  | optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo) |
-| `--icon` | body | string |  | optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book) |
+| `--icon` | body | string |  | optional monochrome icon: built-in slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), religious SVG slug (rel-*), or supported monochrome UTF-8 symbol |
 | `--groupId` | body | string |  | label group id (or empty for ungrouped) |
 | `--position` | body | number |  |  |
 
@@ -1773,7 +1773,7 @@ Create a project-wide label (project manager)
 | `--name` | body | string |  | label name (may be empty for colour/pattern/icon-only labels) |
 | `--color` | body | string |  | palette colour name, #rrggbb, or empty for no colour |
 | `--pattern` | body | string |  | optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo) |
-| `--icon` | body | string |  | optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book) |
+| `--icon` | body | string |  | optional monochrome icon: built-in slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), religious SVG slug (rel-*), or supported monochrome UTF-8 symbol |
 | `--groupId` | body | string |  | project label group id (or empty for ungrouped) |
 | `--position` | body | number |  |  |
 
@@ -1797,7 +1797,7 @@ Update a label's name, colour, pattern, icon or group
 | `--name` | body | string |  |  |
 | `--color` | body | string |  | palette colour name, #rrggbb, or empty string to clear colour |
 | `--pattern` | body | string |  | flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo), or empty string to clear pattern |
-| `--icon` | body | string |  | monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), or empty string to clear icon |
+| `--icon` | body | string |  | monochrome icon (built-in slug, religious SVG slug rel-*, supported monochrome UTF-8 symbol, or empty string to clear icon) |
 | `--groupId` | body | string |  | label group id, or empty string to remove the label from its group |
 
 ## labelgroup
@@ -2475,12 +2475,17 @@ Update a project (name, description, hidden, labels toggle, who may create board
 | `--description` | body | string |  | Description (max 1024); empty clears |
 | `--isHidden` | body | bool |  | Hide from the home page |
 | `--useProjectLabels` | body | bool |  | Share one label set across all boards of the project |
+| `--inheritUseProjectLabels` | body | bool |  | Reset project-wide labels back to inheriting from the parent project (sub-projects only) |
 | `--backgroundType` | body | string |  | color \| gradient \| image \| empty to clear |
 | `--backgroundColor` | body | string |  | Hex colour like #1d6fa5 (type color) |
 | `--backgroundGradient` | body | string |  | Named gradient (type gradient), e.g. ocean-dive |
 | `--backgroundImageId` | body | string |  | Uploaded background image id (type image) |
+| `--inheritBackground` | body | bool |  | Reset background back to inheriting from the parent project (sub-projects only) |
 | `--boardCreation` | body | string |  | Who may create boards: owners (project managers only, the default) \| members (also anyone with access to a board of the project; they become the new board's owner) |
 | `--agentPrompt` | body | string |  | This project's text for the project agent prompt, plain text with {tokens} such as {project_name} {boards} {connect} {questionnaire} (max 20000 characters); empty string, or text equal to the default, goes back to the admin default |
+| `--inheritAgentPrompt` | body | bool |  | Reset agent prompt back to inheriting from the parent project (sub-projects only) |
+| `--labelIconCategories` | body | array<string> |  | Enabled monochrome label icon categories in pickers for boards in this project (builtin, arrows, geometric, weather, card-suits, music, religious, dice, zodiac, math) |
+| `--inheritLabelIconCategories` | body | bool |  | Reset label icon categories back to inheriting from the parent project (sub-projects only) |
 
 ## search
 

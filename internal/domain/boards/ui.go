@@ -10,6 +10,7 @@ import (
 
 	"github.com/crueber/weave/internal/agentprompt"
 	"github.com/crueber/weave/internal/authz"
+	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/domain/notify"
 	"github.com/crueber/weave/internal/ops"
@@ -499,7 +500,8 @@ func renderProjectLabels(c *web.Ctx, projectID string) error {
 		}
 		rows.Close()
 	}
-	return c.RenderBlock("boards_list.html", "boards_projlabels", map[string]any{"ProjectID": projectID, "Labels": ls, "Groups": gs, "CanEdit": authz.Project(c.Env, projectID).CanManage})
+	cats := EnabledLabelIconCategories(c.R.Context(), c.Env.DB, projectID)
+	return c.RenderBlock("boards_list.html", "boards_projlabels", map[string]any{"ProjectID": projectID, "Labels": ls, "Groups": gs, "IconCategories": cats, "CanEdit": authz.Project(c.Env, projectID).CanManage})
 }
 
 // PublicProjectsHandler is installed by the projects domain to serve GET /public/projects/{token}.
@@ -537,6 +539,7 @@ type SettingsData struct {
 	AllGroups        []UserOpt // every user group, for the template visibility picker
 	Labels           []Label
 	LabelGroups      []LabelGroup
+	IconCategories   []LabelIconCategory
 	Saved            []SavedFilter
 	UseProjectLabels bool
 	ProjectName      string
@@ -619,6 +622,9 @@ func loadSettings(c *web.Ctx, boardID, section string) (*SettingsData, error) {
 	if full || section == "boards_set_sharing" {
 		_ = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT COALESCE(is_public,0) FROM projects WHERE id=?`, d.Board.ProjectID).Scan(&sd.ProjectIsPublic)
 	}
+	if full || section == "boards_set_labels" {
+		sd.IconCategories = EnabledLabelIconCategories(c.R.Context(), c.Env.DB, d.Board.ProjectID)
+	}
 	if full || section == "boards_set_labels" || section == "boards_set_views" {
 		for i, l := range sd.Labels {
 			r := LabelRow{Label: l}
@@ -699,7 +705,8 @@ func loadSettings(c *web.Ctx, boardID, section string) (*SettingsData, error) {
 		}
 	}
 	if full || section == "boards_set_general" || section == "boards_set_labels" || section == "boards_set_move" {
-		_ = c.Env.DB.QueryRowContext(c.R.Context(), `SELECT name,use_project_labels FROM projects WHERE id=?`, d.Board.ProjectID).Scan(&sd.ProjectName, &sd.UseProjectLabels)
+		_ = c.Env.DB.QueryRowContext(c.R.Context(), `SELECT name FROM projects WHERE id=?`, d.Board.ProjectID).Scan(&sd.ProjectName)
+		sd.UseProjectLabels = db.EffectiveUseProjectLabels(c.R.Context(), c.Env.DB, d.Board.ProjectID).Value
 	}
 	if full || section == "boards_set_move" {
 		var parts []string

@@ -43,7 +43,10 @@ func scanLabel(r interface{ Scan(...any) error }) (Label, error) {
 }
 
 func projectOfBoard(e *ops.Env, boardID string) (pid string, useProject bool) {
-	_ = e.DB.QueryRowContext(e.Ctx, `SELECT b.project_id,p.use_project_labels FROM boards b JOIN projects p ON p.id=b.project_id WHERE b.id=?`, boardID).Scan(&pid, &useProject)
+	_ = e.DB.QueryRowContext(e.Ctx, `SELECT project_id FROM boards WHERE id=?`, boardID).Scan(&pid)
+	if pid != "" {
+		useProject = db.EffectiveUseProjectLabels(e.Ctx, e.DB, pid).Value
+	}
 	return
 }
 
@@ -140,7 +143,7 @@ type LabelCreateIn struct {
 	Name     string   `json:"name" desc:"label name (may be empty for colour/pattern/icon-only labels)"`
 	Color    string   `json:"color" desc:"palette colour name (e.g. berry-red), #rrggbb, or empty for no colour"`
 	Pattern  string   `json:"pattern" desc:"optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo)"`
-	Icon     string   `json:"icon" desc:"optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"`
+	Icon     string   `json:"icon" desc:"optional monochrome icon: built-in slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), religious SVG slug (rel-*), or supported monochrome UTF-8 symbol"`
 	GroupID  string   `json:"groupId" desc:"label group id (or empty for ungrouped)"`
 	Position *float64 `json:"position"`
 }
@@ -152,7 +155,7 @@ type ProjectLabelCreateIn struct {
 	Name      string   `json:"name" desc:"label name (may be empty for colour/pattern/icon-only labels)"`
 	Color     string   `json:"color" desc:"palette colour name, #rrggbb, or empty for no colour"`
 	Pattern   string   `json:"pattern" desc:"optional flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo)"`
-	Icon      string   `json:"icon" desc:"optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"`
+	Icon      string   `json:"icon" desc:"optional monochrome icon: built-in slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), religious SVG slug (rel-*), or supported monochrome UTF-8 symbol"`
 	GroupID   string   `json:"groupId" desc:"project label group id (or empty for ungrouped)"`
 	Position  *float64 `json:"position"`
 }
@@ -161,7 +164,7 @@ type LabelUpdateIn struct {
 	Name    *string `json:"name"`
 	Color   *string `json:"color" desc:"palette colour name, #rrggbb, or empty string to clear colour"`
 	Pattern *string `json:"pattern" desc:"flat pattern slug (dots, grid, diagonal, crosshatch, diamonds, hexagons, waves, topography, herringbone, isometric, arches, terrazzo), or empty string to clear pattern"`
-	Icon    *string `json:"icon" desc:"monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), or empty string to clear icon"`
+	Icon    *string `json:"icon" desc:"monochrome icon (built-in slug, religious SVG slug rel-*, supported monochrome UTF-8 symbol, or empty string to clear icon)"`
 	GroupID *string `json:"groupId" desc:"label group id, or empty string to remove the label from its group"`
 }
 type LabelMoveIn struct {

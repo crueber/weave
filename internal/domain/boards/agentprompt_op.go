@@ -7,6 +7,7 @@ import (
 	"github.com/crueber/weave/internal/agentprompt"
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/config"
+	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/domain/notify"
 	"github.com/crueber/weave/internal/ops"
 )
@@ -192,10 +193,10 @@ func BuildPrompt(e *ops.Env, in AgentPromptIn) (AgentPromptOut, error) {
 		if err != nil {
 			return AgentPromptOut{}, err
 		}
-		var own string
-		if err := e.DB.QueryRowContext(e.Ctx, `SELECT name,COALESCE(agent_prompt,'') FROM projects WHERE id=?`, pc.ProjectID).Scan(&d.ProjectName, &own); err != nil {
+		if err := e.DB.QueryRowContext(e.Ctx, `SELECT name FROM projects WHERE id=?`, pc.ProjectID).Scan(&d.ProjectName); err != nil {
 			return AgentPromptOut{}, ops.NotFound("project")
 		}
+		own := db.EffectiveAgentPrompt(e.Ctx, e.DB, pc.ProjectID).Prompt
 		d.Custom, source = promptText(e, in.Scope, own)
 		d.ProjectID = pc.ProjectID
 		bs, err := ops.Typed[[]Board](e, "board.list", BoardListIn{ProjectID: pc.ProjectID})

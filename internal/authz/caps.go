@@ -1,6 +1,9 @@
 package authz
 
-import "github.com/crueber/weave/internal/ops"
+import (
+	"github.com/crueber/weave/internal/db"
+	"github.com/crueber/weave/internal/ops"
+)
 
 // Capabilities: what the caller may do on a page, computed from the SAME predicates the ops enforce.
 //
@@ -40,9 +43,11 @@ func Home(e *ops.Env) HomeCaps {
 
 // ProjectCaps is what a project page and its settings may offer.
 type ProjectCaps struct {
-	ProjectID string
-	Level     Level
-	CanView   bool // project.get, project.favorite, agent.prompt (scope project)
+	ProjectID   string
+	Level       Level
+	CanView     bool // project.get, project.favorite, agent.prompt (scope project)
+	CanOpen     bool // direct View OR container-only ancestor with visible descendant(s)
+	IsContainer bool // true when caller only sees this ancestor as a container shell
 	// CanManage gates the settings page as a whole and every project.* write: project.update (General, Background,
 	// Agents prompt text), project.delete, project.manager.add/remove, project base custom fields, background images,
 	// project labels, board.move (board order).
@@ -62,12 +67,20 @@ type ProjectCaps struct {
 func Project(e *ops.Env, projectID string) ProjectCaps {
 	l := ProjectLevel(e, projectID)
 	pc := ProjectCaps{ProjectID: projectID, Level: l, CanView: l >= View, CanManage: l >= Manage, CanShare: l >= Manage}
-	pc.CanFavorite = pc.CanView && e.User != nil
-	pc.CanConnectAgent = pc.CanView && e.User != nil
-	pc.CanCreateBoard = pc.CanView && canCreateBoardAt(e, projectID, l)
-	pc.CanRemoveOwnerManager = pc.CanManage && CanRemoveOwningManager(e, projectID)
-	pc.CanCreateSubProject = CanCreateSubProject(e, projectID)
-	pc.CanMove = pc.CanManage
+	if pc.CanView {
+		pc.CanOpen = true
+		pc.CanFavorite = e.User != nil
+		pc.CanConnectAgent = e.User != nil
+		pc.CanCreateBoard = canCreateBoardAt(e, projectID, l)
+		pc.CanRemoveOwnerManager = pc.CanManage && CanRemoveOwningManager(e, projectID)
+		pc.CanCreateSubProject = CanCreateSubProject(e, projectID)
+		pc.CanMove = pc.CanManage
+		return pc
+	}
+	if HasVisibleDescendant(e, projectID) {
+		pc.IsContainer = true
+		pc.CanOpen = true
+	}
 	return pc
 }
 
@@ -182,21 +195,23 @@ type boardFacts struct {
 func loadBoardFacts(e *ops.Env, boardID string) (boardFacts, bool) {
 	var f boardFacts
 	if e.User == nil {
-		if e.DB.QueryRowContext(e.Ctx, `SELECT b.project_id,b.is_public,COALESCE(p.use_project_labels,0),COALESCE(p.board_creation,'owners') FROM boards b LEFT JOIN projects p ON p.id=b.project_id WHERE b.id=?`, boardID).
-			Scan(&f.projectID, &f.public, &f.useProjectLabels, &f.boardCreation) != nil {
+		if e.DB.QueryRowContext(e.Ctx, `SELECT b.project_id,b.is_public,COALESCE(p.board_creation,'owners') FROM boards b LEFT JOIN projects p ON p.id=b.project_id WHERE b.id=?`, boardID).
+			Scan(&f.projectID, &f.public, &f.boardCreation) != nil {
 			return f, false
 		}
+		f.useProjectLabels = db.EffectiveUseProjectLabels(e.Ctx, e.DB, f.projectID).Value
 		if f.public {
 			f.level = View
 		}
 		return f, true
 	}
-	if e.DB.QueryRowContext(e.Ctx, `SELECT b.project_id,b.is_public,COALESCE(p.use_project_labels,0),COALESCE(p.board_creation,'owners'),
+	if e.DB.QueryRowContext(e.Ctx, `SELECT b.project_id,b.is_public,COALESCE(p.board_creation,'owners'),
 		EXISTS(SELECT 1 FROM project_managers pm WHERE pm.project_id=b.project_id AND pm.user_id=?)
 		FROM boards b LEFT JOIN projects p ON p.id=b.project_id WHERE b.id=?`, e.User.UserID, boardID).
-		Scan(&f.projectID, &f.public, &f.useProjectLabels, &f.boardCreation, &f.isPM) != nil {
+		Scan(&f.projectID, &f.public, &f.boardCreation, &f.isPM) != nil {
 		return f, false
 	}
+	f.useProjectLabels = db.EffectiveUseProjectLabels(e.Ctx, e.DB, f.projectID).Value
 	best := None
 	hasMember := false
 	rows, err := e.DB.QueryContext(e.Ctx, `SELECT role, can_comment, COALESCE(user_id=?, 0) FROM board_memberships WHERE board_id=? AND

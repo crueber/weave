@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crueber/weave/internal/authz"
+	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/domain/auth"
 	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/ops"
@@ -151,6 +152,12 @@ func publicProjectBackground(c *web.Ctx, bySlug bool) error {
 	}
 	var fn string
 	err = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT file FROM background_images WHERE id=? AND project_id=?`, p.BackgroundImageID, p.ID).Scan(&fn)
+	if err != nil || fn == "" {
+		eff := db.EffectiveBackgroundOf(c.Env.Ctx, c.Env.DB, p.ID)
+		if eff.Type == "image" && eff.ImageID == p.BackgroundImageID && eff.SourceID != "" {
+			err = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT file FROM background_images WHERE id=? AND project_id=?`, p.BackgroundImageID, eff.SourceID).Scan(&fn)
+		}
+	}
 	if err != nil || fn == "" {
 		return ops.NotFound("image")
 	}

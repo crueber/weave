@@ -348,7 +348,11 @@ func ProjectStats(e *ops.Env, projectID string, boardIDs []string) (ProjectPulse
 // (a visible grandchild under a hidden child counts, counts only), plus the number of projects rolled in. Callers
 // still filter the ids through authz.BoardLevels (ProjectStats does).
 func ProjectBoardIDsRolledUp(e *ops.Env, projectID string) (ids []string, projects int, err error) {
-	pids := append([]string{projectID}, authz.VisibleSubtree(e, projectID)...)
+	var pids []string
+	if authz.ProjectLevel(e, projectID) >= authz.View {
+		pids = append(pids, projectID)
+	}
+	pids = append(pids, authz.VisibleSubtree(e, projectID)...)
 	for i := 0; i < len(pids); i += 500 {
 		chunk := pids[i:min(i+500, len(pids))]
 		args := make([]any, len(chunk))
@@ -383,7 +387,7 @@ func ProjectStatsRolled(e *ops.Env, projectID string) (ProjectPulse, error) {
 	if err != nil {
 		return out, err
 	}
-	if n > 1 {
+	if n > 1 || (n > 0 && authz.ProjectLevel(e, projectID) < authz.View) {
 		out.Projects, out.IncludesChildren = n, true
 	}
 	return out, nil
@@ -540,11 +544,14 @@ func init() {
 }
 
 func projectStatsOp(e *ops.Env, in ProjectStatsIn) (ProjectPulse, error) {
-	if err := authz.RequireProject(e, in.ProjectID, authz.View); err != nil {
-		return ProjectPulse{}, err
+	if !authz.CanOpenProject(e, in.ProjectID) {
+		return ProjectPulse{}, ops.NotFound("project")
 	}
 	if !in.Own {
 		return ProjectStatsRolled(e, in.ProjectID)
+	}
+	if authz.ProjectLevel(e, in.ProjectID) < authz.View {
+		return ProjectStats(e, in.ProjectID, nil)
 	}
 	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id FROM boards WHERE project_id=? AND is_template=0 ORDER BY position, id`, in.ProjectID)
 	if err != nil {

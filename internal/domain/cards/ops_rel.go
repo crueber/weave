@@ -346,7 +346,8 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 		}
 		rows.Close()
 	}
-	if rows, err := e.DB.QueryContext(e.Ctx, labelGroupsOfBoard, boardID, o.ProjectID, o.ProjectID); err == nil {
+	useProjLabels := db.EffectiveUseProjectLabels(e.Ctx, e.DB, o.ProjectID).Value
+	if rows, err := e.DB.QueryContext(e.Ctx, labelGroupsOfBoard, boardID, o.ProjectID, useProjLabels); err == nil {
 		for rows.Next() {
 			var g LabelGroupOpt
 			_ = rows.Scan(&g.ID, &g.Name, &g.SingleSelect, &g.Position)
@@ -361,7 +362,7 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 	// only when the caller may change it here). Another board the card is already on is left out: moving this
 	// placement there would be a conflict (the board switcher shows the card on that board instead).
 	if !o.CanEditHere {
-		o, err = optionsPeople(e, o, boardID)
+		o, err = optionsPeople(e, o, boardID, useProjLabels)
 		if err == nil && !isMember {
 			o.Members = redactPublicUserOpts(e, o.Members)
 		}
@@ -395,7 +396,7 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 			}
 		}
 	}
-	o, err = optionsPeople(e, o, boardID)
+	o, err = optionsPeople(e, o, boardID, useProjLabels)
 	if err == nil && !isMember {
 		o.Members = redactPublicUserOpts(e, o.Members)
 	}
@@ -403,7 +404,7 @@ func cardOptions(e *ops.Env, in OptionsIn) (Options, error) {
 }
 
 // optionsPeople adds the board members and the board's labels a card editor picks from (card.options).
-func optionsPeople(e *ops.Env, o Options, boardID string) (Options, error) {
+func optionsPeople(e *ops.Env, o Options, boardID string, useProjLabels bool) (Options, error) {
 	if rows, err := e.DB.QueryContext(e.Ctx, `SELECT u.id,u.name,COALESCE(u.username,'') FROM users u WHERE u.deleted_at IS NULL AND u.is_deactivated=0 AND (
 		u.id IN (SELECT user_id FROM board_memberships WHERE board_id=?1 AND user_id IS NOT NULL) OR
 		u.id IN (SELECT gm.user_id FROM user_group_members gm JOIN board_memberships bm ON bm.group_id=gm.group_id WHERE bm.board_id=?1) OR
@@ -415,7 +416,7 @@ func optionsPeople(e *ops.Env, o Options, boardID string) (Options, error) {
 		}
 		rows.Close()
 	}
-	if rows, err := e.DB.QueryContext(e.Ctx, labelsOfBoard, boardID, o.ProjectID, o.ProjectID); err == nil {
+	if rows, err := e.DB.QueryContext(e.Ctx, labelsOfBoard, boardID, o.ProjectID, useProjLabels); err == nil {
 		for rows.Next() {
 			var l LabelOpt
 			_ = rows.Scan(&l.ID, &l.Name, &l.Color, &l.Pattern, &l.Icon, &l.GroupID, &l.GroupName, &l.SingleSelect)

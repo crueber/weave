@@ -14,6 +14,9 @@ import (
 // Registered by cards (template_project_id) and cardextras (detaching source-project base_custom_field_groups).
 var BoardMoveHooks []func(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, newProjectID string) error
 
+// ProjectMoveHooks run inside the transaction of project.move after projects.parent_id is updated.
+var ProjectMoveHooks []func(e *ops.Env, tx *sql.Tx, projectID string) error
+
 // MoveTargetsIn is board.move.targets's input.
 type MoveTargetsIn struct {
 	ID    string `path:"id" desc:"board id"`
@@ -262,8 +265,7 @@ func migrateProjectLabelsOnMove(ctx context.Context, tx *sql.Tx, boardID, oldPro
 		return err
 	}
 
-	var dstUsesProjectLabels bool
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(use_project_labels,0) FROM projects WHERE id=?`, newProjectID).Scan(&dstUsesProjectLabels)
+	dstUsesProjectLabels := db.EffectiveUseProjectLabels(ctx, tx, newProjectID).Value
 
 	groupMap := map[string]string{}
 	groupPos := maxPos(ctx, tx, "label_groups", "board_id=?", boardID)

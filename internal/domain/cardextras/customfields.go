@@ -481,8 +481,27 @@ func init() {
 		}
 		var base any
 		if in.BaseGroupID != "" {
+			var boardProj string
+			if err := e.DB.QueryRowContext(e.Ctx, `SELECT project_id FROM boards WHERE id=?`, board).Scan(&boardProj); err != nil {
+				return GroupItem{}, ops.NotFound("board")
+			}
+			ancIDs, err := db.ProjectAncestorIDs(e.Ctx, e.DB, boardProj)
+			if err != nil {
+				return GroupItem{}, err
+			}
 			var bn sql.NullString
-			if e.DB.QueryRowContext(e.Ctx, `SELECT b.name FROM base_custom_field_groups b JOIN boards d ON d.project_id=b.project_id WHERE b.id=? AND d.id=?`, in.BaseGroupID, board).Scan(&bn) != nil {
+			var bgProj string
+			if e.DB.QueryRowContext(e.Ctx, `SELECT b.name, b.project_id FROM base_custom_field_groups b WHERE b.id=?`, in.BaseGroupID).Scan(&bn, &bgProj) != nil {
+				return GroupItem{}, ops.Invalid("base group not found in this board's project")
+			}
+			allowed := false
+			for _, aid := range ancIDs {
+				if aid == bgProj {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
 				return GroupItem{}, ops.Invalid("base group not found in this board's project")
 			}
 			base = in.BaseGroupID

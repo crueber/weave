@@ -78,21 +78,29 @@ type sharingBoard struct {
 	PublicExcluded bool
 }
 
+type iconCategoryRow struct {
+	ID, Title, Description string
+	Samples                []boards.LabelIconEntry
+	Count                  int
+	Enabled                bool
+}
+
 type settingsData struct {
-	P             Project
-	Sections      []settingsSection
-	Active        string // section shown first (?section=)
-	Done          bool   // render the "Saved" confirmation
-	Error         string // inline validation/conflict message in a section (e.g. taken vanity slug)
-	Gradients     []gradient
-	Images        []BackgroundImage
-	Managers      []Manager
-	Candidates    []candidate
-	Groups        []BaseGroup
-	FieldTypes    []string
-	SharingBoards []sharingBoard    // "Sharing": every non-template board with its per-board opt-out state
-	Prompt        promptEdit        // "Agents": the project prompt text editor
-	Caps          authz.ProjectCaps // what the caller may do here (authz.Project)
+	P              Project
+	Sections       []settingsSection
+	Active         string // section shown first (?section=)
+	Done           bool   // render the "Saved" confirmation
+	Error          string // inline validation/conflict message in a section (e.g. taken vanity slug)
+	Gradients      []gradient
+	Images         []BackgroundImage
+	IconCategories []iconCategoryRow
+	Managers       []Manager
+	Candidates     []candidate
+	Groups         []BaseGroup
+	FieldTypes     []string
+	SharingBoards  []sharingBoard    // "Sharing": every non-template board with its per-board opt-out state
+	Prompt         promptEdit        // "Agents": the project prompt text editor
+	Caps           authz.ProjectCaps // what the caller may do here (authz.Project)
 }
 
 // promptEdit feeds the shared bs_prompt editor (same shape as boards.PromptEdit).
@@ -125,6 +133,15 @@ func init() {
 	web.Route("GET /projects/{id}", projectPage)
 	web.Route("GET /ui/projects/{id}/tiles", projectTiles)
 	web.Route("POST /ui/projects/{id}", func(c *web.Ctx) error {
+		_ = c.R.ParseForm()
+		if c.R.Form.Get("_labelIconCategoriesPresent") == "1" && c.R.Form.Get("inheritLabelIconCategories") != "true" {
+			cats := c.R.Form["labelIconCategories"]
+			if cats == nil {
+				cats = []string{}
+			}
+			b, _ := json.Marshal(cats)
+			c.R.Form.Set("labelIconCategories", string(b))
+		}
 		if _, err := c.Do("project.update"); err != nil {
 			return err
 		}
@@ -414,6 +431,15 @@ func loadProjectPageData(c *web.Ctx, preserveOrder []string) (pageData, error) {
 	}
 	pc := authz.Project(c.Env, p.ID)
 	d := pageData{P: p, Caps: pc, CanCreateBoard: pc.CanCreateBoard && ops.Get("board.create") != nil}
+	pp, err := boards.ProjectStatsRolled(c.Env, p.ID)
+	if err != nil {
+		return pageData{}, err
+	}
+	now := time.Now()
+	d.Pulse = newProjectPulse(pp, now)
+	if p.IsContainer {
+		return d, nil
+	}
 	// Read-only listing of the boards the caller can open (page-specific join).
 	q := `SELECT b.id,b.name,COALESCE(b.color,'') FROM boards b WHERE b.project_id=? AND b.is_template=0`
 	args := []any{p.ID}
@@ -453,12 +479,6 @@ func loadProjectPageData(c *web.Ctx, preserveOrder []string) (pageData, error) {
 		return pageData{}, err
 	}
 	movable := authz.CanMoveBoards(c.Env, ids)
-	pp, err := boards.ProjectStatsRolled(c.Env, p.ID)
-	if err != nil {
-		return pageData{}, err
-	}
-	now := time.Now()
-	d.Pulse = newProjectPulse(pp, now)
 	for i := range d.Boards {
 		d.Boards[i].CanMove = movable[d.Boards[i].ID]
 		if s, ok := st[d.Boards[i].ID]; ok {
@@ -519,7 +539,7 @@ func projectTiles(c *web.Ctx) error {
 	return c.RenderBlock("projects_project.html", "projects-tiles-refresh", d)
 }
 
-var sections = []settingsSection{{"general", "General"}, {"background", "Background"}, {"managers", "Managers"}, {"sharing", "Sharing"}, {"fields", "Custom fields"}, {"agents", "Agents"}, {"danger", "Danger zone"}}
+var sections = []settingsSection{{"general", "General"}, {"background", "Background"}, {"icons", "Label icons"}, {"managers", "Managers"}, {"sharing", "Sharing"}, {"fields", "Custom fields"}, {"agents", "Agents"}, {"danger", "Danger zone"}}
 
 // sectionParam is the section a UI mutation came from (_section, or the legacy tab field).
 func sectionParam(c *web.Ctx) string {
@@ -541,6 +561,9 @@ func loadSettingsSection(c *web.Ctx, id, only string) (settingsData, error) {
 		return settingsData{}, err
 	}
 	pc := authz.Project(c.Env, id)
+	if !pc.CanView {
+		return settingsData{}, ops.NotFound("project")
+	}
 	if !pc.CanManage {
 		return settingsData{}, ops.Forbidden()
 	}
@@ -559,7 +582,21 @@ func loadSettingsSection(c *web.Ctx, id, only string) (settingsData, error) {
 		if admin {
 			d.Prompt.From = "the admin default"
 		}
-		if p.AgentPrompt != "" {
+		if p.ParentID != "" {
+			if p.AgentPromptOverride {
+				d.Prompt.Custom = true
+				if p.AgentPrompt != "" {
+					d.Prompt.Text = p.AgentPrompt
+				}
+			} else {
+				if p.AgentPrompt != "" {
+					d.Prompt.Text = p.AgentPrompt
+					d.Prompt.From = "parent project " + p.AgentPromptSource
+				} else if p.AgentPromptSource != "" {
+					d.Prompt.From = d.Prompt.From + " (via " + p.AgentPromptSource + ")"
+				}
+			}
+		} else if p.AgentPrompt != "" {
 			d.Prompt.Text, d.Prompt.Custom = p.AgentPrompt, true
 		}
 	}
@@ -606,6 +643,26 @@ func loadSettingsSection(c *web.Ctx, id, only string) (settingsData, error) {
 			return d, err
 		}
 	}
+	if only == "" || only == "icons" {
+		enabled := make(map[string]bool, len(p.LabelIconCategories))
+		for _, id := range p.LabelIconCategories {
+			enabled[id] = true
+		}
+		for _, cat := range boards.LabelIconCategories {
+			samples := cat.Items
+			if len(samples) > 6 {
+				samples = samples[:6]
+			}
+			d.IconCategories = append(d.IconCategories, iconCategoryRow{
+				ID:          cat.ID,
+				Title:       cat.Title,
+				Description: cat.Description,
+				Samples:     samples,
+				Count:       len(cat.Items),
+				Enabled:     enabled[cat.ID],
+			})
+		}
+	}
 	return d, nil
 }
 
@@ -636,7 +693,7 @@ func managerCandidates(e *ops.Env, managers []Manager) ([]candidate, error) {
 // renderSection re-renders one settings section after a change; done shows the "Saved" tick.
 func renderSection(c *web.Ctx, id, section string, done bool) error {
 	switch section {
-	case "background", "managers", "sharing", "fields", "agents":
+	case "background", "icons", "managers", "sharing", "fields", "agents":
 	default:
 		section = "general"
 	}

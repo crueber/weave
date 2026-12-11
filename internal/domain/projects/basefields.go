@@ -26,11 +26,13 @@ type BaseField struct {
 
 // BaseGroup is a project-level custom-field group template.
 type BaseGroup struct {
-	ID        string      `json:"id"`
-	ProjectID string      `json:"projectId"`
-	Name      string      `json:"name"`
-	CreatedAt string      `json:"createdAt"`
-	Fields    []BaseField `json:"fields"`
+	ID                string      `json:"id"`
+	ProjectID         string      `json:"projectId"`
+	Name              string      `json:"name"`
+	CreatedAt         string      `json:"createdAt"`
+	Fields            []BaseField `json:"fields"`
+	Inherited         bool        `json:"inherited,omitempty"`
+	SourceProjectName string      `json:"sourceProjectName,omitempty"`
 }
 
 type GroupCreateIn struct {
@@ -63,25 +65,41 @@ type FieldUpdateIn struct {
 	Position          *float64  `json:"position" desc:"Sort position"`
 }
 
-// BaseGroups lists the base custom-field groups (with fields) of a project.
+// BaseGroups lists the base custom-field groups (with fields) available to a project, including inherited ancestor groups.
 func BaseGroups(e *ops.Env, projectID string) ([]BaseGroup, error) {
 	if err := authz.RequireProject(e, projectID, authz.View); err != nil {
 		return nil, err
 	}
-	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id,project_id,COALESCE(name,''),created_at FROM base_custom_field_groups WHERE project_id=? ORDER BY created_at,id`, projectID)
+	ancIDs, err := db.ProjectAncestorIDs(e.Ctx, e.DB, projectID)
+	if err != nil || len(ancIDs) == 0 {
+		return nil, err
+	}
+	ph := "?" + strings.Repeat(",?", len(ancIDs)-1)
+	args := make([]any, len(ancIDs))
+	rank := make(map[string]int, len(ancIDs))
+	for i, aid := range ancIDs {
+		args[i] = aid
+		rank[aid] = i
+	}
+	rows, err := e.DB.QueryContext(e.Ctx, `SELECT g.id,g.project_id,COALESCE(g.name,''),g.created_at,COALESCE(p.name,'')
+		FROM base_custom_field_groups g JOIN projects p ON p.id=g.project_id
+		WHERE g.project_id IN (`+ph+`) ORDER BY g.created_at,g.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	out := []BaseGroup{}
-	idx := map[string]int{}
 	for rows.Next() {
 		var g BaseGroup
-		if err := rows.Scan(&g.ID, &g.ProjectID, &g.Name, &g.CreatedAt); err != nil {
+		var pname string
+		if err := rows.Scan(&g.ID, &g.ProjectID, &g.Name, &g.CreatedAt, &pname); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		g.Fields = []BaseField{}
-		idx[g.ID] = len(out)
+		if g.ProjectID != projectID {
+			g.Inherited = true
+			g.SourceProjectName = pname
+		}
 		out = append(out, g)
 	}
 	if err := rows.Err(); err != nil {
@@ -89,8 +107,20 @@ func BaseGroups(e *ops.Env, projectID string) ([]BaseGroup, error) {
 		return nil, err
 	}
 	rows.Close()
+	// Put this project's own groups first, then nearest-to-furthest ancestors.
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if rank[out[j].ProjectID] < rank[out[i].ProjectID] {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	idx := make(map[string]int, len(out))
+	for i := range out {
+		idx[out[i].ID] = i
+	}
 	frows, err := e.DB.QueryContext(e.Ctx, `SELECT f.id,f.base_group_id,f.name,f.type,COALESCE(f.options,''),f.position,f.show_on_front_of_card
-		FROM custom_fields f JOIN base_custom_field_groups g ON g.id=f.base_group_id WHERE g.project_id=? ORDER BY f.position,f.id`, projectID)
+		FROM custom_fields f JOIN base_custom_field_groups g ON g.id=f.base_group_id WHERE g.project_id IN (`+ph+`) ORDER BY f.position,f.id`, args...)
 	if err != nil {
 		return nil, err
 	}

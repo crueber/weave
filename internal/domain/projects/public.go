@@ -102,6 +102,12 @@ func ResolvePublic(ctx context.Context, d *db.DB, ref string, bySlug bool) (Publ
 	if p.PublicLevel != PublicLevelFull {
 		p.PublicLevel = PublicLevelSummary
 	}
+	bg := db.EffectiveBackgroundOf(ctx, d, p.ID)
+	p.BackgroundType = bg.Type
+	p.BackgroundColor = bg.Color
+	p.BackgroundGradient = bg.Gradient
+	p.BackgroundImageID = bg.ImageID
+	p.UseProjectLabels = db.EffectiveUseProjectLabels(ctx, d, p.ID).Value
 	p.BasePrefix = prefix
 	return p, nil
 }

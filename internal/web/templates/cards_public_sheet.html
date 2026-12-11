@@ -22,7 +22,7 @@
   <h2 id="pub-card-title" class="pub-card-title">{{.Name}}</h2>
   {{if or .Labels .StartDate .DueDate .Members .Location}}
   <div class="pub-card-meta">
-    {{if .Labels}}<div class="pub-meta-row"><span class="pub-meta-lbl">Labels</span><div class="pub-meta-vals">{{range .Labels}}<span class="pcal-lab {{cards_label_class .Color}}"{{cards_label_style .Color}}{{cards_label_pat .Pattern}}>{{if cards_valid_icon .Icon}}<svg class="ico cm-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span>{{end}}</div></div>{{end}}
+    {{if .Labels}}<div class="pub-meta-row"><span class="pub-meta-lbl">Labels</span><div class="pub-meta-vals">{{range .Labels}}<span class="pcal-lab {{cards_label_class .Color}}"{{cards_label_style .Color}}{{cards_label_pat .Pattern}}>{{if cards_valid_icon .Icon}}{{template "label_icon" dict "Icon" .Icon "Class" "cm-lab-ico"}}{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span>{{end}}</div></div>{{end}}
     {{if .StartDate}}<div class="pub-meta-row"><span class="pub-meta-lbl">Starts</span><span class="pub-meta-val">{{cards_when_date .StartDate}}</span></div>{{end}}
     {{if .DueDate}}<div class="pub-meta-row"><span class="pub-meta-lbl">Due</span><span class="pub-meta-val{{if .DueDone}} is-done{{end}}">{{cards_when .DueDate}}{{if .DueDone}} (completed){{end}}</span></div>{{end}}
     {{if .ClosedAt}}<div class="pub-meta-row"><span class="pub-meta-lbl">Closed</span><span class="pub-meta-val">{{cards_when .ClosedAt}}</span></div>{{end}}

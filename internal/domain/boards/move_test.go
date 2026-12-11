@@ -128,13 +128,13 @@ func TestBoardMoveTargetsSearchAndNesting(t *testing.T) {
 	if _, ok := ids["p-other"]; ok {
 		t.Fatal("unseen project p-other leaked into move targets")
 	}
-	// Nested child must show visible ancestor MidParent, NEVER SecretParent.
+	// Nested child shows ancestor container SecretParent / MidParent; SecretParent itself stays excluded as a move target.
 	ch, ok := ids["p-ch"]
 	if !ok {
 		t.Fatalf("missing nested child p-ch in %+v", all.Items)
 	}
-	if ch.Path != "MidParent" || strings.Contains(ch.Path, "SecretParent") {
-		t.Fatalf("nested path = %q, want MidParent (must not leak SecretParent)", ch.Path)
+	if ch.Path != "SecretParent / MidParent" {
+		t.Fatalf("nested path = %q, want %q", ch.Path, "SecretParent / MidParent")
 	}
 	if !ids["p-pub"].IsPublic {
 		t.Fatalf("expected p-pub IsPublic=true: %+v", ids["p-pub"])

@@ -6,6 +6,6 @@
   <a class="projects-card-link" href="/projects/{{.P.ID}}">
     <span class="projects-card-cover" style="{{projects_cover .P}}" aria-hidden="true"></span>
     <span class="projects-card-body"><span class="projects-card-name">{{.P.Name}}</span>
-    <span class="projects-card-meta">{{.P.BoardCount}} board{{if ne .P.BoardCount 1}}s{{end}}{{if .P.IsHidden}} &middot; hidden{{end}}</span></span></a>
-  {{template "projects-star" dict "P" .P "Ctx" "home"}}
+    <span class="projects-card-meta">{{if .P.IsContainer}}Sub-projects{{else}}{{.P.BoardCount}} board{{if ne .P.BoardCount 1}}s{{end}}{{if .P.IsHidden}} &middot; hidden{{end}}{{end}}</span></span></a>
+  {{if not .P.IsContainer}}{{template "projects-star" dict "P" .P "Ctx" "home"}}{{end}}
 </article>{{end}}

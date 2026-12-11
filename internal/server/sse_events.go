@@ -160,16 +160,19 @@ func projectSyncScope(prevBoardsSig, nextBoardsSig, prevChildrenSig, nextChildre
 }
 
 func (s *Server) projectBoardsDetail(e *ops.Env, projectID string, ac *accessCache, rollup bool) ([]string, map[string]boardMeta, map[string]bool, []string) {
-	pids := []string{projectID}
+	var pids []string
+	if authz.ProjectLevel(e, projectID) >= authz.View {
+		pids = append(pids, projectID)
+	}
 	names := map[string]string{}
 	var subProjects []string
 	if rollup {
 		subProjects = authz.VisibleSubtree(e, projectID)
 		pids = append(pids, subProjects...)
-		if len(pids) > 1 {
-			ph := strings.TrimSuffix(strings.Repeat("?,", len(pids)-1), ",")
-			args := make([]any, 0, len(pids)-1)
-			for _, id := range pids[1:] {
+		if len(subProjects) > 0 {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(subProjects)), ",")
+			args := make([]any, 0, len(subProjects))
+			for _, id := range subProjects {
 				args = append(args, id)
 			}
 			if nr, err := s.DB.QueryContext(e.Ctx, `SELECT id,name FROM projects WHERE id IN (`+ph+`)`, args...); err == nil {
@@ -182,6 +185,9 @@ func (s *Server) projectBoardsDetail(e *ops.Env, projectID string, ac *accessCac
 				nr.Close()
 			}
 		}
+	}
+	if len(pids) == 0 {
+		return nil, map[string]boardMeta{}, map[string]bool{}, subProjects
 	}
 	var all []boardMeta
 	var allIDs []string
@@ -291,7 +297,7 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 	var curBoardsSig, curChildrenSig string
 
 	if projectID != "" {
-		if authz.ProjectLevel(e, projectID) < authz.View {
+		if !authz.CanOpenProject(e, projectID) {
 			apiErr(w, ops.NotFound("project"))
 			return
 		}
@@ -416,7 +422,7 @@ func (s *Server) sseEvents(w http.ResponseWriter, r *http.Request, e *ops.Env) {
 	recheck := time.NewTicker(sseRecheckInterval)
 	defer recheck.Stop()
 	refreshProject := func() (bool, string) {
-		if authz.ProjectLevel(e, projectID) < authz.View {
+		if !authz.CanOpenProject(e, projectID) {
 			return false, ""
 		}
 		boardsIDs, meta, subBoards, subProjects := s.projectBoardsDetail(e, projectID, ac, projectView)

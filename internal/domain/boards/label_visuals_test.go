@@ -4,8 +4,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/crueber/weave/internal/domain/boards"
 	"github.com/crueber/weave/internal/ops"
@@ -192,5 +195,172 @@ func TestBoardSettingsGroupedLabelsAndMoves(t *testing.T) {
 	gs := call[[]boards.LabelGroup](t, e, "labelgroup.list", boards.LabelListIn{BoardID: b.ID})
 	if len(gs) != 2 || gs[0].ID != g2.ID {
 		t.Fatalf("expected g2 first after move, got %+v", gs)
+	}
+}
+
+func TestLabelSymbolCatalogStrictMonochromeAndProjectFiltering(t *testing.T) {
+	spriteBytes, err := os.ReadFile(filepath.Join("..", "..", "web", "templates", "_label_icons.html"))
+	if err != nil {
+		t.Fatalf("read _label_icons.html: %v", err)
+	}
+	spriteHTML := string(spriteBytes)
+
+	// 1. All 10 categories exist, religious/builtin items are SVGs defined in _label_icons.html, other categories are strict BMP symbols with U+FE0E.
+	wantCats := []string{"builtin", "arrows", "geometric", "weather", "card-suits", "music", "religious", "dice", "zodiac", "math"}
+	if len(boards.LabelIconCategories) != len(wantCats) {
+		t.Fatalf("expected %d categories, got %d", len(wantCats), len(boards.LabelIconCategories))
+	}
+	for i, wc := range wantCats {
+		c := boards.LabelIconCategories[i]
+		if c.ID != wc {
+			t.Fatalf("category[%d] = %q, want %q", i, c.ID, wc)
+		}
+		if len(c.Items) == 0 {
+			t.Fatalf("category %q has no items", c.ID)
+		}
+		for _, item := range c.Items {
+			if c.ID == "builtin" || c.ID == "religious" {
+				if !item.IsSVG {
+					t.Fatalf("%s item %q must have IsSVG=true", c.ID, item.Value)
+				}
+			}
+			if item.IsSVG {
+				if !boards.IsSVGLabelIcon(item.Value) {
+					t.Fatalf("item %q (%s) not recognized as SVG", item.Value, c.ID)
+				}
+				if !strings.Contains(spriteHTML, `<symbol id="li-`+item.Value+`"`) {
+					t.Fatalf("missing SVG <symbol id=\"li-%s\"> in _label_icons.html", item.Value)
+				}
+				continue
+			}
+			if utf8.RuneCountInString(item.Value) != 1 {
+				t.Fatalf("symbol %q (%s) must be single rune", item.Value, item.Category)
+			}
+			r, _ := utf8.DecodeRuneInString(item.Value)
+			if r > 0xFFFF || strings.ContainsRune(item.Value, '\uFE0F') {
+				t.Fatalf("symbol %q (%U) must stay strict BMP monochrome", item.Value, r)
+			}
+			if !strings.HasSuffix(boards.LabelSymbolGlyph(item.Value), "\uFE0E") {
+				t.Fatalf("LabelSymbolGlyph(%q) missing U+FE0E", item.Value)
+			}
+		}
+	}
+
+	// 2. NormalizeLabelIcon accepts built-in/religious slugs + UTF-8 symbols, maps legacy religious symbols to SVG slugs, and rejects colored emojis/unknown slugs.
+	for _, good := range []string{"bug", "flame", "rel-cross", "rel-yin-yang", "→", "★", "☀", "☀\uFE0E", "♠", "♪", "⚀", "♈", "∞"} {
+		norm, err := boards.NormalizeLabelIcon(good)
+		if err != nil || norm == "" {
+			t.Fatalf("NormalizeLabelIcon(%q) unexpected error: %v", good, err)
+		}
+		if strings.ContainsRune(norm, '\uFE0E') {
+			t.Fatalf("NormalizeLabelIcon(%q) should store canonical value without U+FE0E, got %q", good, norm)
+		}
+	}
+	legacyCases := map[string]string{
+		"✝":      "rel-cross",
+		"✝\uFE0E": "rel-cross",
+		"✞":      "rel-cross-outline",
+		"✟":      "rel-cross-outline",
+		"☮":      "rel-peace",
+		"☯":      "rel-yin-yang",
+		"☪":      "rel-crescent-star",
+		"✡":      "rel-star-of-david",
+		"ॐ":      "rel-om",
+	}
+	for legacy, wantSlug := range legacyCases {
+		if !boards.ValidLabelIcon(legacy) || !boards.IsSVGLabelIcon(legacy) {
+			t.Fatalf("legacy symbol %q should validate as SVG icon", legacy)
+		}
+		if got := boards.SVGLabelIconSlug(legacy); got != wantSlug {
+			t.Fatalf("SVGLabelIconSlug(%q) = %q, want %q", legacy, got, wantSlug)
+		}
+		norm, err := boards.NormalizeLabelIcon(legacy)
+		if err != nil || norm != wantSlug {
+			t.Fatalf("NormalizeLabelIcon(%q) = (%q, %v), want (%q, nil)", legacy, norm, err, wantSlug)
+		}
+	}
+	for _, bad := range []string{"spaceship", "😀", "🚀", "🎲", "🔥", "🎵", "🕉", "⚡", "⛄", "ab"} {
+		if _, err := boards.NormalizeLabelIcon(bad); err == nil {
+			t.Fatalf("NormalizeLabelIcon(%q) must reject emoji/unknown", bad)
+		}
+	}
+
+	// 3. Labels with UTF-8 symbols save, render with .lab-sym + U+FE0E, export/import, and filter pickers by project settings without dropping existing labels.
+	e := fixture(t)
+	b := newBoard(t, e, "Symbols")
+	l := call[boards.List](t, e, "list.create", boards.ListCreateIn{BoardID: b.ID, Name: "Todo"})
+	addCard(t, e, b.ID, l.ID, "csym", "Card with symbol", 1, "")
+
+	lblMath := call[boards.Label](t, e, "label.create", boards.LabelCreateIn{BoardID: b.ID, Name: "Infinity", Color: "blue", Icon: "∞"})
+	lblArrow := call[boards.Label](t, e, "label.create", boards.LabelCreateIn{BoardID: b.ID, Name: "Forward", Color: "green", Icon: "→\uFE0E"})
+	if lblMath.Icon != "∞" || lblArrow.Icon != "→" {
+		t.Fatalf("saved symbol mismatch: math=%q arrow=%q", lblMath.Icon, lblArrow.Icon)
+	}
+	if _, err := e.DB.Exec(`INSERT INTO card_labels(card_id,label_id) VALUES('csym',?),('csym',?)`, lblMath.ID, lblArrow.ID); err != nil {
+		t.Fatal(err)
+	}
+	call[boards.Board](t, e, "board.update", boards.BoardUpdateIn{ID: b.ID, CardColorMode: sp("pill")})
+	m := mux(e)
+	_, pillBody := get(t, m, "/ui/boards/"+b.ID+"/body", true)
+	if !strings.Contains(pillBody, `class="lab-sym boards-lab-ico"`) || !strings.Contains(pillBody, "∞\uFE0E") || !strings.Contains(pillBody, "→\uFE0E") {
+		t.Fatalf("board body missing monochrome symbol rendering: %s", pillBody)
+	}
+
+	// Board settings picker shows all 10 categories by default.
+	_, setHTML := get(t, m, "/boards/"+b.ID+"/settings?section=labels", false)
+	if !strings.Contains(setHTML, `data-ico-cat="math"`) || !strings.Contains(setHTML, `data-ico-cat="zodiac"`) || !strings.Contains(setHTML, `data-ico-cat="builtin"`) {
+		t.Fatalf("board settings picker missing expected categories")
+	}
+
+	// Disable math & zodiac on project p1 -> picker hides math & zodiac, but existing math label still works, renders, and validates!
+	if _, err := e.DB.Exec(`UPDATE projects SET label_icon_categories='["builtin","arrows"]', label_icon_categories_override=1 WHERE id='p1'`); err != nil {
+		t.Fatal(err)
+	}
+	_, setFiltered := get(t, m, "/boards/"+b.ID+"/settings?section=labels", false)
+	if strings.Contains(setFiltered, `data-ico-cat="math"`) || strings.Contains(setFiltered, `data-ico-cat="zodiac"`) {
+		t.Fatalf("disabled categories must be hidden from board settings picker")
+	}
+	if !strings.Contains(setFiltered, `data-ico-cat="builtin"`) || !strings.Contains(setFiltered, `data-ico-cat="arrows"`) {
+		t.Fatalf("enabled categories must stay present in picker")
+	}
+	// Existing label in disabled category stays intact and updateable without rejection.
+	_, bodyAfter := get(t, m, "/ui/boards/"+b.ID+"/body", true)
+	if !strings.Contains(bodyAfter, "∞\uFE0E") {
+		t.Fatalf("disabled category must not remove or stop rendering existing symbol label")
+	}
+	newName := "Still Infinity"
+	upd := call[boards.Label](t, e, "label.update", boards.LabelUpdateIn{ID: lblMath.ID, Name: &newName})
+	if upd.Icon != "∞" {
+		t.Fatalf("updating label in disabled category cleared icon: %+v", upd)
+	}
+
+	// Legacy raw "✝" stored directly in SQLite renders as SVG #li-rel-cross and exposes rel-cross in settings hidden input.
+	if _, err := e.DB.Exec(`INSERT INTO labels(id,board_id,name,color,pattern,icon,position,created_at) VALUES('l_leg',?,'Christian','muddy-grey','','✝',99999,'2026-01-01T00:00:00Z')`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec(`INSERT INTO card_labels(card_id,label_id) VALUES('csym','l_leg')`); err != nil {
+		t.Fatal(err)
+	}
+	_, bodyLeg := get(t, m, "/ui/boards/"+b.ID+"/body", true)
+	if !strings.Contains(bodyLeg, `<use href="#li-rel-cross"/>`) {
+		t.Fatalf("legacy UTF-8 religious label did not render as SVG #li-rel-cross: %s", bodyLeg)
+	}
+	_, setLeg := get(t, m, "/boards/"+b.ID+"/settings?section=labels", false)
+	if !strings.Contains(setLeg, `value="rel-cross"`) {
+		t.Fatalf("legacy UTF-8 religious label hidden input missing normalized value rel-cross")
+	}
+
+	// Export -> Import preserves UTF-8 symbol icon even when category is disabled on target project.
+	st := call[*ops.Stream](t, e, "board.export", boards.ExportIn{ID: b.ID})
+	bImp := call[boards.Board](t, e, "board.import", &boards.ImportIn{ProjectID: "p1", Format: "planka", Data: string(st.Data), Name: "ImpSym"})
+	lsImp := call[[]boards.Label](t, e, "label.list", boards.LabelListIn{BoardID: bImp.ID})
+	var gotSym bool
+	for _, it := range lsImp {
+		if it.Icon == "∞" {
+			gotSym = true
+		}
+	}
+	if !gotSym {
+		t.Fatalf("import did not preserve UTF-8 symbol icon: %+v", lsImp)
 	}
 }

@@ -24,40 +24,106 @@ func init() {
 	boards.ExportCustomFields = exportBoardFields
 	boards.ImportCustomFields = importBoardFields
 	boards.BoardMoveHooks = append(boards.BoardMoveHooks, detachBaseFieldsOnBoardMove)
+	boards.ProjectMoveHooks = append(boards.ProjectMoveHooks, detachBaseFieldsOnProjectMove)
 }
 
-// detachBaseFieldsOnBoardMove materialises any custom-field groups on a moved board (and cards whose home is that
-// board with no placement left in oldProjectID) that inherited from oldProjectID's base_custom_field_groups, so the
-// moved board keeps all its fields and values with no cross-project dependency.
-func detachBaseFieldsOnBoardMove(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, _ string) error {
-	type grp struct {
-		id, baseID       string
-		boardID, baseName sql.NullString
+type detachGroup struct {
+	id, baseID               string
+	boardID, cardID, baseName sql.NullString
+	baseProjectID            string
+}
+
+// projectAncestorSet returns the set of projectID and all its ancestor project IDs.
+func projectAncestorSet(ctx context.Context, q db.ProjectQuerier, projectID string) (map[string]bool, error) {
+	anc, err := db.ProjectAncestorIDs(ctx, q, projectID)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := tx.QueryContext(e.Ctx, `SELECT g.id, g.board_id, g.base_group_id, b.name
+	set := make(map[string]bool, len(anc))
+	for _, id := range anc {
+		set[id] = true
+	}
+	return set, nil
+}
+
+// cardCanSeeBaseProject checks whether any placement of cardID still has baseProjectID as an ancestor project.
+func cardCanSeeBaseProject(ctx context.Context, tx *sql.Tx, cardID, baseProjectID string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.project_id FROM card_placements cp JOIN boards b ON b.id=cp.board_id WHERE cp.card_id=?`, cardID)
+	if err != nil {
+		return false, err
+	}
+	var pids []string
+	for rows.Next() {
+		var pid string
+		if rows.Scan(&pid) == nil && pid != "" {
+			pids = append(pids, pid)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	rows.Close()
+	for _, pid := range pids {
+		anc, err := db.ProjectAncestorIDs(ctx, tx, pid)
+		if err != nil {
+			return false, err
+		}
+		for _, a := range anc {
+			if a == baseProjectID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// detachGroupsForBoard collects and materialises base-derived groups on boardID (or cards homed on boardID)
+// whose source base project is not in newAncSet (and for card groups, not reachable from another placement).
+func detachGroupsForBoard(e *ops.Env, tx *sql.Tx, boardID string, newAncSet map[string]bool) error {
+	rows, err := tx.QueryContext(e.Ctx, `SELECT g.id, g.board_id, g.card_id, g.base_group_id, b.name, b.project_id
 		FROM custom_field_groups g
 		JOIN base_custom_field_groups b ON b.id=g.base_group_id
-		WHERE b.project_id=?1
-		  AND (g.board_id=?2 OR (
-		    g.card_id IN (SELECT card_id FROM card_placements WHERE board_id=?2 AND is_home=1)
-		    AND NOT EXISTS(SELECT 1 FROM card_placements cp JOIN boards ob ON ob.id=cp.board_id WHERE cp.card_id=g.card_id AND ob.project_id=?1)
-		  ))`, oldProjectID, boardID)
+		WHERE g.board_id=?1 OR g.card_id IN (SELECT card_id FROM card_placements WHERE board_id=?1 AND is_home=1)`, boardID)
 	if err != nil {
 		return err
 	}
-	var groups []grp
+	var cands []detachGroup
 	for rows.Next() {
-		var g grp
-		if err := rows.Scan(&g.id, &g.boardID, &g.baseID, &g.baseName); err != nil {
+		var g detachGroup
+		if err := rows.Scan(&g.id, &g.boardID, &g.cardID, &g.baseID, &g.baseName, &g.baseProjectID); err != nil {
 			rows.Close()
 			return err
 		}
-		groups = append(groups, g)
+		cands = append(cands, g)
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil || len(groups) == 0 {
+	if err := rows.Err(); err != nil || len(cands) == 0 {
 		return err
 	}
+	var groups []detachGroup
+	for _, g := range cands {
+		if newAncSet[g.baseProjectID] {
+			continue
+		}
+		if g.cardID.Valid {
+			ok, err := cardCanSeeBaseProject(e.Ctx, tx, g.cardID.String, g.baseProjectID)
+			if err != nil {
+				return err
+			}
+			if ok {
+				continue
+			}
+		}
+		groups = append(groups, g)
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	return materialiseBaseGroups(e, tx, groups)
+}
+
+func materialiseBaseGroups(e *ops.Env, tx *sql.Tx, groups []detachGroup) error {
 	type baseField struct {
 		id, name, typ string
 		opts          sql.NullString
@@ -95,6 +161,53 @@ func detachBaseFieldsOnBoardMove(e *ops.Env, tx *sql.Tx, boardID, oldProjectID, 
 		}
 		if _, err := tx.ExecContext(e.Ctx, `UPDATE custom_field_groups SET base_group_id=NULL, name=COALESCE(NULLIF(name,''),?) WHERE id=?`,
 			g.baseName, g.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// detachBaseFieldsOnBoardMove materialises any custom-field groups on a moved board (and cards whose home is that
+// board with no remaining placement that inherits that base project) whose source project is not in the destination's
+// ancestor chain, so the moved board keeps all its fields and values with no cross-tree dependency.
+func detachBaseFieldsOnBoardMove(e *ops.Env, tx *sql.Tx, boardID, _, newProjectID string) error {
+	newAncSet, err := projectAncestorSet(e.Ctx, tx, newProjectID)
+	if err != nil {
+		return err
+	}
+	return detachGroupsForBoard(e, tx, boardID, newAncSet)
+}
+
+// detachBaseFieldsOnProjectMove materialises base-derived custom-field groups on boards in projectID (and its subtree)
+// when project.move removes an ancestor project from their chain.
+func detachBaseFieldsOnProjectMove(e *ops.Env, tx *sql.Tx, projectID string) error {
+	rows, err := tx.QueryContext(e.Ctx, `WITH RECURSIVE sub(id) AS (
+		SELECT id FROM projects WHERE id=?
+		UNION SELECT p.id FROM projects p JOIN sub s ON p.parent_id=s.id
+	) SELECT id, project_id FROM boards WHERE project_id IN (SELECT id FROM sub)`, projectID)
+	if err != nil {
+		return err
+	}
+	type boardProj struct{ boardID, projectID string }
+	var bps []boardProj
+	for rows.Next() {
+		var bp boardProj
+		if err := rows.Scan(&bp.boardID, &bp.projectID); err != nil {
+			rows.Close()
+			return err
+		}
+		bps = append(bps, bp)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, bp := range bps {
+		ancSet, err := projectAncestorSet(e.Ctx, tx, bp.projectID)
+		if err != nil {
+			return err
+		}
+		if err := detachGroupsForBoard(e, tx, bp.boardID, ancSet); err != nil {
 			return err
 		}
 	}

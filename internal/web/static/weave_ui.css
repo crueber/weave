@@ -215,6 +215,9 @@ dialog::backdrop{background:var(--overlay);backdrop-filter:blur(3px)}
 
 /* Label monochrome icons + flat SVG mask patterns on pills and swatches (zero gradients) */
 .cm-lab-ico,.boards-lab-ico{width:.85em;height:.85em;flex:none;display:inline-block}
+.lab-sym{display:inline-flex;align-items:center;justify-content:center;flex:none;line-height:1;font-style:normal;font-variant-emoji:text;font-family:"DejaVu Sans","Noto Sans Symbols 2","Noto Sans Symbols","Segoe UI Symbol","Apple Symbols","Liberation Sans","FreeSans",sans-serif}
+.cm-lab-ico.lab-sym,.boards-lab-ico.lab-sym{width:auto;min-width:.85em;height:auto;font-size:.92em;vertical-align:middle}
+.boards-lab-ico.lab-sym{display:inline-block;vertical-align:-.06em}
 [data-label-pattern]{position:relative;overflow:hidden;isolation:isolate}
 [data-label-pattern]>*{position:relative;z-index:1}
 [data-label-pattern]::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;background-color:var(--lc-fg,var(--label-fg,#fff));opacity:.28;-webkit-mask-repeat:repeat;mask-repeat:repeat;-webkit-mask-position:left center;mask-position:left center}

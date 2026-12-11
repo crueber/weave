@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/crueber/weave/internal/authz"
 	"github.com/crueber/weave/internal/db"
@@ -132,16 +133,46 @@ func placedInList(ctx context.Context, q querier, cardID, listID string) bool {
 // group, or project-manager membership of any placement board), after it left a board. With one placement left this is
 // exactly the cross-board card.move rule ("labels and members that do not exist on the destination board").
 func pruneAfterLeaving(ctx context.Context, tx *sql.Tx, cardID string, _ []string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM card_labels WHERE card_id=?1 AND NOT EXISTS (
-		SELECT 1 FROM card_placements p
-		JOIN boards b ON b.id=p.board_id
-		LEFT JOIN projects pr ON pr.id=b.project_id
-		JOIN labels l ON l.id=card_labels.label_id
-		WHERE p.card_id=?1 AND (l.board_id=b.id OR (l.project_id=b.project_id AND pr.use_project_labels=1))
-	)`, cardID); err != nil {
+	prows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.project_id FROM card_placements p JOIN boards b ON b.id=p.board_id WHERE p.card_id=?`, cardID)
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM card_memberships WHERE card_id=?1 AND NOT EXISTS (
+	var pids []string
+	for prows.Next() {
+		var pid string
+		if prows.Scan(&pid) == nil && pid != "" {
+			pids = append(pids, pid)
+		}
+	}
+	if err := prows.Err(); err != nil {
+		prows.Close()
+		return err
+	}
+	prows.Close()
+	var useProjArgs []any
+	for _, pid := range pids {
+		if db.EffectiveUseProjectLabels(ctx, tx, pid).Value {
+			useProjArgs = append(useProjArgs, pid)
+		}
+	}
+	if len(useProjArgs) == 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM card_labels WHERE card_id=?1 AND NOT EXISTS (
+			SELECT 1 FROM card_placements p JOIN labels l ON l.id=card_labels.label_id
+			WHERE p.card_id=?1 AND l.board_id=p.board_id
+		)`, cardID); err != nil {
+			return err
+		}
+	} else {
+		args := append([]any{cardID}, useProjArgs...)
+		ph := "?" + strings.Repeat(",?", len(useProjArgs)-1)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM card_labels WHERE card_id=? AND NOT EXISTS (
+			SELECT 1 FROM card_placements p JOIN boards b ON b.id=p.board_id JOIN labels l ON l.id=card_labels.label_id
+			WHERE p.card_id=card_labels.card_id AND (l.board_id=b.id OR (l.board_id IS NULL AND l.project_id=b.project_id AND l.project_id IN (`+ph+`)))
+		)`, args...); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM card_memberships WHERE card_id=?1 AND NOT EXISTS (
 		SELECT 1 FROM users u WHERE u.id=card_memberships.user_id AND u.deleted_at IS NULL AND u.is_deactivated=0 AND (
 			EXISTS(SELECT 1 FROM board_memberships bm JOIN card_placements p ON p.board_id=bm.board_id WHERE p.card_id=?1 AND bm.user_id=u.id) OR
 			EXISTS(SELECT 1 FROM user_group_members gm JOIN board_memberships bm ON bm.group_id=gm.group_id JOIN card_placements p ON p.board_id=bm.board_id WHERE p.card_id=?1 AND gm.user_id=u.id) OR

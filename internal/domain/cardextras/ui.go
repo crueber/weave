@@ -7,11 +7,13 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/crueber/weave/internal/authz"
+	"github.com/crueber/weave/internal/db"
 	"github.com/crueber/weave/internal/ops"
 	"github.com/crueber/weave/internal/web"
 )
@@ -273,7 +275,7 @@ type boardFieldGroupView struct {
 }
 
 type availBaseGroup struct {
-	ID, Name string
+	ID, Name, Source string
 }
 
 type boardFieldsData struct {
@@ -336,13 +338,40 @@ func renderBoardFields(c *web.Ctx, boardID string) error {
 		}
 	}
 	if d.CanEdit && d.ProjectID != "" {
-		bgs, _ := query(c.Env.Ctx, c.Env.DB, func(r *sql.Rows) (availBaseGroup, error) {
-			var bg availBaseGroup
-			return bg, r.Scan(&bg.ID, &bg.Name)
-		}, `SELECT b.id, COALESCE(b.name,'') FROM base_custom_field_groups b
-			WHERE b.project_id=? AND NOT EXISTS (SELECT 1 FROM custom_field_groups g WHERE g.board_id=? AND g.base_group_id=b.id)
-			ORDER BY b.created_at, b.id`, d.ProjectID, boardID)
-		d.BaseGroups = bgs
+		ancIDs, _ := db.ProjectAncestorIDs(c.Env.Ctx, c.Env.DB, d.ProjectID)
+		if len(ancIDs) > 0 {
+			type rankedBG struct {
+				bg   availBaseGroup
+				rank int
+			}
+			rank := make(map[string]int, len(ancIDs))
+			args := make([]any, 0, len(ancIDs)+1)
+			for i, aid := range ancIDs {
+				rank[aid] = i
+				args = append(args, aid)
+			}
+			args = append(args, boardID)
+			ph := "?" + strings.Repeat(",?", len(ancIDs)-1)
+			rows, _ := query(c.Env.Ctx, c.Env.DB, func(r *sql.Rows) (rankedBG, error) {
+				var item rankedBG
+				var pid, pname string
+				err := r.Scan(&item.bg.ID, &item.bg.Name, &pid, &pname)
+				if pid != d.ProjectID {
+					item.bg.Source = pname
+				}
+				item.rank = rank[pid]
+				return item, err
+			}, `SELECT b.id, COALESCE(b.name,''), b.project_id, COALESCE(p.name,'') FROM base_custom_field_groups b
+				JOIN projects p ON p.id=b.project_id
+				WHERE b.project_id IN (`+ph+`) AND NOT EXISTS (SELECT 1 FROM custom_field_groups g WHERE g.board_id=? AND g.base_group_id=b.id)
+				ORDER BY b.created_at, b.id`, args...)
+			sort.SliceStable(rows, func(i, j int) bool { return rows[i].rank < rows[j].rank })
+			bgs := make([]availBaseGroup, len(rows))
+			for i, it := range rows {
+				bgs[i] = it.bg
+			}
+			d.BaseGroups = bgs
+		}
 	}
 	return c.RenderBlock("extras_board_fields.html", "extras_board_fields", d)
 }

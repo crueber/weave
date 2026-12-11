@@ -37,7 +37,7 @@
         </a>
         <div class="pcal-item-meta">
           {{if and .ListName (not .IsArchived)}}<span class="pcal-col-tag">{{.ListName}}</span>{{end}}
-          {{range .Labels}}<span class="pcal-lab {{cards_label_class .Color}}"{{cards_label_style .Color}}{{cards_label_pat .Pattern}}>{{if cards_valid_icon .Icon}}<svg class="ico cm-lab-ico" aria-hidden="true"><use href="#li-{{.Icon}}"/></svg>{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span>{{end}}
+          {{range .Labels}}<span class="pcal-lab {{cards_label_class .Color}}"{{cards_label_style .Color}}{{cards_label_pat .Pattern}}>{{if cards_valid_icon .Icon}}{{template "label_icon" dict "Icon" .Icon "Class" "cm-lab-ico"}}{{end}}{{if .Name}}{{.Name}}{{else}}&nbsp;{{end}}</span>{{end}}
           {{if .Members}}<span class="pcal-mems">{{range .Members}}<img class="avatar avatar-sm" src="/avatars/{{.ID}}" alt="{{.Name}}" title="{{.Name}}" width="20" height="20" loading="lazy" decoding="async">{{end}}</span>{{end}}
           {{if .Tip.StartLabel}}<span class="pcal-due-ref">Starts {{.Tip.StartLabel}}</span>{{end}}
           {{if and .IsClosed .Tip.DueShort}}<span class="pcal-due-ref">{{.Tip.DueShort}}</span>{{if .Tip.DeltaLabel}}<span class="cal-delta is-{{.Tip.DeltaTone}}">{{.Tip.DeltaLabel}}</span>{{end}}{{else if and (not .IsClosed) (or (eq .Tip.DeltaTone "late") (eq .Tip.DeltaTone "due"))}}<span class="cal-delta is-{{.Tip.DeltaTone}}">{{.Tip.DeltaLabel}}</span>{{end}}

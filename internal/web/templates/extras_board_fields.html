@@ -133,7 +133,7 @@
   <form class="bs-add" hx-post="/ui/custom-field-groups" hx-target="#set-fields-in" hx-swap="innerHTML">
     <input type="hidden" name="boardId" value="{{.BoardID}}"><input type="hidden" name="_ctx" value="settings"><input type="hidden" name="_board" value="{{.BoardID}}">
     <label class="sr-only" for="bs-attachcfg">Project field group</label>
-    <select id="bs-attachcfg" name="baseGroupId" required>{{range .BaseGroups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+    <select id="bs-attachcfg" name="baseGroupId" required>{{range .BaseGroups}}<option value="{{.ID}}">{{.Name}}{{if .Source}} ({{.Source}}){{end}}</option>{{end}}</select>
     <label class="bs-inline-toggle"><span class="bs-switch"><input type="checkbox" role="switch" name="repeatable" value="true"><input type="hidden" name="repeatable" value="false"><i aria-hidden="true"></i></span> Repeatable table</label>
     <button>Attach group</button>
   </form>

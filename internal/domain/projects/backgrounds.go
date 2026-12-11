@@ -259,7 +259,7 @@ func init() {
 				if _, err := tx.ExecContext(e.Ctx, `DELETE FROM background_images WHERE id=?`, in.ImageID); err != nil {
 					return err
 				}
-				res, err := tx.ExecContext(e.Ctx, `UPDATE projects SET background_image_id=NULL,background_type=NULL,updated_at=? WHERE id=? AND background_image_id=?`, db.Now(), in.ID, in.ImageID)
+				res, err := tx.ExecContext(e.Ctx, `UPDATE projects SET background_image_id=NULL,background_type=NULL,background_override=0,updated_at=? WHERE id=? AND background_image_id=?`, db.Now(), in.ID, in.ImageID)
 				if err != nil {
 					return err
 				}
@@ -291,7 +291,11 @@ func init() {
 			}
 			var file string
 			if e.DB.QueryRowContext(e.Ctx, `SELECT file FROM background_images WHERE id=? AND project_id=?`, in.ImageID, in.ID).Scan(&file) != nil {
-				return nil, ops.NotFound("background image")
+				eff := db.EffectiveBackgroundOf(e.Ctx, e.DB, in.ID)
+				if eff.Type != "image" || eff.ImageID != in.ImageID || eff.SourceID == "" ||
+					e.DB.QueryRowContext(e.Ctx, `SELECT file FROM background_images WHERE id=? AND project_id=?`, in.ImageID, eff.SourceID).Scan(&file) != nil {
+					return nil, ops.NotFound("background image")
+				}
 			}
 			root, err := FilesDir(e)
 			if err != nil {

@@ -91,30 +91,43 @@ var validLabelIconSet = func() map[string]bool {
 	return m
 }()
 
-// ValidLabelIcon reports whether s is a supported label icon slug.
-func ValidLabelIcon(s string) bool { return validLabelIconSet[s] }
+// ValidLabelIcon reports whether s is a supported built-in/religious SVG icon slug or monochrome symbol.
+func ValidLabelIcon(s string) bool { return IsSVGLabelIcon(s) || validSymbolSet[s] }
 
-// NormalizeLabelIcon validates a label icon slug: "" clears it; unknown slugs return ops.Invalid.
+// NormalizeLabelIcon validates a label icon (built-in/religious SVG slug or single monochrome catalog UTF-8 symbol):
+// "" clears it; unknown slugs or colored emojis return ops.Invalid.
 func NormalizeLabelIcon(s string) (string, error) {
-	s = strings.TrimSpace(strings.ToLower(s))
-	if s == "" {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
 		return "", nil
 	}
-	if validLabelIconSet[s] {
-		return s, nil
+	lower := strings.ToLower(trimmed)
+	if validSVGIconSet[lower] {
+		return lower, nil
+	}
+	sym := stripVariationSelector(trimmed)
+	if slug, ok := legacyReligiousSVG[sym]; ok {
+		return slug, nil
+	}
+	if validSymbolSet[sym] {
+		return sym, nil
 	}
 	names := make([]string, len(LabelIcons))
 	for i, ic := range LabelIcons {
 		names[i] = ic.Slug
 	}
-	return "", ops.Invalid("invalid icon: use " + strings.Join(names, ", ") + " or empty to clear")
+	return "", ops.Invalid("invalid icon: use one of the monochrome UTF-8 symbols, built-in slugs (" + strings.Join(names, ", ") + "), religious SVG slugs (rel-*), or empty to clear")
 }
 
 func init() {
 	web.AddFuncs(template.FuncMap{
-		"boardsLabelPatterns":     func() []BackgroundPatternInfo { return LabelPatterns },
-		"boardsLabelIcons":        func() []LabelIconInfo { return LabelIcons },
-		"boardsValidLabelPattern": ValidLabelPattern,
-		"boardsValidLabelIcon":    ValidLabelIcon,
+		"boardsLabelPatterns":       func() []BackgroundPatternInfo { return LabelPatterns },
+		"boardsLabelIcons":          func() []LabelIconInfo { return LabelIcons },
+		"boardsLabelIconCategories": func() []LabelIconCategory { return LabelIconCategories },
+		"boardsValidLabelPattern":   ValidLabelPattern,
+		"boardsValidLabelIcon":      ValidLabelIcon,
+		"boardsIsSVGIcon":           IsSVGLabelIcon,
+		"boardsSVGIconSlug":         SVGLabelIconSlug,
+		"boardsSymbolGlyph":         LabelSymbolGlyph,
 	})
 }

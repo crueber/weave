@@ -553,18 +553,22 @@ func boardMemberIDs(ctx context.Context, q querier, boardID string) map[string]b
 
 const labelsOfBoard = `SELECT l.id,COALESCE(l.name,''),l.color,l.pattern,l.icon,COALESCE(l.group_id,''),COALESCE(g.name,''),COALESCE(g.single_select,0)
 	FROM labels l LEFT JOIN label_groups g ON g.id=l.group_id
-	WHERE l.board_id=? OR (l.project_id=? AND (SELECT use_project_labels FROM projects WHERE id=?)=1)
+	WHERE l.board_id=? OR (l.project_id=? AND ?=1)
 	ORDER BY CASE WHEN l.group_id IS NULL THEN 1 ELSE 0 END, COALESCE(g.position,0), l.position, l.id`
 
 const labelGroupsOfBoard = `SELECT id,name,single_select,position FROM label_groups
-	WHERE board_id=? OR (project_id=? AND board_id IS NULL AND (SELECT use_project_labels FROM projects WHERE id=?)=1)
+	WHERE board_id=? OR (project_id=? AND board_id IS NULL AND ?=1)
 	ORDER BY position, id`
 
 func labelAllowed(ctx context.Context, q querier, boardID, labelID string) bool {
+	var pid string
+	if q.QueryRowContext(ctx, `SELECT project_id FROM boards WHERE id=?`, boardID).Scan(&pid) != nil {
+		return false
+	}
+	useProj := db.EffectiveUseProjectLabels(ctx, q, pid).Value
 	var n int
-	_ = q.QueryRowContext(ctx, `SELECT COUNT(*) FROM labels l JOIN boards b ON b.id=?2 LEFT JOIN projects p ON p.id=b.project_id
-		WHERE l.id=?1 AND (l.board_id=b.id OR (l.project_id=b.project_id AND p.use_project_labels=1))`,
-		labelID, boardID).Scan(&n)
+	_ = q.QueryRowContext(ctx, `SELECT COUNT(*) FROM labels WHERE id=? AND (board_id=? OR (project_id=? AND board_id IS NULL AND ?=1))`,
+		labelID, boardID, pid, useProj).Scan(&n)
 	return n > 0
 }
 

@@ -177,8 +177,16 @@ func TestProjectTreeDelete(t *testing.T) {
 	// default: C moves up to B's parent (A); alice cannot manage C but manages B
 	call[projects.DeleteOut](t, w.alice, "project.delete", projects.DeleteIn{ID: w.B.ID})
 	c := call[projects.Project](t, w.bob, "project.get", projects.IDIn{ID: w.C.ID})
-	if c.ParentID != "" { // bob cannot see A, so the parent id is not disclosed
-		t.Fatalf("parent id leaked to bob: %q", c.ParentID)
+	if c.ParentID != w.A.ID { // bob sees A as a redacted container ancestor
+		t.Fatalf("expected parent container %q for bob, got %q", w.A.ID, c.ParentID)
+	}
+	parentA := call[projects.Project](t, w.bob, "project.get", projects.IDIn{ID: w.A.ID})
+	if !parentA.IsContainer || parentA.Description != "" || parentA.BoardCount != 0 || parentA.CanManage {
+		t.Fatalf("expected redacted container for A, got %+v", parentA)
+	}
+	wantErr(t, w.bob, "project.favorite", projects.IDIn{ID: w.A.ID}, 404)
+	if code, _ := w.get(t, w.bob, "/projects/"+w.A.ID+"/settings"); code != 404 {
+		t.Fatalf("container settings must return 404, got %d", code)
 	}
 	var parent string
 	_ = w.e.DB.QueryRow(`SELECT COALESCE(parent_id,'') FROM projects WHERE id=?`, w.C.ID).Scan(&parent)
@@ -268,61 +276,61 @@ func TestProjectTreeHiddenChildLeaks(t *testing.T) {
 
 func TestProjectTreeHiddenMiddle(t *testing.T) {
 	w := newTreeWorld(t)
-	// vera2: member of a board in A and a board in C; B is hidden between them
-	wantErr(t, w.vera2, "project.get", projects.IDIn{ID: w.B.ID}, 404)
+	// vera2: member of a board in A and a board in C; B sits between them, so vera2 sees B only as a redacted container
+	b := call[projects.Project](t, w.vera2, "project.get", projects.IDIn{ID: w.B.ID})
+	if !b.IsContainer || b.Name != "Bravo Secret Middle" || b.Description != "" || b.BoardCount != 0 || b.CanManage || len(b.ManagerUserIDs) != 0 {
+		t.Fatalf("expected redacted container for B, got %s", jsonOf(t, b))
+	}
+	wantErr(t, w.vera2, "project.favorite", projects.IDIn{ID: w.B.ID}, 404)
+	if code, _ := w.get(t, w.vera2, "/projects/"+w.B.ID+"/settings"); code != 404 {
+		t.Fatalf("container settings must be 404, got %d", code)
+	}
 	c := call[projects.Project](t, w.vera2, "project.get", projects.IDIn{ID: w.C.ID})
-	if c.ParentID != "" {
-		t.Fatalf("hidden parent id disclosed: %q", c.ParentID)
+	if c.ParentID != w.B.ID {
+		t.Fatalf("parent container id: want %q, got %q", w.B.ID, c.ParentID)
 	}
-	if len(c.Ancestors) != 1 || c.Ancestors[0].ID != w.A.ID {
-		t.Fatalf("breadcrumb: A only, no placeholder for B: %s", jsonOf(t, c.Ancestors))
+	if len(c.Ancestors) != 2 || c.Ancestors[0].ID != w.A.ID || c.Ancestors[1].ID != w.B.ID {
+		t.Fatalf("breadcrumb: [A, B], got %s", jsonOf(t, c.Ancestors))
 	}
-	// the grandchild rolls into A as counts only
+	// the grandchild rolls into A as counts only; B's own secret board and cards never leak
 	pulse := call[boards.ProjectPulse](t, w.vera2, "project.stats", boards.ProjectStatsIn{ProjectID: w.A.ID})
 	if pulse.Boards != 2 || pulse.Open != 2 || pulse.Projects != 2 {
 		t.Fatalf("A + visible grandchild: %s", jsonOf(t, pulse))
 	}
-	for _, s := range []string{jsonOf(t, pulse), jsonOf(t, c)} {
-		for _, f := range []string{"Bravo Secret Middle", "BoardBravoSecret", w.B.ID} {
-			if strings.Contains(s, f) {
-				t.Errorf("hidden middle leaked %q: %s", f, s)
-			}
-		}
+	if strings.Contains(jsonOf(t, pulse), "BoardBravoSecret") || strings.Contains(jsonOf(t, c), "BoardBravoSecret") {
+		t.Fatalf("secret board in B leaked")
 	}
-	// A lists no sub-project (C is not a direct child), and C is reachable at the top level
-	if kids := call[[]projects.Project](t, w.vera2, "project.children", projects.ChildrenIn{ID: w.A.ID}); len(kids) != 0 {
-		t.Fatalf("no direct visible child: %s", jsonOf(t, kids))
+	// A lists B as a container child, and TopOnly lists A at the top level
+	kids := call[[]projects.Project](t, w.vera2, "project.children", projects.ChildrenIn{ID: w.A.ID})
+	if len(kids) != 1 || kids[0].ID != w.B.ID || !kids[0].IsContainer || kids[0].BoardCount != 0 {
+		t.Fatalf("expected redacted container child B under A: %s", jsonOf(t, kids))
 	}
 	top, err := projects.List(w.vera2, projects.ListOpts{TopOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, p := range top {
-		names = append(names, p.Name)
+	if len(top) != 1 || top[0].ID != w.A.ID {
+		t.Fatalf("only top-level A expected on home: %s", jsonOf(t, top))
 	}
-	if len(top) != 2 {
-		t.Fatalf("A and C are both reachable from the home page: %v", names)
-	}
-	for _, p := range top {
-		if p.ID == w.C.ID && p.ParentID != "" {
-			t.Fatal("parent id of C must stay blank for vera2")
-		}
-	}
-	for _, path := range []string{"/projects/" + w.C.ID, "/projects/" + w.A.ID, "/", "/boards/" + w.boardC.ID} {
+	for _, path := range []string{"/projects/" + w.C.ID, "/projects/" + w.B.ID, "/projects/" + w.A.ID, "/", "/boards/" + w.boardC.ID} {
 		code, body := w.get(t, w.vera2, path)
 		if code != 200 {
 			t.Fatalf("%s: %d", path, code)
 		}
-		for _, f := range []string{"Bravo Secret Middle", "BoardBravoSecret", w.B.ID} {
-			if strings.Contains(body, f) {
-				t.Errorf("%s leaks %q", path, f)
-			}
+		if strings.Contains(body, "BoardBravoSecret") || strings.Contains(body, w.boardB.ID) {
+			t.Errorf("%s leaks B's own board", path)
 		}
 	}
+	_, bpage := w.get(t, w.vera2, "/projects/"+w.B.ID)
+	if strings.Contains(bpage, "projects-boards") && !strings.Contains(bpage, "projects-children") {
+		t.Fatal("container page must not render own Boards section")
+	}
+	if strings.Contains(bpage, "Project settings") || strings.Contains(bpage, "Connect an agent") {
+		t.Fatal("container page must not render settings or connect-agent buttons")
+	}
 	_, cpage := w.get(t, w.vera2, "/projects/"+w.C.ID)
-	if !strings.Contains(cpage, "Alpha Parent") {
-		t.Fatal("the visible ancestor appears in the breadcrumb")
+	if !strings.Contains(cpage, "Alpha Parent") || !strings.Contains(cpage, "Bravo Secret Middle") {
+		t.Fatal("visible and container ancestors appear in the breadcrumb")
 	}
 }
 

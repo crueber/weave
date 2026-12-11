@@ -4869,7 +4869,7 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"
+    "desc": "optional monochrome icon: built-in slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), religious SVG slug (rel-*), or supported monochrome UTF-8 symbol"
    },
    {
     "name": "groupId",
@@ -4996,7 +4996,7 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "optional monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book)"
+    "desc": "optional monochrome icon: built-in slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), religious SVG slug (rel-*), or supported monochrome UTF-8 symbol"
    },
    {
     "name": "groupId",
@@ -5070,7 +5070,7 @@
     "in": "body",
     "type": "string",
     "required": false,
-    "desc": "monochrome icon slug (bug, sparkle, wrench, bolt, layers, flame, arrow-up, minus, arrow-down, flag, shield, lock, star, bookmark, clock, eye, check, alert, tag, rocket, compass, code, beaker, book), or empty string to clear icon"
+    "desc": "monochrome icon (built-in slug, religious SVG slug rel-*, supported monochrome UTF-8 symbol, or empty string to clear icon)"
    },
    {
     "name": "groupId",
@@ -6818,6 +6818,13 @@
     "desc": "Share one label set across all boards of the project"
    },
    {
+    "name": "inheritUseProjectLabels",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Reset project-wide labels back to inheriting from the parent project (sub-projects only)"
+   },
+   {
     "name": "backgroundType",
     "in": "body",
     "type": "string",
@@ -6846,6 +6853,13 @@
     "desc": "Uploaded background image id (type image)"
    },
    {
+    "name": "inheritBackground",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Reset background back to inheriting from the parent project (sub-projects only)"
+   },
+   {
     "name": "boardCreation",
     "in": "body",
     "type": "string",
@@ -6858,6 +6872,27 @@
     "type": "string",
     "required": false,
     "desc": "This project's text for the project agent prompt, plain text with {tokens} such as {project_name} {boards} {connect} {questionnaire} (max 20000 characters); empty string, or text equal to the default, goes back to the admin default"
+   },
+   {
+    "name": "inheritAgentPrompt",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Reset agent prompt back to inheriting from the parent project (sub-projects only)"
+   },
+   {
+    "name": "labelIconCategories",
+    "in": "body",
+    "type": "array\u003cstring\u003e",
+    "required": false,
+    "desc": "Enabled monochrome label icon categories in pickers for boards in this project (builtin, arrows, geometric, weather, card-suits, music, religious, dice, zodiac, math)"
+   },
+   {
+    "name": "inheritLabelIconCategories",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Reset label icon categories back to inheriting from the parent project (sub-projects only)"
    }
   ]
  },

@@ -97,37 +97,112 @@ func ancestorsRaw(e *ops.Env, id string) []Crumb {
 	return out
 }
 
-// VisibleAncestors returns the ancestors of projectID the caller can View, outermost first. Hidden ones are skipped
-// with no placeholder (a count or "..." would leak structure).
+// VisibleAncestors returns all ancestors of projectID outermost first when the caller can open
+// projectID (either directly viewable or an ancestor container). Hidden siblings remain invisible.
 func VisibleAncestors(e *ops.Env, projectID string) []Crumb {
+	if !CanOpenProject(e, projectID) {
+		return nil
+	}
 	raw := ancestorsRaw(e, projectID)
 	if len(raw) == 0 {
 		return nil
 	}
-	ids := make([]string, len(raw))
-	for i, c := range raw {
-		ids[i] = c.ID
-	}
-	lv := ProjectLevels(e, ids)
-	var out []Crumb
+	out := make([]Crumb, 0, len(raw))
 	for i := len(raw) - 1; i >= 0; i-- {
-		if lv[raw[i].ID] >= View {
-			out = append(out, raw[i])
-		}
+		out = append(out, raw[i])
 	}
 	return out
 }
 
-// ParentVisible returns the parent id of projectID when the caller can View that parent, else "".
+// ParentVisible returns the parent id of projectID when the caller can open projectID, else "".
 func ParentVisible(e *ops.Env, projectID string) string {
+	if !CanOpenProject(e, projectID) {
+		return ""
+	}
 	var pid *string
 	if e.DB.QueryRowContext(e.Ctx, `SELECT parent_id FROM projects WHERE id=?`, projectID).Scan(&pid) != nil || pid == nil {
 		return ""
 	}
-	if ProjectLevel(e, *pid) >= View {
-		return *pid
+	return *pid
+}
+
+// HasVisibleDescendant reports whether the caller can View at least one descendant of projectID.
+func HasVisibleDescendant(e *ops.Env, projectID string) bool {
+	return len(VisibleSubtree(e, projectID)) > 0
+}
+
+// CanOpenProject reports whether the caller can open projectID (direct View, or container-only ancestor).
+func CanOpenProject(e *ops.Env, projectID string) bool {
+	return ProjectLevel(e, projectID) >= View || HasVisibleDescendant(e, projectID)
+}
+
+// ContainerAncestors returns ancestor project IDs of viewableIDs that are not directly viewable themselves.
+func ContainerAncestors(e *ops.Env, viewableIDs []string) map[string]bool {
+	out := map[string]bool{}
+	if len(viewableIDs) == 0 || e.User == nil {
+		return out
 	}
-	return ""
+	direct := make(map[string]bool, len(viewableIDs))
+	for _, id := range viewableIDs {
+		direct[id] = true
+	}
+	var frontier []string
+	seen := map[string]bool{}
+	for i := 0; i < len(viewableIDs); i += idChunk {
+		chunk := viewableIDs[i:min(i+idChunk, len(viewableIDs))]
+		in, args := placeholders(chunk)
+		rows, err := e.DB.QueryContext(e.Ctx, `SELECT DISTINCT parent_id FROM projects WHERE id IN (`+in+`) AND parent_id IS NOT NULL`, args...)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var pid string
+			if rows.Scan(&pid) == nil && pid != "" && !seen[pid] {
+				seen[pid] = true
+				frontier = append(frontier, pid)
+			}
+		}
+		rows.Close()
+	}
+	for steps := 0; len(frontier) > 0 && steps <= HardMaxProjectDepth+2; steps++ {
+		var next []string
+		for i := 0; i < len(frontier); i += idChunk {
+			chunk := frontier[i:min(i+idChunk, len(frontier))]
+			in, args := placeholders(chunk)
+			rows, err := e.DB.QueryContext(e.Ctx, `SELECT id, parent_id FROM projects WHERE id IN (`+in+`)`, args...)
+			if err != nil {
+				continue
+			}
+			for rows.Next() {
+				var id string
+				var pid *string
+				if rows.Scan(&id, &pid) == nil {
+					if !direct[id] {
+						out[id] = true
+					}
+					if pid != nil && *pid != "" && !seen[*pid] {
+						seen[*pid] = true
+						next = append(next, *pid)
+					}
+				}
+			}
+			rows.Close()
+		}
+		frontier = next
+	}
+	if len(out) > 0 {
+		cands := make([]string, 0, len(out))
+		for id := range out {
+			cands = append(cands, id)
+		}
+		lv := ProjectLevels(e, cands)
+		for id, l := range lv {
+			if l >= View {
+				delete(out, id)
+			}
+		}
+	}
+	return out
 }
 
 // CanCreateSubProject: Manage on the parent, the right to create projects at all, and room under the depth limit

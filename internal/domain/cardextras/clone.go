@@ -344,11 +344,29 @@ func cloneCustomFields(e *ops.Env, tx *sql.Tx, srcID, dstID string, dstBoards []
 		pos           float64
 		front         int
 	}
+	dstAncSet := map[string]bool{}
+	if len(dstBoards) > 0 {
+		var dstProj string
+		if tx.QueryRowContext(e.Ctx, `SELECT project_id FROM boards WHERE id=?`, dstBoards[0]).Scan(&dstProj) == nil && dstProj != "" {
+			if anc, err := db.ProjectAncestorIDs(e.Ctx, tx, dstProj); err == nil {
+				for _, a := range anc {
+					dstAncSet[a] = true
+				}
+			}
+		}
+	}
 	for _, g := range cGroups {
 		ngid := db.NewID()
 		var base any
-		if sameProject && g.base.Valid {
-			base = g.base.String
+		if g.base.Valid {
+			if sameProject {
+				base = g.base.String
+			} else if len(dstAncSet) > 0 {
+				var bProj string
+				if tx.QueryRowContext(e.Ctx, `SELECT project_id FROM base_custom_field_groups WHERE id=?`, g.base.String).Scan(&bProj) == nil && dstAncSet[bProj] {
+					base = g.base.String
+				}
+			}
 		}
 		if _, err := tx.ExecContext(e.Ctx, `INSERT INTO custom_field_groups(id,board_id,card_id,base_group_id,name,repeatable,position,created_at) VALUES(?,NULL,?,?,?,?,?,?)`,
 			ngid, dstID, base, g.name, g.rep, g.pos, now); err != nil {

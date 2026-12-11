@@ -371,8 +371,7 @@ func importLabelColor(l impLabel) string {
 // id. With project-wide labels, a project label with the same name and colour is reused, else one is created (and no
 // groups are made).
 func writeImportLabels(ctx context.Context, tx *sql.Tx, boardID, projectID string, ib impBoard, now string) (map[string]string, error) {
-	var useProject bool
-	_ = tx.QueryRowContext(ctx, `SELECT use_project_labels FROM projects WHERE id=?`, projectID).Scan(&useProject)
+	useProject := db.EffectiveUseProjectLabels(ctx, tx, projectID).Value
 	groups := map[string]string{}
 	if !useProject {
 		for i, g := range ib.Groups {
