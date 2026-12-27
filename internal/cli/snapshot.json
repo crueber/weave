@@ -1454,6 +1454,149 @@
   ]
  },
  {
+  "name": "board.publicInbox.get",
+  "tag": "board",
+  "summary": "Read public metadata for a board's anonymous inbox submission page",
+  "method": "GET",
+  "path": "/public/inbox/{token}",
+  "auth": "public",
+  "ui": "GET /submit/{token}",
+  "fields": [
+   {
+    "name": "token",
+    "in": "path",
+    "type": "string",
+    "required": true
+   }
+  ]
+ },
+ {
+  "name": "board.publicInbox.set",
+  "tag": "board",
+  "summary": "Configure a board's public inbox submission link, rules, and throttling overrides",
+  "method": "POST",
+  "path": "/boards/{id}/public-inbox",
+  "auth": "user",
+  "ui": "POST /ui/boards/{id}/public-inbox",
+  "fields": [
+   {
+    "name": "id",
+    "in": "path",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "enabled",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "enable or disable the board's standalone public submission page (auto-enables board Inbox when turned on)"
+   },
+   {
+    "name": "rotate",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "rotate the secret submission link token while keeping the public inbox enabled"
+   },
+   {
+    "name": "rules",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional Markdown submission rules for visitors (max 4000 chars); blank hides custom rules when overridden"
+   },
+   {
+    "name": "inheritRules",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "set true to clear this board's rules override and inherit from the parent project"
+   },
+   {
+    "name": "cooldownSec",
+    "in": "body",
+    "type": "number",
+    "required": false,
+    "desc": "per-visitor cooldown in seconds (5..3600)"
+   },
+   {
+    "name": "inheritCooldown",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "set true to clear this board's cooldown override and inherit from the parent project"
+   },
+   {
+    "name": "hourlyLimit",
+    "in": "body",
+    "type": "number",
+    "required": false,
+    "desc": "per-visitor hourly submission limit (1..120)"
+   },
+   {
+    "name": "inheritHourly",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "set true to clear this board's hourly limit override and inherit from the parent project"
+   }
+  ]
+ },
+ {
+  "name": "board.publicInbox.submit",
+  "tag": "board",
+  "summary": "Submit an anonymous draft card to a board's public inbox",
+  "method": "POST",
+  "path": "/public/inbox/{token}",
+  "auth": "public",
+  "ui": "POST /submit/{token}",
+  "fields": [
+   {
+    "name": "token",
+    "in": "path",
+    "type": "string",
+    "required": true
+   },
+   {
+    "name": "title",
+    "in": "body",
+    "type": "string",
+    "required": true,
+    "desc": "submission title"
+   },
+   {
+    "name": "description",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional Markdown details"
+   },
+   {
+    "name": "submitterName",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional visitor name"
+   },
+   {
+    "name": "submitterContact",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "optional contact info (email, handle, etc.)"
+   },
+   {
+    "name": "website",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "honeypot field (leave empty)"
+   }
+  ],
+  "maxBytes": 65536
+ },
+ {
   "name": "board.setPublic",
   "tag": "board",
   "summary": "Enable/disable anonymous read-only access (and rotate the public token)",
@@ -6776,7 +6919,7 @@
  {
   "name": "project.update",
   "tag": "project",
-  "summary": "Update a project (name, description, hidden, labels toggle, who may create boards, background, agent prompt text)",
+  "summary": "Update a project (name, description, hidden, labels toggle, who may create boards, background, agent prompt text, public inbox defaults)",
   "method": "PATCH",
   "path": "/projects/{id}",
   "auth": "user",
@@ -6893,6 +7036,48 @@
     "type": "bool",
     "required": false,
     "desc": "Reset label icon categories back to inheriting from the parent project (sub-projects only)"
+   },
+   {
+    "name": "publicInboxRules",
+    "in": "body",
+    "type": "string",
+    "required": false,
+    "desc": "Default public inbox submission rules (markdown, max 4000 chars); empty clears on top-level projects or overrides empty on sub-projects"
+   },
+   {
+    "name": "inheritPublicInboxRules",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Reset public inbox rules back to inheriting from the parent project (sub-projects only)"
+   },
+   {
+    "name": "publicInboxCooldownSec",
+    "in": "body",
+    "type": "number",
+    "required": false,
+    "desc": "Default per-IP cooldown in seconds for public inbox submissions (5..3600)"
+   },
+   {
+    "name": "inheritPublicInboxCooldown",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Reset public inbox cooldown back to inheriting from the parent project (sub-projects only)"
+   },
+   {
+    "name": "publicInboxHourlyLimit",
+    "in": "body",
+    "type": "number",
+    "required": false,
+    "desc": "Default per-IP hourly limit for public inbox submissions (1..120)"
+   },
+   {
+    "name": "inheritPublicInboxHourly",
+    "in": "body",
+    "type": "bool",
+    "required": false,
+    "desc": "Reset public inbox hourly limit back to inheriting from the parent project (sub-projects only)"
    }
   ]
  },

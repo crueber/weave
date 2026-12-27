@@ -66,6 +66,7 @@ await shoot('shortcuts-help-light', {url: board, act: async p => { await p.locat
 // ---- board settings pages
 const settings = (section) => async p => { await p.locator('.bs-nav a, nav a', {hasText: section}).first().click(); await wait(700); };
 await shoot('board-settings-dark', {h: 720, theme: 'dark', url: `${board}/settings`});
+await shoot('labels-settings-light', {url: `${board}/settings?section=labels`, act: settings('Labels')});
 await shoot('colors-settings-card-colouring', {h: 700, url: `${board}/settings?section=views`, act: settings('Views & cards')});
 await shoot('board-settings-agents-light', {url: `${board}/settings?section=agents`, act: async p => {
   await p.evaluate(() => { const h = [...document.querySelectorAll('h3,h2,strong,b,div')].find(e => e.textContent.trim() === 'Agent accounts'); if (h) h.scrollIntoView({block: 'start'}); window.scrollBy(0, -90); }); await wait(500);
@@ -143,6 +144,8 @@ await shoot('project-agenda-dark', {theme: 'dark', url: `/projects/${S.project}/
 await shoot('public-project-light', {url: `/p/${S.publicSlug}`, anon: true});
 await shoot('public-project-dark', {theme: 'dark', url: `/p/${S.publicSlug}`, anon: true});
 await shoot('public-card-light', {url: `/p/${S.publicSlug}/boards/${S.board}/cards/${S.launch}`, anon: true});
+await shoot('public-inbox-light', {url: `/submit/${S.publicInboxToken}`, h: 820, anon: true});
+await shoot('public-inbox-dark', {theme: 'dark', url: `/submit/${S.publicInboxToken}`, h: 820, anon: true});
 await shoot('live-tray-dark', {theme: 'dark', url: `/projects/${S.project}`, act: async p => {
   await api('POST', `/cards/${S.launch}/comments`, {text: 'Pushed the release notes to staging.'}, null, 'jordan');
   await p.waitForSelector('.plive-card, #toasts .toast', {timeout: 9000}).catch(() => {});

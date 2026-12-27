@@ -71,7 +71,7 @@ func TestInboxPanelOnTheBoard(t *testing.T) {
 		t.Error("the Inbox must be the first column")
 	}
 	for _, want := range []string{"Ideas not yet on the board", "Idea one", "Idea &lt;two&gt;", `<span data-count>2</span>`,
-		`action="/ui/boards/` + b.ID + `/inbox"`, `data-publish`, `value="` + todo.ID + `"`, `/avatars/`} {
+		`action="/ui/boards/` + b.ID + `/inbox"`, `data-publish`, `value="` + todo.ID + `"`, `data-draft-archive`, "Archive", "Move to trash", `/avatars/`} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("panel misses %q", want)
 		}
@@ -101,7 +101,7 @@ func TestInboxPanelOnTheBoard(t *testing.T) {
 	if vp == "" || !strings.Contains(vp, "Idea one") {
 		t.Fatal("viewer: no Inbox")
 	}
-	if strings.Contains(vp, "data-composer") || strings.Contains(vp, "data-publish") {
+	if strings.Contains(vp, "data-composer") || strings.Contains(vp, "data-publish") || strings.Contains(vp, "data-draft-archive") {
 		t.Error("viewer must not get the composer or the move control")
 	}
 
@@ -316,4 +316,42 @@ func TestInboxQueryCountIsConstant(t *testing.T) {
 		t.Fatalf("queries: inbox off %d, 1 draft %d, 12 drafts %d (want equal, at most 3 more than off)", none, one, many)
 	}
 	t.Logf("queries: inbox off %d, on %d", none, one)
+}
+
+func TestInboxArchiveAndTrashThroughTheUI(t *testing.T) {
+	e := fixture(t)
+	b, _, _ := inboxBoard(t, e)
+	dArch := draft(t, e, b.ID, "Archive me")
+	dTrash := draft(t, e, b.ID, "Trash me")
+	m := mux(testutil.As(e, editor))
+
+	// Archive a draft via the inbox menu route
+	w := post(m, "/ui/cards/"+dArch+"/quick/archive", url.Values{"trash": {"0"}}, true)
+	if w.Code != 204 {
+		t.Fatalf("archive draft: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Header().Get("HX-Trigger"), "boards:undo") || !strings.Contains(w.Header().Get("HX-Trigger"), "Card archived") {
+		t.Fatalf("archive draft missing undo trigger: %q", w.Header().Get("HX-Trigger"))
+	}
+	// Trash a draft via non-HTMX form fallback -> redirects back to board
+	w = post(m, "/ui/cards/"+dTrash+"/quick/archive", url.Values{"trash": {"1"}}, false)
+	if w.Code != 303 || w.Header().Get("Location") != "/boards/"+b.ID {
+		t.Fatalf("trash draft non-HTMX: %d loc=%q", w.Code, w.Header().Get("Location"))
+	}
+
+	// Drafts must no longer appear in Inbox
+	_, body := get(t, m, "/boards/"+b.ID, false)
+	panel := inboxSection(body)
+	if strings.Contains(panel, "Archive me") || strings.Contains(panel, "Trash me") {
+		t.Fatalf("archived/trashed drafts still shown in inbox:\n%s", panel)
+	}
+	// Archived & trashed drafts appear in Archive / Trash board fragments
+	_, archBody := get(t, m, "/ui/boards/"+b.ID+"/archive?show=archived", true)
+	if !strings.Contains(archBody, "Archive me") {
+		t.Fatalf("archived draft missing from archive fragment:\n%s", archBody)
+	}
+	_, trashBody := get(t, m, "/ui/boards/"+b.ID+"/archive?show=trash", true)
+	if !strings.Contains(trashBody, "Trash me") {
+		t.Fatalf("trashed draft missing from trash fragment:\n%s", trashBody)
+	}
 }

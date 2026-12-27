@@ -38,7 +38,7 @@ let T0 = Date.now(), n = 0; const META = {beats: []};
 
   await p.goto(board); await p.waitForSelector('.boards-tile'); await d.sleep(900); T0 = Date.now(); META.mainOffset = (T0 - tPage) / 1000; log('start');
 
-  await beat('board', 'A calm board: an Inbox for ideas, WIP limits, columns that close cards', async () => {
+  await beat('board', 'A calm board: Inbox, icon labels, WIP limits and Blocked badges', async () => {
     await d.hover('.boards-inbox-head').catch(() => {}); await d.sleep(350);
     await d.hover(col(S.lists['In progress']).locator('.boards-wip').first()).catch(() => {}); await d.sleep(450);
     await d.hover(tile('Launch checklist').locator('.boards-also')); await d.sleep(1100);   // the also-on marker
@@ -70,16 +70,16 @@ let T0 = Date.now(), n = 0; const META = {beats: []};
 
   await beat('keys', 'Keyboard first: ? lists every shortcut, d sets a due date', async () => {
     await p.keyboard.press('?'); await d.sleep(1300); await p.keyboard.press('Escape'); await d.sleep(250);
-    await d.hover(tile('Fix timezone in digest emails')); await d.sleep(250);
+    await d.hover(tile('Webhook retry backoff')); await d.sleep(250);
     await p.keyboard.press('d'); await d.sleep(800); await p.keyboard.press('2'); await d.sleep(700);
   });
 
   await beat('multi', 'One card, several boards: b adds it to another team’s board', async () => {
-    await d.hover(tile('Fix timezone in digest emails')); await d.sleep(150);
+    await d.hover(tile('Webhook retry backoff')); await d.sleep(150);
     await p.keyboard.press('b'); await p.waitForSelector('.cm-place'); await d.sleep(500);
     await d.type('Supp', 70); await d.sleep(300); await p.keyboard.press('Enter'); await d.sleep(600);
     await p.keyboard.press('Enter'); await d.sleep(750); await p.keyboard.press('Escape'); await d.sleep(300);
-    const mark = tile('Fix timezone in digest emails').locator('.boards-also');
+    const mark = tile('Webhook retry backoff').locator('.boards-also');
     if (await mark.count()) { await d.click(mark); await d.sleep(850); await p.keyboard.press('Escape'); }
     await d.sleep(200);
   });

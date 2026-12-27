@@ -94,8 +94,13 @@ a.x-chip:hover{background:var(--surface-3)}
 .x-chead{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;font-size:var(--text-sm)}
 .x-chead strong{font-size:var(--text-md)}
 .x-cmenu{margin-left:auto}
-.x-cmenu .x-popbody{width:17rem}
 .x-text{margin-top:.2rem;overflow-wrap:anywhere;line-height:1.55}
+.x-text[hidden]{display:none}
+.x-text.is-editable{cursor:text;padding:.35rem .55rem;margin:.1rem -.55rem -.35rem;border-radius:var(--radius);border:1px solid transparent;transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease)}
+.x-text.is-editable:hover{background:var(--surface-2);border-color:var(--border)}
+.x-cedit{margin-top:.3rem;scroll-margin-bottom:5.5rem}
+.x-cedit[hidden]{display:none}
+.x-cedit textarea{min-height:4.5rem}
 .x-more-btn{margin-top:var(--space-2)}
 .x-activity li{display:flex;gap:var(--space-2);align-items:flex-start;padding:.45rem 0;color:var(--fg-2);font-size:var(--text-sm);border-bottom:1px solid var(--border)}
 .x-activity li:last-child{border-bottom:0}
@@ -183,7 +188,6 @@ a.x-chip:hover{background:var(--surface-3)}
   .x-menu>.x-popbody{padding:var(--space-3) var(--space-4) max(var(--space-4),env(safe-area-inset-bottom))}
   .x-mi{padding:.65rem .6rem}
   .x-rename-row input,.x-rename-row button{height:2.25rem}
-  .x-cmenu .x-popbody{width:auto}
 }
 
 /* ---- Links (extras_links.js): grouped rows + the add combobox. Tokens only, no gradients. */

@@ -556,6 +556,46 @@ Anonymous read-only view of a public board
 |---|---|---|---|---|
 | `--token` | path | string | yes | public board token |
 
+### `weave board publicInbox.get`
+
+Read public metadata for a board's anonymous inbox submission page  
+`GET /public/inbox/{token}` (auth: public)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--token` | path | string | yes |  |
+
+### `weave board publicInbox.set`
+
+Configure a board's public inbox submission link, rules, and throttling overrides  
+`POST /boards/{id}/public-inbox` (auth: user)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--id` | path | string | yes |  |
+| `--enabled` | body | bool |  | enable or disable the board's standalone public submission page (auto-enables board Inbox when turned on) |
+| `--rotate` | body | bool |  | rotate the secret submission link token while keeping the public inbox enabled |
+| `--rules` | body | string |  | optional Markdown submission rules for visitors (max 4000 chars); blank hides custom rules when overridden |
+| `--inheritRules` | body | bool |  | set true to clear this board's rules override and inherit from the parent project |
+| `--cooldownSec` | body | number |  | per-visitor cooldown in seconds (5..3600) |
+| `--inheritCooldown` | body | bool |  | set true to clear this board's cooldown override and inherit from the parent project |
+| `--hourlyLimit` | body | number |  | per-visitor hourly submission limit (1..120) |
+| `--inheritHourly` | body | bool |  | set true to clear this board's hourly limit override and inherit from the parent project |
+
+### `weave board publicInbox.submit`
+
+Submit an anonymous draft card to a board's public inbox  
+`POST /public/inbox/{token}` (auth: public)
+
+| flag | in | type | required | description |
+|---|---|---|---|---|
+| `--token` | path | string | yes |  |
+| `--title` | body | string | yes | submission title |
+| `--description` | body | string |  | optional Markdown details |
+| `--submitterName` | body | string |  | optional visitor name |
+| `--submitterContact` | body | string |  | optional contact info (email, handle, etc.) |
+| `--website` | body | string |  | honeypot field (leave empty) |
+
 ### `weave board setPublic`
 
 Enable/disable anonymous read-only access (and rotate the public token)  
@@ -2465,7 +2505,7 @@ Remove a project from your favorites
 
 ### `weave project update`
 
-Update a project (name, description, hidden, labels toggle, who may create boards, background, agent prompt text)  
+Update a project (name, description, hidden, labels toggle, who may create boards, background, agent prompt text, public inbox defaults)  
 `PATCH /projects/{id}` (auth: user)
 
 | flag | in | type | required | description |
@@ -2486,6 +2526,12 @@ Update a project (name, description, hidden, labels toggle, who may create board
 | `--inheritAgentPrompt` | body | bool |  | Reset agent prompt back to inheriting from the parent project (sub-projects only) |
 | `--labelIconCategories` | body | array<string> |  | Enabled monochrome label icon categories in pickers for boards in this project (builtin, arrows, geometric, weather, card-suits, music, religious, dice, zodiac, math) |
 | `--inheritLabelIconCategories` | body | bool |  | Reset label icon categories back to inheriting from the parent project (sub-projects only) |
+| `--publicInboxRules` | body | string |  | Default public inbox submission rules (markdown, max 4000 chars); empty clears on top-level projects or overrides empty on sub-projects |
+| `--inheritPublicInboxRules` | body | bool |  | Reset public inbox rules back to inheriting from the parent project (sub-projects only) |
+| `--publicInboxCooldownSec` | body | number |  | Default per-IP cooldown in seconds for public inbox submissions (5..3600) |
+| `--inheritPublicInboxCooldown` | body | bool |  | Reset public inbox cooldown back to inheriting from the parent project (sub-projects only) |
+| `--publicInboxHourlyLimit` | body | number |  | Default per-IP hourly limit for public inbox submissions (1..120) |
+| `--inheritPublicInboxHourly` | body | bool |  | Reset public inbox hourly limit back to inheriting from the parent project (sub-projects only) |
 
 ## search
 

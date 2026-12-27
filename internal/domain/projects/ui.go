@@ -133,6 +133,7 @@ func init() {
 	web.Route("GET /projects/{id}", projectPage)
 	web.Route("GET /ui/projects/{id}/tiles", projectTiles)
 	web.Route("POST /ui/projects/{id}", func(c *web.Ctx) error {
+		pid := c.R.PathValue("id")
 		_ = c.R.ParseForm()
 		if c.R.Form.Get("_labelIconCategoriesPresent") == "1" && c.R.Form.Get("inheritLabelIconCategories") != "true" {
 			cats := c.R.Form["labelIconCategories"]
@@ -142,10 +143,19 @@ func init() {
 			b, _ := json.Marshal(cats)
 			c.R.Form.Set("labelIconCategories", string(b))
 		}
+		sec := sectionParam(c)
 		if _, err := c.Do("project.update"); err != nil {
+			if oe, ok := err.(*ops.Error); ok && sec == "sharing" && (oe.Status == 400 || oe.Status == 409 || oe.Status == 422) {
+				d, lerr := loadSettingsSection(c, pid, "sharing")
+				if lerr != nil {
+					return lerr
+				}
+				d.Error = oe.Msg
+				return c.RenderBlock("projects_settings.html", "projects_set_sharing", d)
+			}
 			return err
 		}
-		return renderSection(c, c.R.PathValue("id"), sectionParam(c), true)
+		return renderSection(c, pid, sec, true)
 	})
 	web.Route("POST /ui/projects/{id}/public", func(c *web.Ctx) error {
 		pid := c.R.PathValue("id")

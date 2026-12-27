@@ -378,3 +378,87 @@ func TestProjectLabelIconCategoriesInheritanceAndUI(t *testing.T) {
 		t.Fatalf("leaf after reset back to inherit: %+v", gLeaf)
 	}
 }
+
+func TestProjectPublicInboxInheritance(t *testing.T) {
+	e := testutil.Env(t, nil)
+	e.Svc["config"] = config.Config{DataDir: t.TempDir()}
+	mgr := testutil.As(e, addUser(t, e, "mgr", "boardUser"))
+
+	root := call[projects.Project](t, mgr, "project.create", projects.CreateIn{Name: "Root"})
+	mid := call[projects.Project](t, mgr, "project.create", projects.CreateIn{Name: "Mid", ParentID: root.ID})
+	leaf := call[projects.Project](t, mgr, "project.create", projects.CreateIn{Name: "Leaf", ParentID: mid.ID})
+
+	// Defaults when nothing is set.
+	gLeaf := call[projects.Project](t, mgr, "project.get", projects.IDIn{ID: leaf.ID})
+	if gLeaf.PublicInboxRules != "" || gLeaf.PublicInboxCooldownSec != 30 || gLeaf.PublicInboxHourlyLimit != 5 {
+		t.Fatalf("default public inbox settings mismatch: %+v", gLeaf)
+	}
+	if !gLeaf.PublicInboxCooldownInherited || gLeaf.PublicInboxCooldownSource != "Root" {
+		t.Fatalf("expected cooldown inherited from Root: %+v", gLeaf)
+	}
+
+	// Set defaults on Root.
+	rules := "Include steps to reproduce."
+	cd := 90
+	hr := 12
+	call[projects.Project](t, mgr, "project.update", projects.UpdateIn{
+		ID:                     root.ID,
+		PublicInboxRules:       &rules,
+		PublicInboxCooldownSec: &cd,
+		PublicInboxHourlyLimit: &hr,
+	})
+	gLeaf = call[projects.Project](t, mgr, "project.get", projects.IDIn{ID: leaf.ID})
+	if gLeaf.PublicInboxRules != rules || !gLeaf.PublicInboxRulesInherited || gLeaf.PublicInboxRulesSource != "Root" {
+		t.Fatalf("leaf rules inheritance mismatch: %+v", gLeaf)
+	}
+	if gLeaf.PublicInboxCooldownSec != 90 || !gLeaf.PublicInboxCooldownInherited || gLeaf.PublicInboxCooldownSource != "Root" {
+		t.Fatalf("leaf cooldown inheritance mismatch: %+v", gLeaf)
+	}
+	if gLeaf.PublicInboxHourlyLimit != 12 || !gLeaf.PublicInboxHourlyInherited || gLeaf.PublicInboxHourlySource != "Root" {
+		t.Fatalf("leaf hourly inheritance mismatch: %+v", gLeaf)
+	}
+
+	// Validation bounds.
+	badCD := 4
+	badHR := 121
+	wantErr(t, mgr, "project.update", projects.UpdateIn{ID: root.ID, PublicInboxCooldownSec: &badCD}, 422)
+	wantErr(t, mgr, "project.update", projects.UpdateIn{ID: root.ID, PublicInboxHourlyLimit: &badHR}, 422)
+
+	// Override on Mid; Leaf picks up Mid's values.
+	midRules := "Mid team instructions."
+	midCD := 45
+	call[projects.Project](t, mgr, "project.update", projects.UpdateIn{
+		ID:                     mid.ID,
+		PublicInboxRules:       &midRules,
+		PublicInboxCooldownSec: &midCD,
+	})
+	gLeaf = call[projects.Project](t, mgr, "project.get", projects.IDIn{ID: leaf.ID})
+	if gLeaf.PublicInboxRules != midRules || gLeaf.PublicInboxRulesSource != "Mid" {
+		t.Fatalf("leaf should inherit rules from Mid: %+v", gLeaf)
+	}
+	if gLeaf.PublicInboxCooldownSec != 45 || gLeaf.PublicInboxCooldownSource != "Mid" {
+		t.Fatalf("leaf should inherit cooldown from Mid: %+v", gLeaf)
+	}
+
+	// Reset Mid back to inherit -> Root values resume on Leaf.
+	yes := true
+	call[projects.Project](t, mgr, "project.update", projects.UpdateIn{
+		ID:                         mid.ID,
+		InheritPublicInboxRules:    &yes,
+		InheritPublicInboxCooldown: &yes,
+	})
+	gLeaf = call[projects.Project](t, mgr, "project.get", projects.IDIn{ID: leaf.ID})
+	if gLeaf.PublicInboxRules != rules || gLeaf.PublicInboxCooldownSec != 90 || gLeaf.PublicInboxRulesSource != "Root" {
+		t.Fatalf("leaf after Mid reset: %+v", gLeaf)
+	}
+
+	// UI Sharing settings route check (available even when project is not public).
+	mux := http.NewServeMux()
+	web.Mount(mux, func(r *http.Request) *ops.Env { c := *mgr; c.Req = r; c.Ctx = r.Context(); return &c })
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/projects/"+mid.ID+"/settings?section=sharing", nil))
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, "Public inbox defaults") || !strings.Contains(body, "publicInboxCooldownSec") {
+		t.Fatalf("GET settings?section=sharing failed (%d)", rec.Code)
+	}
+}

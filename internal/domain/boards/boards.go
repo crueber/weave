@@ -26,6 +26,8 @@ type Board struct {
 	IsPublic                 bool    `json:"isPublic"`
 	PublicToken              string  `json:"publicToken,omitempty"`
 	PublicExcluded           bool    `json:"publicExcluded,omitempty" desc:"when true, exclude this board from its project's public link"`
+	PublicInboxEnabled       bool    `json:"publicInboxEnabled"`
+	PublicInboxToken         string  `json:"publicInboxToken,omitempty"`
 	IsTemplate               bool    `json:"isTemplate"`
 	HasInbox                 bool    `json:"hasInbox"`
 	Color                    *string `json:"color,omitempty" desc:"custom board colour, #rrggbb"`
@@ -40,13 +42,13 @@ type Board struct {
 }
 
 const boardCols = `id,project_id,position,name,default_view,always_display_card_creator,
-	expand_task_lists_by_default,show_card_counter,show_card_ages,is_public,COALESCE(public_token,''),public_excluded,is_template,has_inbox,color,background_pattern,background_image_id,card_color_mode,template_visibility,template_group_id,COALESCE(agent_prompt,''),created_at,updated_at`
+	expand_task_lists_by_default,show_card_counter,show_card_ages,is_public,COALESCE(public_token,''),public_excluded,COALESCE(public_inbox_enabled,0),COALESCE(public_inbox_token,''),is_template,has_inbox,color,background_pattern,background_image_id,card_color_mode,template_visibility,template_group_id,COALESCE(agent_prompt,''),created_at,updated_at`
 
 func scanBoard(r interface{ Scan(...any) error }) (Board, error) {
 	var b Board
 	err := r.Scan(&b.ID, &b.ProjectID, &b.Position, &b.Name, &b.DefaultView,
 		&b.AlwaysDisplayCardCreator, &b.ExpandTaskListsByDefault, &b.ShowCardCounter, &b.ShowCardAges, &b.IsPublic, &b.PublicToken, &b.PublicExcluded,
-		&b.IsTemplate, &b.HasInbox, &b.Color, &b.BackgroundPattern, &b.BackgroundImageID, &b.CardColorMode, &b.TemplateVisibility, &b.TemplateGroupID, &b.AgentPrompt, &b.CreatedAt, &b.UpdatedAt)
+		&b.PublicInboxEnabled, &b.PublicInboxToken, &b.IsTemplate, &b.HasInbox, &b.Color, &b.BackgroundPattern, &b.BackgroundImageID, &b.CardColorMode, &b.TemplateVisibility, &b.TemplateGroupID, &b.AgentPrompt, &b.CreatedAt, &b.UpdatedAt)
 	if !b.IsTemplate {
 		b.TemplateVisibility, b.TemplateGroupID = "", nil // only published templates have a visibility
 	}
@@ -190,6 +192,7 @@ func registerBoardOps() {
 		}
 		if lvl < authz.Manage {
 			b.PublicToken = ""
+			b.PublicInboxToken = ""
 		}
 		d, err := loadDetail(e, b, lvl, caps.IsMember)
 		if err != nil {
@@ -232,7 +235,7 @@ func registerBoardOps() {
 		if err != nil {
 			return BoardDetail{}, err
 		}
-		b.PublicToken, b.AgentPrompt = "", "" // anonymous readers get no agent prompt text
+		b.PublicToken, b.PublicInboxToken, b.AgentPrompt = "", "", "" // anonymous readers get no tokens or agent prompt text
 		d := BoardDetail{Board: b, Level: "view"}
 		if d.Lists, err = listsOf(e, b.ID, false); err != nil {
 			return d, err
@@ -248,6 +251,7 @@ func registerBoardOps() {
 	registerTemplateOps()
 	registerTemplateApplyOp()
 	registerBoardBackgroundOps()
+	registerPublicInboxOps()
 }
 
 func publicBoard(e *ops.Env, token string) (Board, error) {
@@ -290,6 +294,7 @@ func boardList(e *ops.Env, in BoardListIn) ([]Board, error) {
 		if l := levels[b.ID]; l >= authz.View {
 			if l < authz.Manage {
 				b.PublicToken = ""
+				b.PublicInboxToken = ""
 			}
 			out = append(out, b)
 		}
@@ -490,6 +495,7 @@ func boardUpdate(e *ops.Env, in BoardUpdateIn) (Board, error) {
 	}
 	if lvl < authz.Manage {
 		b.PublicToken = ""
+		b.PublicInboxToken = ""
 	}
 	return b, nil
 }

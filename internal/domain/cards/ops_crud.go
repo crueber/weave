@@ -791,9 +791,6 @@ func cardArchive(e *ops.Env, in ArchiveIn) (Card, error) {
 	if old.IsTemplate {
 		return Card{}, ops.Invalid("templates cannot be moved")
 	}
-	if old.IsDraft {
-		return Card{}, ops.Invalid("publish the draft before moving it")
-	}
 	var stype string                // the context placement's column type (the event describes it)
 	moves := map[string][2]string{} // every board's placement move (events.PlacementLists)
 	err = e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
@@ -823,16 +820,24 @@ func cardArchive(e *ops.Env, in ArchiveIn) (Card, error) {
 				}
 				continue
 			}
-			prev := p.List // remember where it came from (an archived card trashed keeps its original column)
-			if (p.ListType == "archive" || p.ListType == "trash") && p.Prev != nil {
-				prev = *p.Prev
+			var prev *string // remember where it came from (drafts clear prev so restore uses first active column; archived->trashed keeps original)
+			if !old.IsDraft {
+				v := p.List
+				if (p.ListType == "archive" || p.ListType == "trash") && p.Prev != nil {
+					v = *p.Prev
+				}
+				prev = &v
 			}
 			if err := onePlacement(tx.ExecContext(e.Ctx, `UPDATE card_placements SET list_id=?,position=?,prev_list_id=?,list_changed_at=? WHERE card_id=? AND board_id=?`,
 				target, pos, prev, now, in.ID, p.Board)); err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(e.Ctx, `UPDATE cards SET updated_at=? WHERE id=?`, now, in.ID)
+		if old.IsDraft {
+			_, err = tx.ExecContext(e.Ctx, `UPDATE cards SET is_draft=0,updated_at=? WHERE id=?`, now, in.ID)
+		} else {
+			_, err = tx.ExecContext(e.Ctx, `UPDATE cards SET updated_at=? WHERE id=?`, now, in.ID)
+		}
 		return err // archive/trash lists keep the closed state: no landing
 	})
 	if err != nil {
@@ -843,12 +848,16 @@ func cardArchive(e *ops.Env, in ArchiveIn) (Card, error) {
 		return c, err
 	}
 	kind := ""
-	if old.ListID != l && stype != "archive" && stype != "trash" {
+	if old.IsDraft || (old.ListID != l && stype != "archive" && stype != "trash") {
 		kind = "card.archived"
 	}
 	// a card-level event (events.CardLevel): the fan-out reaches every board the card is on, each copy with that
 	// board's own placement (its archive or trash column), even when the context placement was already there
-	emitKind(e, kind, "cardMove", "card.moved", boardID, in.ID, map[string]any{"card": c, "fromListId": old.ListID, "toListId": l, "fromBoardId": boardID, "trash": in.Trash, events.CardLevel: true, events.PlacementLists: moves})
+	evData := map[string]any{"card": c, "fromListId": old.ListID, "toListId": l, "fromBoardId": boardID, "trash": in.Trash, events.CardLevel: true, events.PlacementLists: moves}
+	if old.IsDraft {
+		evData["draft"] = true
+	}
+	emitKind(e, kind, "cardMove", "card.moved", boardID, in.ID, evData)
 	return c, nil
 }
 

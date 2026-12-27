@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -191,10 +192,10 @@ func securityHeaders(csp string, next http.Handler) http.Handler {
 			h.Set("Content-Security-Policy", pagePolicy)
 		}
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-		public := strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, "/public/") || strings.HasPrefix(r.URL.Path, "/p/")
+		public := strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, "/public/") || strings.HasPrefix(r.URL.Path, "/p/") || strings.HasPrefix(r.URL.Path, "/submit/")
 		if public {
 			h.Set("Referrer-Policy", "no-referrer")
-			if strings.HasPrefix(r.URL.Path, "/public/projects/") || strings.HasPrefix(r.URL.Path, "/p/") {
+			if strings.HasPrefix(r.URL.Path, "/public/projects/") || strings.HasPrefix(r.URL.Path, "/p/") || strings.HasPrefix(r.URL.Path, "/submit/") {
 				h.Set("X-Robots-Tag", "noindex, nofollow")
 			}
 		} else {
@@ -301,6 +302,9 @@ func apiErr(w http.ResponseWriter, err error) {
 	var e *ops.Error
 	if errors.As(err, &e) {
 		st, code, msg = e.Status, e.Code, e.Msg
+		if e.RetryAfter > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))
+		}
 	} else {
 		fmt.Println("api error:", err)
 	}

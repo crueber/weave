@@ -67,6 +67,8 @@ for (const theme of ['light', 'dark']) {
   await shoot(`public-${theme}`, {theme, h: 760, url: `/p/${S.publicSlug}`, anon: true});
   await shoot(`live-${theme}`, {theme, h: 660, url: `/projects/${S.apollo}`, act: liveTray});
   await shoot(`background-${theme}`, {theme, url: `/boards/${S.week}/settings`, act: async p => { await p.locator('.bs-pat').first().scrollIntoViewIfNeeded(); await wait(500); }});
+  await shoot(`labels-${theme}`, {theme, url: `/boards/${S.platform}/settings?section=labels`});
+  await shoot(`public-inbox-${theme}`, {theme, h: 820, url: `/submit/${S.publicInboxToken}`, anon: true});
   await shoot(`timeline-list-${theme}`, {theme, h: 720, url: `/boards/${S.timeline}?view=list`});
   await shoot(`pulse-${theme}`, {theme, h: 660, url: `/projects/${S.apollo}`});
   await shoot(`gallery-${theme}`, {theme, url: `/projects/${S.apollo}`, act: gallery});

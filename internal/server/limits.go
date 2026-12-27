@@ -27,6 +27,7 @@ import (
 //	WEAVE_RATE_LIMIT_LOGIN    sign-in starts and callbacks per minute per client IP (default 20, burst 20)
 //	WEAVE_RATE_LIMIT_OAUTH_REGISTER  OAuth client registrations per minute per client IP (default 10, burst 5)
 //	WEAVE_RATE_LIMIT_OAUTH    OAuth authorize/register/token/revoke requests per minute per client IP (default 60, burst 30)
+//	WEAVE_RATE_LIMIT_PUBLIC_INBOX  anonymous public inbox form/API requests per minute per client IP (default 30, burst 10)
 //	WEAVE_MAX_STREAMS_PER_USER  concurrent /events streams per user (default 20)
 type limits struct {
 	rate, burst float64 // per second / bucket size; rate 0 = off
@@ -36,6 +37,7 @@ type limits struct {
 	login       perMin
 	oauth       perMin
 	oauthReg    perMin // POST /oauth/register on top of the oauth bucket
+	publicInbox perMin
 	maxStreams  int
 	maxPubPerIP int
 	maxPubTotal int
@@ -76,6 +78,7 @@ func loadLimits(trustProxy bool) *limits {
 		login:       perMin{envNum("WEAVE_RATE_LIMIT_LOGIN", 20), 20},
 		oauth:       perMin{envNum("WEAVE_RATE_LIMIT_OAUTH", 60), 30},
 		oauthReg:    perMin{envNum("WEAVE_RATE_LIMIT_OAUTH_REGISTER", 10), 5},
+		publicInbox: perMin{envNum("WEAVE_RATE_LIMIT_PUBLIC_INBOX", 30), 10},
 		maxStreams:  int(envNum("WEAVE_MAX_STREAMS_PER_USER", 20)),
 		maxPubPerIP: int(envNum("WEAVE_MAX_PUBLIC_STREAMS_PER_IP", 3)),
 		maxPubTotal: int(envNum("WEAVE_MAX_PUBLIC_STREAMS", 200)),
@@ -174,6 +177,7 @@ const (
 	classHeavy
 	classLogin
 	classOAuth
+	classPublicInbox
 )
 
 // isArchiveBulk matches only the board archive's restore/delete routes. Explicit card ids are
@@ -195,6 +199,8 @@ func classify(r *http.Request) routeClass {
 		return classOAuth
 	case p == "/auth/oidc/login" || p == "/auth/oidc/authorize" || p == "/auth/oidc/callback": // sign-in starts and callbacks
 		return classLogin
+	case r.Method == http.MethodPost && (strings.HasPrefix(p, "/submit/") || strings.HasPrefix(p, "/public/inbox/")):
+		return classPublicInbox
 	case r.Method == http.MethodGet && (p == "/search" || p == "/ui/search"):
 		return classSearch
 	case r.Method == http.MethodGet && (strings.HasPrefix(p, "/export/") || (strings.HasPrefix(p, "/boards/") && strings.HasSuffix(p, "/export"))):
@@ -263,6 +269,13 @@ func (s *Server) throttle(next http.Handler) http.Handler {
 			}
 		case classLogin:
 			if !check("login:"+ip, l.login.perMinute/60, l.login.burst) {
+				return
+			}
+		case classPublicInbox:
+			if ip == "" {
+				ip = l.clientIP(r)
+			}
+			if !check("pubinbox:"+ip, l.publicInbox.perMinute/60, l.publicInbox.burst) {
 				return
 			}
 		}

@@ -1,0 +1,93 @@
+{{define "standalone"}}{{$p := .Data}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex,nofollow">
+  <title>{{$p.BoardName}} — Submit to Inbox · Weave</title>
+  <script src="/static/theme-init.js"></script>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/weave.css">
+  <link rel="stylesheet" href="/static/weave_ui.css">
+  <link rel="stylesheet" href="/static/public_inbox.css">
+  <script src="/static/public_inbox.js" defer></script>
+</head>
+<body class="pi-body">
+  <header class="pi-bar">
+    <div class="pi-brand">
+      <img src="/static/icon.svg" width="28" height="28" alt="">
+      <span class="pi-word">Weave</span>
+      <span class="pi-sep" aria-hidden="true">/</span>
+      <span class="pi-board-tag">{{$p.BoardName}}</span>
+    </div>
+    {{template "theme-toggle" .}}
+  </header>
+
+  <main class="pi-main">
+    <section class="pi-card" aria-labelledby="pi-title">
+      <div class="pi-head">
+        <span class="pi-eyebrow">Public inbox submission</span>
+        <h1 id="pi-title">Submit an item to {{$p.BoardName}}</h1>
+        <p class="pi-lead">Your submission lands in this board's triage inbox for review by the team.</p>
+      </div>
+
+      {{if $p.Submitted}}
+      <div class="pi-success" role="status">
+        <strong>Submission received</strong>
+        <p>Thank you. Your item has been placed in the board's inbox.</p>
+        <div class="pi-actions">
+          <a class="btn primary" href="/submit/{{$p.Token}}">Submit another item</a>
+        </div>
+      </div>
+      {{else}}
+      {{if $p.Rules}}
+      <div class="pi-rules">
+        <h2>Submission guidelines</h2>
+        <div class="pi-rules-md">{{cards_md_s $p.Rules}}</div>
+      </div>
+      {{end}}
+
+      <div class="pi-notice" aria-label="Submission limits and anti-abuse notice">
+        <strong>Submission rules &amp; limits</strong>
+        <p>Automated spam checks and server-enforced throttling are active on this page. To prevent abuse, submissions are limited to <b>1 every {{$p.CooldownSec}} seconds</b> and at most <b>{{$p.HourlyLimit}} per hour</b> from your connection. Do not include secrets, passwords, or private credentials.</p>
+      </div>
+
+      {{if $p.Error}}<div class="pi-err" role="alert">{{$p.Error}}</div>{{end}}
+
+      <form class="pi-form" method="post" action="/submit/{{$p.Token}}" data-pi-form>
+        <div class="pi-hp" aria-hidden="true">
+          <label for="pi-website">Website</label>
+          <input id="pi-website" type="text" name="website" value="" tabindex="-1" autocomplete="off">
+        </div>
+
+        <label class="pi-field" for="pi-title-in">
+          <span>Title <abbr title="required">*</abbr></span>
+          <input id="pi-title-in" type="text" name="title" value="{{$p.Title}}" required maxlength="255" placeholder="Short summary of your request or report">
+        </label>
+
+        <label class="pi-field" for="pi-desc-in">
+          <span>Details <small>(optional, supports Markdown)</small></span>
+          <textarea id="pi-desc-in" name="description" rows="6" maxlength="16000" placeholder="Include steps, context, links, or expected outcome...">{{$p.Description}}</textarea>
+        </label>
+
+        <div class="pi-two">
+          <label class="pi-field" for="pi-name-in">
+            <span>Your name <small>(optional)</small></span>
+            <input id="pi-name-in" type="text" name="submitterName" value="{{$p.SubmitterName}}" maxlength="120" autocomplete="name" placeholder="Name or handle">
+          </label>
+          <label class="pi-field" for="pi-contact-in">
+            <span>Contact <small>(optional)</small></span>
+            <input id="pi-contact-in" type="text" name="submitterContact" value="{{$p.SubmitterContact}}" maxlength="200" placeholder="Email, username, or link">
+          </label>
+        </div>
+
+        <div class="pi-actions">
+          <button type="submit" class="primary" data-pi-submit>Submit to Inbox</button>
+        </div>
+      </form>
+      {{end}}
+    </section>
+  </main>
+</body>
+</html>{{end}}

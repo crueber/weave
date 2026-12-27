@@ -45,7 +45,7 @@ func resolvePublicProjectBoard(e *ops.Env, ref, boardID string, bySlug bool) (pu
 	if err != nil {
 		return pubProjBoardMeta{}, ops.NotFound("board")
 	}
-	b.PublicToken, b.AgentPrompt = "", ""
+	b.PublicToken, b.PublicInboxToken, b.AgentPrompt = "", "", ""
 	m.Board = b
 
 	rows, err := e.DB.QueryContext(e.Ctx, `SELECT id, name FROM boards WHERE project_id=? AND is_template=0 AND COALESCE(public_excluded,0)=0 ORDER BY position, id`, m.ProjectID)

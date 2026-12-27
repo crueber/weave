@@ -266,11 +266,64 @@ func TestTasksInlineRename(t *testing.T) {
 // commentBody returns the rendered body of the first comment in a comments fragment.
 func commentBody(t *testing.T, frag string) string {
 	t.Helper()
-	s := between(frag, `class="x-text cards-md">`, "</div>", 0)
-	if s == "" {
+	const prefix = `<div class="x-text cards-md`
+	i := strings.Index(frag, prefix)
+	if i < 0 {
 		t.Fatalf("no rendered comment body in\n%s", frag)
 	}
-	return s
+	rest := frag[i+len(prefix):]
+	gt := strings.IndexByte(rest, '>')
+	if gt < 0 {
+		t.Fatalf("malformed comment body tag in\n%s", frag)
+	}
+	rest = rest[gt+1:]
+	end := strings.Index(rest, "</div>")
+	if end < 0 {
+		t.Fatalf("unclosed comment body tag in\n%s", frag)
+	}
+	return rest[:end]
+}
+
+func TestCommentClickToEditUI(t *testing.T) {
+	c := newUI(t)
+	c.ok("POST", "/ui/cards/c1/comments", url.Values{"text": {"Hello **markdown** [site](https://example.com)"}}, "(1)")
+	cm := call[cardextras.CommentsOut](t, c.base, "comment.list", cardextras.CommentsIn{CardID: "c1"}).Items[0]
+
+	// Author: click-to-edit on body + inline hidden editor + delete-only menu (no edit form in ... menu)
+	authorHTML := c.ok("GET", "/ui/cards/c1/comments", nil,
+		`data-comment="`+cm.ID+`"`,
+		`class="x-text cards-md is-editable"`,
+		`data-comment-click="`+cm.ID+`"`,
+		`data-comment-form="`+cm.ID+`"`,
+		`hx-post="/ui/comments/`+cm.ID+`"`,
+		`hx-post="/ui/comments/`+cm.ID+`/delete"`,
+		`data-comment-cancel`,
+		`>Hello **markdown** [site](https://example.com)</textarea>`,
+	)
+	menuBody := between(authorHTML, `class="x-menu x-pop x-cmenu"`, `</details>`, 0)
+	if menuBody == "" || strings.Contains(menuBody, "<form") || strings.Contains(menuBody, "<textarea") || strings.Contains(menuBody, "Edit comment") || !strings.Contains(menuBody, "Delete") {
+		t.Fatalf("comment menu should contain delete only, got:\n%s", menuBody)
+	}
+
+	// Manager viewing someone else's comment: delete-only ... menu, NO click-to-edit or inline form
+	c.user = admin
+	mgrHTML := c.ok("GET", "/ui/cards/c1/comments", nil, `class="x-text cards-md"`, `hx-post="/ui/comments/`+cm.ID+`/delete"`)
+	for _, forbid := range []string{"is-editable", "data-comment-click", "data-comment-form"} {
+		if strings.Contains(mgrHTML, forbid) {
+			t.Fatalf("manager viewing another's comment unexpectedly got %q:\n%s", forbid, mgrHTML)
+		}
+	}
+
+	// Non-author commenter or viewer: no ... menu, no click-to-edit, no inline form
+	for _, p := range []*ops.Principal{commenter, viewer} {
+		c.user = p
+		roHTML := c.ok("GET", "/ui/cards/c1/comments", nil, `class="x-text cards-md"`)
+		for _, forbid := range []string{"x-cmenu", "is-editable", "data-comment-click", "data-comment-form", "/delete"} {
+			if strings.Contains(roHTML, forbid) {
+				t.Fatalf("user %s unexpectedly got %q:\n%s", p.UserID, forbid, roHTML)
+			}
+		}
+	}
 }
 
 // between returns the nth (0-based) substring between start and end.

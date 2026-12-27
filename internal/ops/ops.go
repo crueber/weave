@@ -26,19 +26,23 @@ import (
 
 // Error carries an HTTP status and a stable machine code (CLI exit mapping).
 type Error struct {
-	Status int
-	Code   string // e.g. not_found, forbidden, validation, conflict
-	Msg    string
+	Status     int
+	Code       string // e.g. not_found, forbidden, validation, conflict
+	Msg        string
+	RetryAfter int // optional seconds for 429 Retry-After
 }
 
 func (e *Error) Error() string { return e.Msg }
 
-func NotFound(what string) *Error { return &Error{404, "not_found", what + " not found"} }
-func Forbidden() *Error           { return &Error{403, "forbidden", "not allowed"} }
-func Unauthorized() *Error        { return &Error{401, "unauthorized", "authentication required"} }
-func Invalid(msg string) *Error   { return &Error{422, "validation", msg} }
-func Conflict(msg string) *Error  { return &Error{409, "conflict", msg} }
-func TooLarge(msg string) *Error  { return &Error{413, "too_large", msg} }
+func NotFound(what string) *Error { return &Error{Status: 404, Code: "not_found", Msg: what + " not found"} }
+func Forbidden() *Error           { return &Error{Status: 403, Code: "forbidden", Msg: "not allowed"} }
+func Unauthorized() *Error        { return &Error{Status: 401, Code: "unauthorized", Msg: "authentication required"} }
+func Invalid(msg string) *Error   { return &Error{Status: 422, Code: "validation", Msg: msg} }
+func Conflict(msg string) *Error  { return &Error{Status: 409, Code: "conflict", Msg: msg} }
+func TooLarge(msg string) *Error  { return &Error{Status: 413, Code: "too_large", Msg: msg} }
+func TooManyRequests(msg string, retryAfter int) *Error {
+	return &Error{Status: 429, Code: "rate_limited", Msg: msg, RetryAfter: retryAfter}
+}
 
 // Text size caps (characters for names, bytes for the description).
 const (
@@ -94,7 +98,7 @@ type Env struct {
 
 func (e *Env) unauthorized() *Error {
 	if e.AuthMsg != "" {
-		return &Error{401, "unauthorized", e.AuthMsg}
+		return &Error{Status: 401, Code: "unauthorized", Msg: e.AuthMsg}
 	}
 	return Unauthorized()
 }

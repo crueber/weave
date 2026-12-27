@@ -22,7 +22,8 @@
 .boards-draft-movebtn:hover,.boards-draft-move[open]>.boards-draft-movebtn{border-color:var(--border-strong);color:var(--fg);background:var(--surface-2)}
 @media(min-width:641px){.boards-draft-pop{width:15rem}}
 .boards-draft-h{padding:.35rem .55rem .25rem}
-.boards-draft-publish .boards-menuitem{display:flex;align-items:center;gap:.5rem}
+.boards-draft-publish .boards-menuitem,.boards-draft-archive .boards-menuitem{display:flex;align-items:center;gap:.5rem}
+.boards-menu-sep{border:0;border-top:1px solid var(--border);margin:.25rem 0}
 .boards-draft-dot{flex:0 0 auto;width:.55rem;height:.55rem;border-radius:50%}
 @media (hover:hover){.boards-draft .boards-draft-movebtn{opacity:.75}.boards-draft:hover .boards-draft-movebtn,.boards-draft:focus-within .boards-draft-movebtn{opacity:1}}
 

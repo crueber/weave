@@ -291,3 +291,18 @@ func TestStrictBucketsTunable(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicInboxBucket(t *testing.T) {
+	t.Setenv("WEAVE_RATE_LIMIT", "0")
+	t.Setenv("WEAVE_RATE_LIMIT_PUBLIC_INBOX", "0.000001") // deterministic burst of 10
+	e := newEnv(t)
+	for i := 1; i <= 11; i++ {
+		code, _ := e.status(http.MethodPost, "/api/v1/public/inbox/nonexistent", nil)
+		if i <= 10 && code == 429 {
+			t.Fatalf("public inbox request %d hit burst of 10 early", i)
+		}
+		if i == 11 && code != 429 {
+			t.Fatalf("public inbox request %d: %d, want 429 after burst of 10", i, code)
+		}
+	}
+}

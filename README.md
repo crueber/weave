@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/demo.webm"><img src="docs/demo.webp" alt="Weave demo (52 seconds): a board with its Inbox and WIP limits, dragging an idea onto the board, the card sheet, keyboard shortcuts, one card on a second board, live notifications, the project calendar with due-versus-closed deltas, a public read-only project link, Connect an agent, the dark theme and a phone view" width="860"></a><br>
+  <a href="docs/demo.webm"><img src="docs/demo.webp" alt="Weave demo (52 seconds): a board with its Inbox, icon labels, WIP limits and Blocked badges, dragging an idea onto the board, the card sheet with card links and tables, keyboard shortcuts, one card on a second board, live notifications, the project pulse and calendar, a public read-only project link, Connect an agent, the dark theme and a phone view" width="860"></a><br>
   <a href="docs/demo.webm"><b>&#9654; Watch the 52-second demo</b></a>
 </p>
 
@@ -135,6 +135,9 @@ Each person creates keys under **Settings > API key** — one per tool, optional
 | `WEAVE_OAUTH_MAX_CLIENTS` | `5000` | cap on never-used OAuth client registrations (the oldest are evicted at the cap; clients with a grant never are) (`0` = off) |
 | `WEAVE_RATE_LIMIT_OAUTH` | `60` | OAuth authorize/register/token/revoke requests per minute per client IP (`0` = off) |
 | `WEAVE_RATE_LIMIT_OAUTH_REGISTER` | `10` | OAuth client registrations per minute per client IP, burst 5 (`0` = off); behind a reverse proxy set `WEAVE_TRUST_PROXY=true` so this is per real client IP |
+| `WEAVE_RATE_LIMIT_PUBLIC_INBOX` | `30` | `/submit/{token}` and `/public/inbox/{token}` requests per minute per client IP (`0` = off) |
+| `WEAVE_PUBLIC_INBOX_BOARD_HOURLY_CAP` | `60` | server-wide max public inbox submissions per board per hour (`0` = off) |
+| `WEAVE_PUBLIC_INBOX_MAX_DRAFTS` | `500` | max open Inbox drafts allowed per board before rejecting anonymous submissions (`0` = off) |
 | `WEAVE_TIMEZONE` | `TZ` / UTC | default calendar timezone |
 | `WEAVE_DESKTOP_PORT` | `<dataDir>/desktop.port` | persistent 5-digit loopback port override for standalone desktop mode |
 
@@ -165,6 +168,7 @@ Create the agent account first (Board settings > Agents). A column's name and de
 | ![board light](docs/screenshots/board-light.png) | ![board dark](docs/screenshots/board-dark.png) |
 | ![calendar](docs/screenshots/calendar-light.png) | ![project calendar](docs/screenshots/project-calendar-light.png) |
 | ![public project](docs/screenshots/public-project-light.png) | ![live activity](docs/screenshots/live-tray-dark.png) |
+| ![label groups and icons](docs/screenshots/labels-settings-light.png) | ![standalone public inbox](docs/screenshots/public-inbox-light.png) |
 
 More screens, light and dark, on the [website](https://crueber.github.io/weave/#screens).
 

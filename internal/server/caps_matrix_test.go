@@ -439,6 +439,11 @@ var capRows = []capRow{
 		op: func(w *capWorld, t capTarget) (string, string, any) {
 			return "POST", "/boards/" + t.board + "/public", map[string]any{"isPublic": false}
 		}},
+	{name: "board settings: Public inbox", target: mainT, page: boardSettings, hook: "board-public-inbox", hidden: boardSeen,
+		cap: func(c capSet) bool { return c.board.CanShare },
+		op: func(w *capWorld, t capTarget) (string, string, any) {
+			return "POST", "/boards/" + t.board + "/public-inbox", map[string]any{"enabled": false}
+		}},
 	{name: "board settings: Exclude from public project", target: pubProjT, page: boardSettings, hook: "board-public-exclude", hidden: boardSeen,
 		cap: func(c capSet) bool { return c.board.CanTogglePublicExclude },
 		op: func(w *capWorld, t capTarget) (string, string, any) {

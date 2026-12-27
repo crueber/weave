@@ -78,17 +78,25 @@
 <h3 class="sr-only">Comments <span>({{$d.Comments.Total}})</span></h3>
 {{if not $d.Comments.CanComment}}<p class="x-muted">You do not have permission to comment.</p>{{end}}
 {{range $c := $d.Comments.Items}}
-<article class="x-comment">
+<article class="x-comment" data-comment="{{$c.ID}}">
   <span class="x-avatar" aria-hidden="true">{{if and $c.UserID (ne (deref $c.UserID) "")}}{{xInitial $c.UserName}}{{else}}?{{end}}</span>
   <div class="x-cbody">
     <header class="x-chead"><strong>{{if $c.UserName}}{{deref $c.UserName}}{{else}}Deleted user{{end}}</strong>
       <span class="x-muted" title="{{xDate $c.CreatedAt}}">{{xAgo $c.CreatedAt}}{{if $c.UpdatedAt}} (edited){{end}}</span>
-      {{if or $c.CanEdit $c.CanDelete}}<details class="x-menu x-pop x-cmenu"><summary aria-label="Comment actions" title="Comment actions">&hellip;</summary><div class="x-popbody" role="group" aria-label="Comment actions">
-        {{if $c.CanEdit}}<form class="x-pop-form" hx-post="/ui/comments/{{$c.ID}}"><span class="x-pop-h">Edit comment</span><textarea name="text" rows="3" class="x-full" aria-label="Edit comment" required>{{$c.Text}}</textarea><button class="primary">Save</button></form>{{end}}
-        {{if and $c.CanEdit $c.CanDelete}}<hr class="x-sepline">{{end}}
-        {{if $c.CanDelete}}<button type="button" class="x-mi x-danger" hx-post="/ui/comments/{{$c.ID}}/delete" hx-confirm="Delete this comment?">Delete</button>{{end}}
+      {{if $c.CanDelete}}<details class="x-menu x-pop x-cmenu"><summary aria-label="Comment actions" title="Comment actions">&hellip;</summary><div class="x-popbody" role="group" aria-label="Comment actions">
+        <button type="button" class="x-mi x-danger" hx-post="/ui/comments/{{$c.ID}}/delete" hx-confirm="Delete this comment?">Delete</button>
       </div></details>{{end}}</header>
-    <div class="x-text cards-md">{{cards_md_s $c.Text}}</div>
+    <div class="x-text cards-md{{if $c.CanEdit}} is-editable{{end}}"{{if $c.CanEdit}} data-comment-click="{{$c.ID}}"{{end}}>{{cards_md_s $c.Text}}</div>
+    {{if $c.CanEdit}}<form class="cards-editor cm-editor x-cedit" hx-post="/ui/comments/{{$c.ID}}" data-comment-form="{{$c.ID}}" hidden>
+      <div class="cards-toolbar cm-toolbar" role="toolbar" aria-label="Formatting">
+        <button type="button" data-md="**|**" title="Bold" aria-label="Bold"><b>B</b></button><button type="button" data-md="_|_" title="Italic" aria-label="Italic"><i>I</i></button>
+        <button type="button" data-md="`|`" title="Code" aria-label="Code">&lt;/&gt;</button>
+        <span class="cm-tbsep" aria-hidden="true"></span>
+        <button type="button" data-md-line="- " title="Bullet list" aria-label="Bullet list">&bull;</button><button type="button" data-md="[|](https://)" title="Link" aria-label="Link">link</button>
+      </div>
+      <textarea name="text" rows="3" aria-label="Edit comment" data-comment-edit-input maxlength="16384" required>{{$c.Text}}</textarea>
+      <div class="cards-actions cm-editor-bar"><button class="primary">Save</button><button type="button" data-comment-cancel>Cancel</button><span class="cm-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves &middot; <kbd>Esc</kbd> cancels</span></div>
+    </form>{{end}}
   </div>
 </article>
 {{else}}<p class="x-muted x-empty">No comments yet.</p>{{end}}

@@ -138,3 +138,83 @@
     toast('Could not rename the task');
   }
 })();
+
+// Inline comment edit: click directly on an editable comment body to open the markdown editor inline (leaving the ... menu
+// for Delete only). Clicking links/controls or selecting text does not open the editor; Ctrl+Enter saves, Esc cancels.
+(function () {
+  if (window.__xCommentEdit) return;
+  window.__xCommentEdit = true;
+
+  var active = null; // {form, view, ta} of the single open comment editor
+
+  function grow(ta) {
+    var W = window.Weave;
+    if (W && W.grow) W.grow(ta, Math.round(window.innerHeight * 0.4));
+  }
+
+  function close(restore) {
+    if (!active) return;
+    var cur = active;
+    active = null;
+    if (cur.ta && cur.ta.isConnected && restore) cur.ta.value = cur.ta.defaultValue;
+    if (cur.form && cur.form.isConnected) cur.form.hidden = true;
+    if (cur.view && cur.view.isConnected) cur.view.hidden = false;
+  }
+
+  function open(view) {
+    var article = view.closest('.x-comment');
+    var form = article && article.querySelector('[data-comment-form]');
+    var ta = form && form.querySelector('[data-comment-edit-input]');
+    if (!form || !ta) return;
+    if (active && active.form !== form) close(true);
+    var list = document.getElementById('x-comments');
+    if (list) list.querySelectorAll('details.x-cmenu[open]').forEach(function (d) { d.removeAttribute('open'); });
+    view.hidden = true;
+    form.hidden = false;
+    active = { form: form, view: view, ta: ta };
+    grow(ta);
+    form.scrollIntoView({ block: 'nearest' });
+    ta.focus();
+    ta.selectionStart = ta.selectionEnd = ta.value.length;
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('[data-comment-cancel]')) {
+      e.preventDefault();
+      close(true);
+      return;
+    }
+    var view = t.closest('[data-comment-click]');
+    if (!view || view.hidden) return;
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (t.closest('a, button, input, summary, details')) return;
+    if (window.getSelection && String(window.getSelection())) return;
+    open(view);
+  });
+
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.matches && e.target.matches('[data-comment-edit-input]')) grow(e.target);
+  });
+
+  // Esc cancels comment edit without closing the card modal; Ctrl/Cmd+Enter saves.
+  window.addEventListener('keydown', function (e) {
+    if (!active || !active.form.isConnected || active.form.hidden || !active.form.contains(e.target) || e.isComposing) return;
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      if (e.target.matches && e.target.matches('[data-comment-edit-input]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        active.form.requestSubmit();
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    }
+  }, true);
+
+  document.addEventListener('htmx:afterSwap', function () {
+    if (active && !active.form.isConnected) active = null;
+  });
+})();

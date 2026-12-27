@@ -338,6 +338,29 @@ func TestDraftsTemplatesShare(t *testing.T) {
 		t.Fatalf("publish %+v", pub)
 	}
 
+	// archiving or trashing a draft clears is_draft and moves it to archive/trash; restore places it on first active column
+	drArch := call[Card](t, f.e, "card.draft.create", DraftCreateIn{BoardID: f.board, Name: "arch-draft"})
+	archived := call[Card](t, f.e, "card.archive", ArchiveIn{ID: drArch.ID, Trash: false})
+	if archived.IsDraft {
+		t.Fatalf("archived draft should clear is_draft: %+v", archived)
+	}
+	if al := call[ArchiveListOut](t, f.e, "card.archive.list", ArchiveListIn{BoardID: f.board, Kind: "archived"}); len(al.Items) != 1 || al.Items[0].ID != drArch.ID {
+		t.Fatalf("archived draft missing from archive list: %+v", al.Items)
+	}
+	restored := call[Card](t, f.e, "card.restore", IDIn{ID: drArch.ID})
+	if restored.ListID != f.todo {
+		t.Fatalf("restored draft expected on first active list %q, got %q", f.todo, restored.ListID)
+	}
+	call[Card](t, f.e, "card.archive", ArchiveIn{ID: drArch.ID, Trash: false})
+	drTrash := call[Card](t, f.e, "card.draft.create", DraftCreateIn{BoardID: f.board, Name: "trash-draft"})
+	trashed := call[Card](t, f.e, "card.archive", ArchiveIn{ID: drTrash.ID, Trash: true})
+	if trashed.IsDraft {
+		t.Fatalf("trashed draft should clear is_draft: %+v", trashed)
+	}
+	if tl := call[ArchiveListOut](t, f.e, "card.archive.list", ArchiveListIn{BoardID: f.board, Kind: "trash"}); len(tl.Items) != 1 || tl.Items[0].ID != drTrash.ID {
+		t.Fatalf("trashed draft missing from trash list: %+v", tl.Items)
+	}
+
 	// templates
 	call[Card](t, f.e, "card.label.add", LabelIn{ID: pub.ID, LabelID: "lab-x"})
 	tpl := call[Card](t, f.e, "card.template.save", TemplateSaveIn{ID: pub.ID, Name: "Bug report"})

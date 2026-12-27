@@ -1,0 +1,52 @@
+name: cache cleanup
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '17 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prune stale GitHub Actions caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          caches=$(gh api --paginate "repos/${REPO}/actions/caches?per_page=100" | jq -s '[.[].actions_caches[]?]')
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            target_ref="refs/pull/${PR_NUMBER}/merge"
+            ids=$(printf '%s' "$caches" | jq -r --arg ref "$target_ref" '.[] | select(.ref == $ref) | .id')
+          else
+            cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+            ids=$(printf '%s' "$caches" | jq -r --arg cutoff "$cutoff" '
+              .[]
+              | select(
+                  (.ref | startswith("refs/tags/") or startswith("refs/heads/refs/tags/"))
+                  or (.last_accessed_at < $cutoff)
+                )
+              | .id
+            ')
+          fi
+
+          deleted=0
+          for id in $ids; do
+            echo "Deleting cache id=${id}"
+            gh api -X DELETE "repos/${REPO}/actions/caches/${id}" || true
+            deleted=$((deleted + 1))
+          done
+
+          remaining=$(gh api --paginate "repos/${REPO}/actions/caches?per_page=100" | jq -s '[.[].actions_caches[]?]')
+          count=$(printf '%s' "$remaining" | jq 'length')
+          mib=$(printf '%s' "$remaining" | jq '([.[].size_in_bytes] | add // 0) / 1048576 | floor')
+          echo "Deleted ${deleted} cache(s); remaining: ${count} entry(ies), ~${mib} MiB"

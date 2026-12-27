@@ -266,3 +266,5 @@ a.plive-board-link:hover{background:var(--surface-3);border-color:var(--border-s
 /* label icon category sample strip in Project Settings -> Label icons */
 .projects-settings .ps-ico-samples{display:inline-flex;flex-wrap:wrap;gap:.3rem;margin-top:.35rem;color:var(--fg)}
 .projects-settings .ps-ico-sam{display:inline-flex;align-items:center;justify-content:center;width:1.45rem;height:1.45rem;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface-2);font-size:.85rem;color:var(--fg)}
+.projects-settings .ps-num-in{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.projects-settings .ps-num-in input[type=number]{width:6.5rem}

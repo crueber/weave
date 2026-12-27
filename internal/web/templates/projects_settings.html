@@ -179,6 +179,42 @@
     </li>{{else}}<li class="bs-empty-row">No boards in this project yet.</li>{{end}}
   </ul>
   {{end}}
+
+  <h3 class="bs-sub">Public inbox defaults</h3>
+  <p class="bs-desc">Default submission rules and per-visitor rate limits inherited by sub-projects and any board that enables a public submission link.</p>
+  <form class="bs-form" hx-post="/ui/projects/{{.P.ID}}" hx-target="#set-sharing" hx-swap="outerHTML">
+    <input type="hidden" name="_section" value="sharing">
+    <div class="bs-row bs-row-stack">
+      <span class="bs-text"><b><label for="ps-pi-rules">Submission rules (optional Markdown)</label></b><small>{{if .P.ParentID}}{{if .P.PublicInboxRulesOverride}}Overridden for this project.{{else}}Inherited{{if .P.PublicInboxRulesSource}} from {{.P.PublicInboxRulesSource}}{{else}} (empty){{end}}.{{end}} {{end}}Leave blank to hide custom rules on submission pages that inherit this.</small></span>
+      <textarea id="ps-pi-rules" name="publicInboxRules" maxlength="4000" rows="4" placeholder="e.g. Describe expected vs actual behaviour and link any relevant context.">{{.P.PublicInboxRules}}</textarea>
+      <div class="bs-btns">
+        <button type="submit" class="primary">Save rules</button>
+        {{if and .P.ParentID .P.PublicInboxRulesOverride}}<button type="button" hx-post="/ui/projects/{{.P.ID}}" hx-vals='{"inheritPublicInboxRules":"true","_section":"sharing"}' hx-target="#set-sharing" hx-swap="outerHTML">Inherit from parent</button>{{else if .P.ParentID}}<span class="boards-badge">Inherited</span>{{end}}
+      </div>
+    </div>
+  </form>
+  <form class="bs-form" hx-post="/ui/projects/{{.P.ID}}" hx-target="#set-sharing" hx-swap="outerHTML">
+    <input type="hidden" name="_section" value="sharing">
+    <div class="bs-row">
+      <span class="bs-text"><b><label for="ps-pi-cooldown">Per-visitor cooldown (seconds)</label></b><small>{{if .P.ParentID}}{{if .P.PublicInboxCooldownOverride}}Overridden for this project.{{else}}Inherited{{if .P.PublicInboxCooldownSource}} from {{.P.PublicInboxCooldownSource}}{{else}} (built-in default: 30s){{end}}.{{end}} {{end}}Minimum wait between public inbox submissions from the same IP (5&ndash;3600s).</small></span>
+      <div class="ps-num-in">
+        <input id="ps-pi-cooldown" type="number" name="publicInboxCooldownSec" min="5" max="3600" value="{{.P.PublicInboxCooldownSec}}" required>
+        <button type="submit">Save</button>
+        {{if and .P.ParentID .P.PublicInboxCooldownOverride}}<button type="button" hx-post="/ui/projects/{{.P.ID}}" hx-vals='{"inheritPublicInboxCooldown":"true","_section":"sharing"}' hx-target="#set-sharing" hx-swap="outerHTML">Inherit from parent</button>{{else if .P.ParentID}}<span class="boards-badge">Inherited</span>{{end}}
+      </div>
+    </div>
+  </form>
+  <form class="bs-form" hx-post="/ui/projects/{{.P.ID}}" hx-target="#set-sharing" hx-swap="outerHTML">
+    <input type="hidden" name="_section" value="sharing">
+    <div class="bs-row">
+      <span class="bs-text"><b><label for="ps-pi-hourly">Per-visitor hourly limit</label></b><small>{{if .P.ParentID}}{{if .P.PublicInboxHourlyOverride}}Overridden for this project.{{else}}Inherited{{if .P.PublicInboxHourlySource}} from {{.P.PublicInboxHourlySource}}{{else}} (built-in default: 5/hr){{end}}.{{end}} {{end}}Maximum public inbox submissions per IP per hour (1&ndash;120).</small></span>
+      <div class="ps-num-in">
+        <input id="ps-pi-hourly" type="number" name="publicInboxHourlyLimit" min="1" max="120" value="{{.P.PublicInboxHourlyLimit}}" required>
+        <button type="submit">Save</button>
+        {{if and .P.ParentID .P.PublicInboxHourlyOverride}}<button type="button" hx-post="/ui/projects/{{.P.ID}}" hx-vals='{"inheritPublicInboxHourly":"true","_section":"sharing"}' hx-target="#set-sharing" hx-swap="outerHTML">Inherit from parent</button>{{else if .P.ParentID}}<span class="boards-badge">Inherited</span>{{end}}
+      </div>
+    </div>
+  </form>
 </section>{{end}}
 
 {{define "projects_set_fields"}}{{template "projects_set_fields_in" .Data}}{{end}}

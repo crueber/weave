@@ -54,6 +54,31 @@ type EffectiveStringList struct {
 	SourceName string
 }
 
+// EffectiveString describes a nullable text project setting resolved across ancestor overrides.
+type EffectiveString struct {
+	Value      string
+	Inherited  bool
+	Override   bool
+	SourceID   string
+	SourceName string
+}
+
+// EffectiveInt describes an integer project setting resolved across ancestor overrides (with a built-in default).
+type EffectiveInt struct {
+	Value      int
+	Inherited  bool
+	Override   bool
+	SourceID   string
+	SourceName string
+}
+
+const (
+	// DefaultPublicInboxCooldownSec is the default per-IP cooldown (1 submission every 30s) for public inbox forms.
+	DefaultPublicInboxCooldownSec = 30
+	// DefaultPublicInboxHourlyLimit is the default per-IP hourly submission cap for public inbox forms.
+	DefaultPublicInboxHourlyLimit = 5
+)
+
 // ProjectAncestorIDs returns projectID followed by its parent, grandparent, etc.
 func ProjectAncestorIDs(ctx context.Context, q ProjectQuerier, projectID string) ([]string, error) {
 	if projectID == "" {
@@ -259,4 +284,93 @@ func EffectiveLabelIconCategories(ctx context.Context, q ProjectQuerier, project
 	}
 	out.Values = copyDefaults()
 	return out
+}
+
+// EffectivePublicInboxRules resolves public_inbox_rules across projectID's ancestor chain.
+func EffectivePublicInboxRules(ctx context.Context, q ProjectQuerier, projectID string) EffectiveString {
+	var out EffectiveString
+	if projectID == "" {
+		return out
+	}
+	rows, err := q.QueryContext(ctx, `WITH RECURSIVE anc(id, name, parent_id, val, ovr, d) AS (
+		SELECT id, name, parent_id, COALESCE(public_inbox_rules,''), COALESCE(public_inbox_rules_override,0), 0 FROM projects WHERE id=?
+		UNION ALL
+		SELECT p.id, p.name, p.parent_id, COALESCE(p.public_inbox_rules,''), COALESCE(p.public_inbox_rules_override,0), anc.d+1
+		FROM projects p JOIN anc ON p.id=anc.parent_id WHERE anc.d<?
+	) SELECT id, name, parent_id, val, ovr, d FROM anc ORDER BY d`, projectID, MaxProjectChain)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, val string
+		var parent sql.NullString
+		var ovr bool
+		var d int
+		if rows.Scan(&id, &name, &parent, &val, &ovr, &d) != nil {
+			continue
+		}
+		if d == 0 {
+			out.Override = ovr
+		}
+		if ovr || !parent.Valid {
+			out.Value = val
+			out.Inherited = d > 0 && val != ""
+			out.SourceID = id
+			out.SourceName = name
+			return out
+		}
+	}
+	return out
+}
+
+// effectiveProjectInt resolves an integer column + override flag across projectID's ancestor chain.
+func effectiveProjectInt(ctx context.Context, q ProjectQuerier, projectID, valCol, ovrCol string, defVal int) EffectiveInt {
+	out := EffectiveInt{Value: defVal}
+	if projectID == "" {
+		return out
+	}
+	rows, err := q.QueryContext(ctx, `WITH RECURSIVE anc(id, name, parent_id, val, ovr, d) AS (
+		SELECT id, name, parent_id, `+valCol+`, COALESCE(`+ovrCol+`,0), 0 FROM projects WHERE id=?
+		UNION ALL
+		SELECT p.id, p.name, p.parent_id, p.`+valCol+`, COALESCE(p.`+ovrCol+`,0), anc.d+1
+		FROM projects p JOIN anc ON p.id=anc.parent_id WHERE anc.d<?
+	) SELECT id, name, parent_id, val, ovr, d FROM anc ORDER BY d`, projectID, MaxProjectChain)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		var parent sql.NullString
+		var val sql.NullInt64
+		var ovr bool
+		var d int
+		if rows.Scan(&id, &name, &parent, &val, &ovr, &d) != nil {
+			continue
+		}
+		if d == 0 {
+			out.Override = ovr
+		}
+		if ovr || !parent.Valid {
+			if val.Valid && val.Int64 > 0 {
+				out.Value = int(val.Int64)
+			}
+			out.Inherited = d > 0
+			out.SourceID = id
+			out.SourceName = name
+			return out
+		}
+	}
+	return out
+}
+
+// EffectivePublicInboxCooldown resolves public_inbox_cooldown_sec across projectID's ancestor chain.
+func EffectivePublicInboxCooldown(ctx context.Context, q ProjectQuerier, projectID string) EffectiveInt {
+	return effectiveProjectInt(ctx, q, projectID, "public_inbox_cooldown_sec", "public_inbox_cooldown_override", DefaultPublicInboxCooldownSec)
+}
+
+// EffectivePublicInboxHourlyLimit resolves public_inbox_hourly_limit across projectID's ancestor chain.
+func EffectivePublicInboxHourlyLimit(ctx context.Context, q ProjectQuerier, projectID string) EffectiveInt {
+	return effectiveProjectInt(ctx, q, projectID, "public_inbox_hourly_limit", "public_inbox_hourly_override", DefaultPublicInboxHourlyLimit)
 }

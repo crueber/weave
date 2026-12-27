@@ -14,7 +14,8 @@
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     if (e.key.length !== 1 || e.key < '1' || e.key > '5') return;
     if (typing(e.target)) return;
-    if (document.querySelector('dialog[open]')) return; // a card/sheet/confirm owns the keyboard
+    if (document.querySelector('dialog[open], #boards-pop:not([hidden]), details.boards-menu[open], details.boards-dd[open], #boards-help[open], #popover-root .boards-menu-pop')) return; // a card/sheet/picker/menu owns the keyboard
+    if (window.Boards && window.Boards.grab && window.Boards.grab.active) return;
     var link = document.querySelector('a[data-view="' + VIEWS[+e.key - 1] + '"]');
     if (!link) return;
     e.preventDefault();

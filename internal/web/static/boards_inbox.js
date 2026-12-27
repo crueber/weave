@@ -38,4 +38,28 @@
       B.toast('Moved to ' + listName, tile ? { action: 'Open', onAction: function () { B.openCard(id); } } : {});
     });
   });
+
+  document.addEventListener('submit', function (e) {
+    var f = e.target; if (!f.matches || !f.matches('form[data-draft-archive]')) return;
+    e.preventDefault();
+    var btn = e.submitter && e.submitter.name === 'trash' ? e.submitter : null; if (!btn) return;
+    var id = f.querySelector('input[name=id]').value, trash = btn.value === '1';
+    var menu = B.menuOf(f); if (menu) menu.removeAttribute('open');
+    var draft = document.getElementById('tile-' + id);
+    if (draft) draft.classList.add('is-pending');
+    B.post(f.action, { trash: trash ? '1' : '0' }).then(function (r) {
+      if (draft) draft.classList.remove('is-pending');
+      if (!r.ok) { B.toast(r.error || 'Could not move the draft', { error: true }); B.refresh(true); return; }
+      var next = draft && (draft.nextElementSibling && draft.nextElementSibling.classList.contains('boards-draft') ? draft.nextElementSibling : draft.previousElementSibling);
+      if (draft) draft.remove();
+      var ib = inbox(); if (ib) B.recount(ib);
+      var l = next && next.isConnected && next.querySelector('.boards-tile-link');
+      if (l) l.focus({ preventScroll: true });
+      var msg = trash ? 'Moved to trash' : 'Moved to archive';
+      B.announce(msg);
+      B.toast(msg, { action: 'Undo', onAction: function () {
+        B.post('/ui/cards/' + id + '/quick/restore', {}).then(function () { B.refresh(true); });
+      } });
+    });
+  });
 })();

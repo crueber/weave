@@ -230,6 +230,7 @@ func boardTree(e *ops.Env, in TreeIn) (TreeOut, error) {
 	}
 	if lvl < authz.Manage {
 		b.PublicToken = ""
+		b.PublicInboxToken = ""
 	}
 	all, err := listsOf(e, in.ID, true)
 	if err != nil {

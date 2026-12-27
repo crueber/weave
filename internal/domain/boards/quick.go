@@ -425,13 +425,17 @@ func registerQuick() {
 	// trash=1 moves the card to the trash list instead (the board's Delete shortcut); both offer Undo.
 	web.Route("POST /ui/cards/{id}/quick/archive", func(c *web.Ctx) error {
 		id := c.R.PathValue("id")
-		if _, err := boardOfCard(c, id); err != nil {
+		boardID, err := boardOfCard(c, id)
+		if err != nil {
 			return err
 		}
 		_ = c.R.ParseForm()
 		trash := c.R.Form.Get("trash") == "1" || c.R.Form.Get("trash") == "true"
 		if _, err := CallByForm(c.Env, "card.archive", url.Values{"id": {id}, "trash": {fmt.Sprint(trash)}}); err != nil {
 			return err
+		}
+		if !c.IsHTMX() {
+			return backToBoard(c, boardID)
 		}
 		msg := "Card archived"
 		if trash {

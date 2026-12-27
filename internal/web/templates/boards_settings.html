@@ -255,6 +255,7 @@
 {{define "boards_set_sharing"}}{{template "boards_set_sharing_in" .Data}}{{end}}
 {{define "boards_set_sharing_in"}}<section id="set-sharing" class="boards-sec bs-panel{{if eq .Active "sharing"}} is-active{{end}}" data-panel="sharing" aria-labelledby="set-sharing-h">
   <div class="bs-sec-head"><h2 id="set-sharing-h">Sharing &amp; public link</h2>{{template "bs_status" .}}</div>
+  {{if .SharingError}}<div class="bs-err" role="alert">{{.SharingError}}</div>{{end}}
   {{if and .Caps.CanShare .ProjectIsPublic}}<div class="bs-callout">
     <p>This board's project has a public link enabled. By default this board is included in the public project view (standalone board link below is managed separately).</p>
     {{if .Caps.CanTogglePublicExclude}}<form class="bs-form" data-cap="board-public-exclude" hx-patch="/ui/boards/{{.Board.ID}}" hx-trigger="change" hx-target="#set-sharing" hx-swap="outerHTML">
@@ -270,7 +271,51 @@
     <input id="bs-link-in" readonly value="/public/{{.Board.PublicToken}}" data-link>
     <button type="button" class="primary" data-copy="bs-link-in">Copy link</button>
     <button type="button" hx-post="/ui/boards/{{.Board.ID}}/public" hx-vals='{"isPublic":"true","rotate":"true"}' hx-target="#set-sharing" hx-swap="outerHTML" hx-confirm="The old link stops working. Continue?">Regenerate</button>
-  </div>{{end}}{{end}}
+  </div>{{end}}
+
+  <h3 class="bs-sub">Public inbox</h3>
+  <p class="bs-desc">Share a standalone form where anyone with the secret link can submit items directly to this board's triage Inbox without signing in.</p>
+  <form class="bs-form" data-cap="board-public-inbox" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-trigger="change" hx-target="#set-sharing" hx-swap="outerHTML">
+    {{template "bs_toggle" dict "ID" "bs-pub-inbox" "Name" "enabled" "Title" "Public submission link" "Help" "Turning this on automatically enables the board's Inbox. Turning it off revokes the link immediately." "On" .PublicInbox.Enabled "Off" false}}
+  </form>
+  {{if .PublicInbox.Enabled}}<div class="bs-link">
+    <label class="sr-only" for="bs-pi-link-in">Public inbox link</label>
+    <input id="bs-pi-link-in" readonly value="/submit/{{.PublicInbox.Token}}" data-link>
+    <button type="button" class="primary" data-copy="bs-pi-link-in">Copy link</button>
+    <a class="boards-btn" href="/submit/{{.PublicInbox.Token}}" target="_blank" rel="noopener">Open</a>
+    <button type="button" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-vals='{"enabled":"true","rotate":"true"}' hx-target="#set-sharing" hx-swap="outerHTML" hx-confirm="The current submission link stops working immediately. Continue?">Regenerate</button>
+  </div>
+  <form class="bs-form" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-target="#set-sharing" hx-swap="outerHTML">
+    <div class="bs-row bs-row-stack">
+      <span class="bs-text"><b><label for="bs-pi-rules">Submission rules (optional Markdown)</label></b><small>{{if .PublicInbox.RulesOverride}}Overridden for this board.{{else}}Inherited{{if .PublicInbox.RulesSource}} from {{.PublicInbox.RulesSource}}{{else}} (empty){{end}}.{{end}} Leave blank to hide custom rules on the submission page.</small></span>
+      <textarea id="bs-pi-rules" name="rules" maxlength="4000" rows="4" placeholder="e.g. Describe expected vs actual behaviour and include links if possible.">{{.PublicInbox.Rules}}</textarea>
+      <div class="bs-btns">
+        <button type="submit" class="primary">Save rules</button>
+        {{if .PublicInbox.RulesOverride}}<button type="button" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-vals='{"inheritRules":"true"}' hx-target="#set-sharing" hx-swap="outerHTML">Inherit from project</button>{{else}}<span class="boards-badge">Inherited</span>{{end}}
+      </div>
+    </div>
+  </form>
+  <form class="bs-form" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-target="#set-sharing" hx-swap="outerHTML">
+    <div class="bs-row">
+      <span class="bs-text"><b><label for="bs-pi-cd">Per-visitor cooldown (seconds)</label></b><small>{{if .PublicInbox.CooldownOverride}}Overridden for this board.{{else}}Inherited{{if .PublicInbox.CooldownSource}} from {{.PublicInbox.CooldownSource}}{{else}} (built-in default: 30s){{end}}.{{end}} Minimum wait per IP (5&ndash;3600s).</small></span>
+      <div class="bs-num-in">
+        <input id="bs-pi-cd" type="number" name="cooldownSec" min="5" max="3600" value="{{.PublicInbox.CooldownSec}}" required>
+        <button type="submit">Save</button>
+        {{if .PublicInbox.CooldownOverride}}<button type="button" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-vals='{"inheritCooldown":"true"}' hx-target="#set-sharing" hx-swap="outerHTML">Inherit from project</button>{{else}}<span class="boards-badge">Inherited</span>{{end}}
+      </div>
+    </div>
+  </form>
+  <form class="bs-form" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-target="#set-sharing" hx-swap="outerHTML">
+    <div class="bs-row">
+      <span class="bs-text"><b><label for="bs-pi-hr">Per-visitor hourly limit</label></b><small>{{if .PublicInbox.HourlyOverride}}Overridden for this board.{{else}}Inherited{{if .PublicInbox.HourlySource}} from {{.PublicInbox.HourlySource}}{{else}} (built-in default: 5/hr){{end}}.{{end}} Maximum submissions per IP per hour (1&ndash;120).</small></span>
+      <div class="bs-num-in">
+        <input id="bs-pi-hr" type="number" name="hourlyLimit" min="1" max="120" value="{{.PublicInbox.HourlyLimit}}" required>
+        <button type="submit">Save</button>
+        {{if .PublicInbox.HourlyOverride}}<button type="button" hx-post="/ui/boards/{{.Board.ID}}/public-inbox" hx-vals='{"inheritHourly":"true"}' hx-target="#set-sharing" hx-swap="outerHTML">Inherit from project</button>{{else}}<span class="boards-badge">Inherited</span>{{end}}
+      </div>
+    </div>
+  </form>
+  {{end}}{{end}}
 </section>{{end}}
 
 {{define "boards_set_templates"}}{{template "boards_set_templates_in" .Data}}{{end}}

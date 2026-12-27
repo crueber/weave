@@ -408,6 +408,7 @@ type PublishIn struct {
 
 func init() {
 	boards.LoadDrafts = loadDrafts
+	boards.CreatePublicDraft = createPublicDraft
 	ops.Register(ops.Op{Name: "card.inbox.set", Summary: "Enable or disable the board inbox (drafts)", Method: "PUT", Path: "/boards/{boardId}/inbox",
 		UI: "POST /ui/boards/{boardId}/inbox/settings"}, func(e *ops.Env, in InboxSetIn) (InboxOut, error) {
 		if err := authz.RequireBoard(e, in.BoardID, authz.Manage); err != nil {
@@ -518,6 +519,67 @@ func draftCreate(e *ops.Env, in DraftCreateIn) (Card, error) {
 		emit(e, "cardCreate", "card.created", in.BoardID, id, map[string]any{"card": c, "draft": true})
 	}
 	return c, err
+}
+
+// createPublicDraft is boards.CreatePublicDraft: creates an anonymous inbox draft (creator_user_id=NULL)
+// enforcing maxDrafts open drafts on the board.
+func createPublicDraft(e *ops.Env, boardID, name, description string, maxDrafts int) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ops.Invalid("title is required")
+	}
+	if err := ops.CheckLen("name", name, ops.MaxCardNameLen); err != nil {
+		return err
+	}
+	if len(description) > ops.MaxDescBytes {
+		return ops.Invalid("description too long")
+	}
+	var desc any
+	if description != "" {
+		desc = description
+	}
+	id, now := db.NewID(), db.Now()
+	err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
+		var inbox, isTpl bool
+		if err := tx.QueryRowContext(e.Ctx, `SELECT has_inbox, is_template FROM boards WHERE id=?`, boardID).Scan(&inbox, &isTpl); err != nil {
+			if err == sql.ErrNoRows {
+				return ops.NotFound("board")
+			}
+			return err
+		}
+		if isTpl {
+			return ops.NotFound("board")
+		}
+		if !inbox {
+			return ops.Invalid("the board inbox is not enabled")
+		}
+		list, err := firstListQ(e.Ctx, tx, boardID, "active")
+		if err != nil {
+			return err
+		}
+		if list == "" {
+			return ops.Invalid("board has no active list")
+		}
+		if maxDrafts > 0 {
+			var open int
+			if err := tx.QueryRowContext(e.Ctx, `SELECT COUNT(*) FROM cards WHERE board_id=? AND is_draft=1 AND is_template=0`, boardID).Scan(&open); err != nil {
+				return err
+			}
+			if open >= maxDrafts {
+				return ops.TooManyRequests("This board's inbox is currently full. Please try again later.", 60)
+			}
+		}
+		_, err = tx.ExecContext(e.Ctx, `INSERT INTO cards(id,board_id,list_id,creator_user_id,position,name,description,is_draft,list_changed_at,created_at)
+			VALUES(?,?,?,NULL,?,?,?,1,?,?)`, id, boardID, list, endPos(e.Ctx, tx, list), name, desc, now, now)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if c, err := loadCard(e, e.DB, id); err == nil {
+		emit(e, "cardCreate", "card.created", boardID, id, map[string]any{"card": c, "draft": true})
+	}
+	return nil
 }
 
 func draftPublish(e *ops.Env, in PublishIn) (Card, error) {

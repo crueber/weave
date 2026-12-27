@@ -97,6 +97,18 @@ type Project struct {
 	LabelIconCategoriesOverride    bool          `json:"labelIconCategoriesOverride,omitempty" desc:"true when this project explicitly overrides label icon categories rather than inheriting"`
 	LabelIconCategoriesInherited   bool          `json:"labelIconCategoriesInherited,omitempty" desc:"true when label icon categories are inherited from an ancestor project"`
 	LabelIconCategoriesSource      string        `json:"labelIconCategoriesSource,omitempty" desc:"name of the ancestor project providing label icon categories when inherited"`
+	PublicInboxRules               string        `json:"publicInboxRules,omitempty" desc:"default markdown submission rules inherited by boards in this project when their public inbox is enabled"`
+	PublicInboxRulesOverride       bool          `json:"publicInboxRulesOverride,omitempty" desc:"true when this project explicitly overrides public inbox rules rather than inheriting"`
+	PublicInboxRulesInherited      bool          `json:"publicInboxRulesInherited,omitempty" desc:"true when public inbox rules are inherited from an ancestor project"`
+	PublicInboxRulesSource         string        `json:"publicInboxRulesSource,omitempty" desc:"name of the ancestor project providing public inbox rules when inherited"`
+	PublicInboxCooldownSec         int           `json:"publicInboxCooldownSec,omitempty" desc:"default per-IP cooldown in seconds (default 30) inherited by boards' public inbox"`
+	PublicInboxCooldownOverride    bool          `json:"publicInboxCooldownOverride,omitempty" desc:"true when this project explicitly overrides public inbox cooldown rather than inheriting"`
+	PublicInboxCooldownInherited   bool          `json:"publicInboxCooldownInherited,omitempty" desc:"true when public inbox cooldown is inherited from an ancestor project"`
+	PublicInboxCooldownSource      string        `json:"publicInboxCooldownSource,omitempty" desc:"name of the ancestor project providing public inbox cooldown when inherited"`
+	PublicInboxHourlyLimit         int           `json:"publicInboxHourlyLimit,omitempty" desc:"default per-IP max submissions per hour (default 5) inherited by boards' public inbox"`
+	PublicInboxHourlyOverride      bool          `json:"publicInboxHourlyOverride,omitempty" desc:"true when this project explicitly overrides public inbox hourly limit rather than inheriting"`
+	PublicInboxHourlyInherited     bool          `json:"publicInboxHourlyInherited,omitempty" desc:"true when public inbox hourly limit is inherited from an ancestor project"`
+	PublicInboxHourlySource        string        `json:"publicInboxHourlySource,omitempty" desc:"name of the ancestor project providing public inbox hourly limit when inherited"`
 	CreatedAt                      string        `json:"createdAt"`
 	UpdatedAt                      string        `json:"updatedAt"`
 }
@@ -263,6 +275,18 @@ func redactContainer(p *Project, anc []authz.Crumb) {
 	p.LabelIconCategoriesOverride = false
 	p.LabelIconCategoriesInherited = false
 	p.LabelIconCategoriesSource = ""
+	p.PublicInboxRules = ""
+	p.PublicInboxRulesOverride = false
+	p.PublicInboxRulesInherited = false
+	p.PublicInboxRulesSource = ""
+	p.PublicInboxCooldownSec = 0
+	p.PublicInboxCooldownOverride = false
+	p.PublicInboxCooldownInherited = false
+	p.PublicInboxCooldownSource = ""
+	p.PublicInboxHourlyLimit = 0
+	p.PublicInboxHourlyOverride = false
+	p.PublicInboxHourlyInherited = false
+	p.PublicInboxHourlySource = ""
 	p.Ancestors = anc
 }
 
@@ -297,6 +321,27 @@ func applyInheritance(e *ops.Env, p *Project) {
 	p.LabelIconCategoriesInherited = ico.Inherited
 	if !ico.Override && ico.SourceID != "" && ico.SourceID != p.ID {
 		p.LabelIconCategoriesSource = ico.SourceName
+	}
+	pir := db.EffectivePublicInboxRules(e.Ctx, e.DB, p.ID)
+	p.PublicInboxRules = pir.Value
+	p.PublicInboxRulesOverride = pir.Override
+	p.PublicInboxRulesInherited = pir.Inherited
+	if !pir.Override && pir.SourceID != "" && pir.SourceID != p.ID {
+		p.PublicInboxRulesSource = pir.SourceName
+	}
+	pic := db.EffectivePublicInboxCooldown(e.Ctx, e.DB, p.ID)
+	p.PublicInboxCooldownSec = pic.Value
+	p.PublicInboxCooldownOverride = pic.Override
+	p.PublicInboxCooldownInherited = pic.Inherited
+	if !pic.Override && pic.SourceID != "" && pic.SourceID != p.ID {
+		p.PublicInboxCooldownSource = pic.SourceName
+	}
+	pih := db.EffectivePublicInboxHourlyLimit(e.Ctx, e.DB, p.ID)
+	p.PublicInboxHourlyLimit = pih.Value
+	p.PublicInboxHourlyOverride = pih.Override
+	p.PublicInboxHourlyInherited = pih.Inherited
+	if !pih.Override && pih.SourceID != "" && pih.SourceID != p.ID {
+		p.PublicInboxHourlySource = pih.SourceName
 	}
 }
 
@@ -436,6 +481,7 @@ func (p Project) EventView() Project {
 	// the actor's view of the tree is not for the room: other subscribers may not be able to open the parents
 	p.ParentID, p.Ancestors = "", nil
 	p.UseProjectLabelsSource, p.BackgroundSource, p.AgentPromptSource, p.LabelIconCategoriesSource = "", "", "", ""
+	p.PublicInboxRulesSource, p.PublicInboxCooldownSource, p.PublicInboxHourlySource = "", "", ""
 	return p
 }
 
@@ -487,6 +533,12 @@ type UpdateIn struct {
 	InheritAgentPrompt         *bool     `json:"inheritAgentPrompt" desc:"Reset agent prompt back to inheriting from the parent project (sub-projects only)"`
 	LabelIconCategories        *[]string `json:"labelIconCategories" desc:"Enabled monochrome label icon categories in pickers for boards in this project (builtin, arrows, geometric, weather, card-suits, music, religious, dice, zodiac, math)"`
 	InheritLabelIconCategories *bool     `json:"inheritLabelIconCategories" desc:"Reset label icon categories back to inheriting from the parent project (sub-projects only)"`
+	PublicInboxRules           *string   `json:"publicInboxRules" desc:"Default public inbox submission rules (markdown, max 4000 chars); empty clears on top-level projects or overrides empty on sub-projects"`
+	InheritPublicInboxRules    *bool     `json:"inheritPublicInboxRules" desc:"Reset public inbox rules back to inheriting from the parent project (sub-projects only)"`
+	PublicInboxCooldownSec     *int      `json:"publicInboxCooldownSec" desc:"Default per-IP cooldown in seconds for public inbox submissions (5..3600)"`
+	InheritPublicInboxCooldown *bool     `json:"inheritPublicInboxCooldown" desc:"Reset public inbox cooldown back to inheriting from the parent project (sub-projects only)"`
+	PublicInboxHourlyLimit     *int      `json:"publicInboxHourlyLimit" desc:"Default per-IP hourly limit for public inbox submissions (1..120)"`
+	InheritPublicInboxHourly   *bool     `json:"inheritPublicInboxHourly" desc:"Reset public inbox hourly limit back to inheriting from the parent project (sub-projects only)"`
 }
 
 type DeleteIn struct {
@@ -556,7 +608,7 @@ func init() {
 		return p, nil
 	})
 
-	ops.Register(ops.Op{Name: "project.update", Summary: "Update a project (name, description, hidden, labels toggle, who may create boards, background, agent prompt text)", Method: "PATCH", Path: "/projects/{id}",
+	ops.Register(ops.Op{Name: "project.update", Summary: "Update a project (name, description, hidden, labels toggle, who may create boards, background, agent prompt text, public inbox defaults)", Method: "PATCH", Path: "/projects/{id}",
 		UI: "POST /ui/projects/{id}"}, updateProject)
 
 	ops.Register(ops.Op{Name: "project.delete", Summary: "Delete a project and everything in it. Its sub-projects move up to its parent unless withChildren deletes the ones you manage", Method: "DELETE", Path: "/projects/{id}",
@@ -654,23 +706,39 @@ func updateProject(e *ops.Env, in UpdateIn) (Project, error) {
 		b, _ := json.Marshal(cats)
 		newIcoJSON = string(b)
 	}
+	var newPIRules string
+	if in.PublicInboxRules != nil {
+		newPIRules = strings.TrimSpace(*in.PublicInboxRules)
+		if err := ops.CheckLen("publicInboxRules", newPIRules, 4000); err != nil {
+			return Project{}, err
+		}
+	}
+	if in.PublicInboxCooldownSec != nil && (*in.PublicInboxCooldownSec < 5 || *in.PublicInboxCooldownSec > 3600) {
+		return Project{}, ops.Invalid("publicInboxCooldownSec must be between 5 and 3600")
+	}
+	if in.PublicInboxHourlyLimit != nil && (*in.PublicInboxHourlyLimit < 1 || *in.PublicInboxHourlyLimit > 120) {
+		return Project{}, ops.Invalid("publicInboxHourlyLimit must be between 1 and 120")
+	}
 	err := e.DB.Tx(e.Ctx, func(tx *sql.Tx) error {
 		var cur Project
-		var lblOvr, bgOvr, promptOvr, icoOvr bool
-		var icoJSON string
+		var lblOvr, bgOvr, promptOvr, icoOvr, pirOvr, picOvr, pihOvr bool
+		var icoJSON, pirVal string
+		var picVal, pihVal sql.NullInt64
 		var parentID string
 		err := tx.QueryRowContext(e.Ctx, `SELECT name,COALESCE(description,''),is_hidden,use_project_labels,COALESCE(use_project_labels_override,0),COALESCE(background_type,''),
 			COALESCE(background_color,''),COALESCE(background_gradient,''),COALESCE(background_image_id,''),COALESCE(background_override,0),COALESCE(agent_prompt,''),COALESCE(agent_prompt_override,0),board_creation,COALESCE(parent_id,''),
-			COALESCE(label_icon_categories,''),COALESCE(label_icon_categories_override,0)
+			COALESCE(label_icon_categories,''),COALESCE(label_icon_categories_override,0),
+			COALESCE(public_inbox_rules,''),COALESCE(public_inbox_rules_override,0),public_inbox_cooldown_sec,COALESCE(public_inbox_cooldown_override,0),public_inbox_hourly_limit,COALESCE(public_inbox_hourly_override,0)
 			FROM projects WHERE id=?`, in.ID).Scan(&cur.Name, &cur.Description, &cur.IsHidden, &cur.UseProjectLabels, &lblOvr,
-			&cur.BackgroundType, &cur.BackgroundColor, &cur.BackgroundGradient, &cur.BackgroundImageID, &bgOvr, &cur.AgentPrompt, &promptOvr, &cur.BoardCreation, &parentID, &icoJSON, &icoOvr)
+			&cur.BackgroundType, &cur.BackgroundColor, &cur.BackgroundGradient, &cur.BackgroundImageID, &bgOvr, &cur.AgentPrompt, &promptOvr, &cur.BoardCreation, &parentID, &icoJSON, &icoOvr,
+			&pirVal, &pirOvr, &picVal, &picOvr, &pihVal, &pihOvr)
 		if err != nil {
 			if db.IsNoRows(err) {
 				return ops.NotFound("project")
 			}
 			return err
 		}
-		if (in.InheritUseProjectLabels != nil && *in.InheritUseProjectLabels || in.InheritBackground != nil && *in.InheritBackground || in.InheritAgentPrompt != nil && *in.InheritAgentPrompt || in.InheritLabelIconCategories != nil && *in.InheritLabelIconCategories) && parentID == "" {
+		if (in.InheritUseProjectLabels != nil && *in.InheritUseProjectLabels || in.InheritBackground != nil && *in.InheritBackground || in.InheritAgentPrompt != nil && *in.InheritAgentPrompt || in.InheritLabelIconCategories != nil && *in.InheritLabelIconCategories || in.InheritPublicInboxRules != nil && *in.InheritPublicInboxRules || in.InheritPublicInboxCooldown != nil && *in.InheritPublicInboxCooldown || in.InheritPublicInboxHourly != nil && *in.InheritPublicInboxHourly) && parentID == "" {
 			return ops.Invalid("only sub-projects can inherit settings from a parent project")
 		}
 		if in.Name != nil {
@@ -739,6 +807,31 @@ func updateProject(e *ops.Env, in UpdateIn) (Project, error) {
 			icoOvr = true
 			icoJSON = newIcoJSON
 		}
+		if in.InheritPublicInboxRules != nil && *in.InheritPublicInboxRules {
+			pirOvr = false
+			pirVal = ""
+		} else if in.PublicInboxRules != nil {
+			pirVal = newPIRules
+			if parentID != "" {
+				pirOvr = true
+			} else {
+				pirOvr = newPIRules != ""
+			}
+		}
+		if in.InheritPublicInboxCooldown != nil && *in.InheritPublicInboxCooldown {
+			picOvr = false
+			picVal = sql.NullInt64{}
+		} else if in.PublicInboxCooldownSec != nil {
+			picOvr = true
+			picVal = sql.NullInt64{Int64: int64(*in.PublicInboxCooldownSec), Valid: true}
+		}
+		if in.InheritPublicInboxHourly != nil && *in.InheritPublicInboxHourly {
+			pihOvr = false
+			pihVal = sql.NullInt64{}
+		} else if in.PublicInboxHourlyLimit != nil {
+			pihOvr = true
+			pihVal = sql.NullInt64{Int64: int64(*in.PublicInboxHourlyLimit), Valid: true}
+		}
 		if in.BoardCreation != nil {
 			cur.BoardCreation = *in.BoardCreation
 		}
@@ -757,10 +850,12 @@ func updateProject(e *ops.Env, in UpdateIn) (Project, error) {
 			}
 		}
 		_, err = tx.ExecContext(e.Ctx, `UPDATE projects SET name=?,description=?,is_hidden=?,use_project_labels=?,use_project_labels_override=?,background_type=?,background_color=?,
-			background_gradient=?,background_image_id=?,background_override=?,agent_prompt=?,agent_prompt_override=?,board_creation=?,label_icon_categories=?,label_icon_categories_override=?,updated_at=? WHERE id=?`,
+			background_gradient=?,background_image_id=?,background_override=?,agent_prompt=?,agent_prompt_override=?,board_creation=?,label_icon_categories=?,label_icon_categories_override=?,
+			public_inbox_rules=?,public_inbox_rules_override=?,public_inbox_cooldown_sec=?,public_inbox_cooldown_override=?,public_inbox_hourly_limit=?,public_inbox_hourly_override=?,updated_at=? WHERE id=?`,
 			cur.Name, nullStr(cur.Description), cur.IsHidden, cur.UseProjectLabels, lblOvr,
 			nullStr(cur.BackgroundType), nullStr(cur.BackgroundColor), nullStr(cur.BackgroundGradient), nullStr(cur.BackgroundImageID), bgOvr,
-			nullStr(cur.AgentPrompt), promptOvr, cur.BoardCreation, nullStr(icoJSON), icoOvr, db.Now(), in.ID)
+			nullStr(cur.AgentPrompt), promptOvr, cur.BoardCreation, nullStr(icoJSON), icoOvr,
+			nullStr(pirVal), pirOvr, picVal, picOvr, pihVal, pihOvr, db.Now(), in.ID)
 		return err
 	})
 	if err != nil {

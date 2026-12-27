@@ -30,7 +30,7 @@ const board = await A('POST', `/projects/${prj.id}/boards`, {name: 'Platform Spr
 const names = ['Backlog', 'In progress', 'Review', 'Done'];
 const L = {};
 for (const n of names) L[n] = (await A('POST', `/boards/${board.id}/lists`, {name: n, type: 'active'})).id;
-await A('PATCH', `/lists/${L['Backlog']}`, {description: 'Ideas and requests that are ready to be picked up. Each card says what done means.'});
+await A('PATCH', `/lists/${L['Backlog']}`, {excludeFromOpen: true, description: 'Ideas and requests that are ready to be picked up. Each card says what done means.'});
 await A('PATCH', `/lists/${L['In progress']}`, {wipLimit: 4, color: 'blue', description: 'Cards being built right now. Keep it to four at a time.'});
 await A('PATCH', `/lists/${L['Review']}`, {description: 'Waiting for a second pair of eyes.'});
 await A('PATCH', `/lists/${L['Done']}`, {color: 'green', type: 'closed', archiveAfter: 20, description: 'Shipped. Cards close when they land here; the column keeps the newest 20.'});
@@ -40,12 +40,28 @@ await A('POST', `/boards/${board.id}/members`, {userId: sess.jordan.id, role: 'o
 for (const u of ['sam', 'riley']) await A('POST', `/boards/${board.id}/members`, {userId: sess[u].id, role: 'editor'});
 await A('PATCH', `/projects/${prj.id}`, {boardCreation: 'members'});
 
+const grpType = await A('POST', `/boards/${board.id}/label-groups`, {name: 'Type', singleSelect: true});
+const grpPrio = await A('POST', `/boards/${board.id}/label-groups`, {name: 'Priority', singleSelect: true});
 const lab = {};
-for (const [n, c] of [['Bug', 'berry-red'], ['Feature', 'lagoon-blue'], ['Design', 'lilac-eyes'], ['Docs', 'bright-moss'], ['Infra', 'pumpkin-orange']])
-  lab[n] = (await A('POST', `/boards/${board.id}/labels`, {name: n, color: c})).id;
+for (const [n, c, icon, pattern, groupId] of [
+  ['Bug', 'berry-red', 'bug', '', grpType.id],
+  ['Feature', 'lagoon-blue', 'sparkle', '', grpType.id],
+  ['Design', 'lilac-eyes', 'layers', '', grpType.id],
+  ['Docs', 'bright-moss', 'book', '', grpType.id],
+  ['Infra', 'pumpkin-orange', 'wrench', '', grpType.id],
+  ['High', 'pumpkin-orange', 'arrow-up', 'diagonal', grpPrio.id],
+  ['Critical', 'berry-red', 'flame', 'crosshatch', grpPrio.id],
+]) {
+  lab[n] = (await A('POST', `/boards/${board.id}/labels`, {name: n, color: c, icon, pattern, groupId})).id;
+}
 
 async function card(list, name, o = {}) {
-  const c = await A('POST', `/lists/${L[list]}/cards`, {name, description: o.desc, dueDate: o.due != null ? day(o.due) : undefined});
+  const c = await A('POST', `/lists/${L[list]}/cards`, {
+    name,
+    description: o.desc,
+    startDate: o.start != null ? day(o.start) : undefined,
+    dueDate: o.due != null ? day(o.due) : undefined,
+  });
   for (const l of o.labels || []) await A('POST', `/cards/${c.id}/labels`, {labelId: lab[l]});
   for (const m of o.members || []) await A('POST', `/cards/${c.id}/members`, {userId: sess[m].id});
   if (o.tasks) {
@@ -61,13 +77,13 @@ await card('Backlog', 'Audit API rate limits', {labels: ['Infra'], due: 9, membe
 await card('Backlog', 'Dark-mode icon pass', {labels: ['Design'], members: ['riley'], due: 12});
 await card('Backlog', 'Write onboarding guide', {loc: [52.52, 13.4, 'Berlin'], labels: ['Docs'], due: 15});
 await card('Backlog', 'Webhook retry backoff', {labels: ['Feature'], members: ['jordan']});
-await card('Backlog', 'Fix timezone in digest emails', {labels: ['Bug'], due: 5, members: ['sam']});
+await card('Backlog', 'Fix timezone in digest emails', {labels: ['Bug', 'High'], due: 5, members: ['sam']});
 
-await card('In progress', 'Search index rebuild', {labels: ['Feature'], members: ['sam'], due: 3,
+const searchCard = await card('In progress', 'Search index rebuild', {labels: ['Feature', 'High'], members: ['sam'], start: -2, due: 3,
   tasks: {items: [['Benchmark current index', 1], ['Add incremental rebuild', 1], ['Backfill old boards', 0], ['Document the rollout', 0]]}});
 await card('In progress', 'SSO group mapping', {labels: ['Feature', 'Infra'], members: ['jordan'], due: 6});
-const launch = await card('In progress', 'Launch checklist: Apollo 2.0', {labels: ['Feature', 'Docs'], members: ['avery', 'jordan'], due: 7,
-  desc: 'Everything that has to be true before we ship **Apollo 2.0**.\n\n- Release notes are reviewed by the whole team\n- Staging soak test runs for 48 hours\n- Support has the new runbook\n\nOwner: Avery. Questions in the comments.',
+const launch = await card('In progress', 'Launch checklist: Apollo 2.0', {labels: ['Feature', 'Critical'], members: ['avery', 'jordan'], start: -1, due: 7,
+  desc: 'Everything that has to be true before we ship **Apollo 2.0**.\n\n| Area | Owner | Status |\n|---|---|---|\n| Search rebuild | Sam | In progress |\n| Staging soak (48h) | Jordan | Green |\n| Support runbook | Avery | In review |\n\nQuestions or blockers in the comments below.',
   tasks: {name: 'Before launch', items: [['Freeze the release branch', 1], ['Run the soak test', 1], ['Publish the release notes', 0], ['Brief the support team', 0], ['Announce to customers', 0]]},
   comments: [['jordan', 'Soak test is green after the cache fix. Looking good for Thursday.'],
              ['sam', 'Release notes draft is up. Could someone double-check the migration section?'],
@@ -76,6 +92,9 @@ await card('In progress', 'Mobile push notifications', {labels: ['Feature'], mem
 
 const csv = await card('Review', 'Export boards to CSV', {loc: [38.72, -9.14, 'Lisbon'], labels: ['Feature'], members: ['jordan'], due: 2});
 await card('Review', 'Mobile navigation spacing', {labels: ['Design', 'Bug'], members: ['riley'], due: 4});
+
+await A('POST', `/cards/${launch.id}/links`, {targetId: searchCard.id, type: 'depends_on'});
+await A('POST', `/cards/${launch.id}/links`, {targetId: csv.id, type: 'relates'});
 
 await card('Done', 'Rotate staging certificates', {loc: [40.71, -74.0, 'New York'], labels: ['Infra'], members: ['sam'], due: -2});
 await card('Done', 'Upgrade the database driver', {labels: ['Infra'], members: ['jordan'], due: 0});
@@ -122,9 +141,27 @@ await api('morgan', 'POST', `/projects/${old.id}/boards`, {name: 'Moving day'});
 await api('morgan', 'DELETE', `/users/${sess.morgan.id}/api-key?all=true`);
 await A('POST', `/users/${sess.morgan.id}/deactivate`);
 
-// a public read-only link for the Apollo project (project settings > Sharing): the shots and the demo open /p/apollo
-// in a logged-out context. Level full exposes descriptions, comments and checklists, all fictional.
+// a public read-only link + default public inbox guidelines for Apollo Platform, plus a nested sub-project
 const pub = await A('POST', `/projects/${prj.id}/public`, {isPublic: true, publicLevel: 'full', publicLiveActivity: true, publicSlug: 'apollo'});
+await A('PATCH', `/projects/${prj.id}`, {publicInboxRules: 'Include **steps to reproduce**, browser or OS version, and expected behaviour.'});
+const pi = await R('POST', `/boards/${desk.id}/public-inbox`, {enabled: true});
+await fetch(`${BASE}/api/v1/public/inbox/${pi.token}`, {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({
+    title: 'CSV export drops custom date fields',
+    description: 'Exporting boards with date custom fields leaves the date column blank in Excel.',
+    submitterName: 'Alex Rivera',
+    submitterContact: 'alex@example.test',
+  }),
+});
+
+const sub = await A('POST', '/projects', {name: 'Mobile App', parentId: prj.id, description: 'iOS and Android client milestones.'});
+const mob = await A('POST', `/projects/${sub.id}/boards`, {name: 'Mobile Release'});
+for (const [n, cs] of [['To do', ['Offline sync queue']], ['In progress', ['Push token refresh']], ['Done', ['App icon pass']]]) {
+  const l = await A('POST', `/boards/${mob.id}/lists`, {name: n, type: n === 'Done' ? 'closed' : 'active'});
+  for (const c of cs) await A('POST', `/lists/${l.id}/cards`, {name: c, dueDate: day(4)});
+}
 
 // a board background (colour tint + flat pattern) on the marketing board, for the backgrounds shot
 await J('PATCH', `/boards/${b2.id}`, {backgroundPattern: 'topography'});
@@ -144,6 +181,6 @@ for (const u of ['avery', 'jordan', 'sam']) await A('POST', `/user-groups/${grp.
 for (const u of ['avery', 'jordan', 'sam', 'riley']) await api(u, 'POST', '/notifications/read-all').catch(() => {});
 for (const u of ['jordan', 'sam', 'riley', 'avery']) await api(u, 'DELETE', `/users/${sess[u].id}/api-key?all=true`);
 
-fs.writeFileSync(DIR + '/state.json', JSON.stringify({project: prj.id, project2: prj2.id, board: board.id, board2: b2.id, desk: desk.id, lists: L, lists2: L2, lists3: L3,
-  launch: launch.id, csv: csv.id, labels: lab, agent: agent.id, publicSlug: 'apollo', publicToken: pub.publicToken}, null, 1));
+fs.writeFileSync(DIR + '/state.json', JSON.stringify({project: prj.id, subProject: sub.id, project2: prj2.id, board: board.id, board2: b2.id, desk: desk.id, lists: L, lists2: L2, lists3: L3,
+  launch: launch.id, csv: csv.id, labels: lab, agent: agent.id, publicSlug: 'apollo', publicToken: pub.publicToken, publicInboxToken: pi.token}, null, 1));
 console.log('seeded', DIR + '/state.json');

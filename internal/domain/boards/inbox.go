@@ -32,6 +32,10 @@ type Draft struct {
 // linked) means no drafts.
 var LoadDrafts func(e *ops.Env, boardID string) ([]Draft, error)
 
+// CreatePublicDraft creates an anonymous public submission draft (is_draft=1, creator_user_id=NULL) on boardID
+// while enforcing maxDrafts open drafts. Installed by the cards domain.
+var CreatePublicDraft func(e *ops.Env, boardID, name, description string, maxDrafts int) error
+
 // draftAge formats a compact age for a draft tile.
 func draftAge(created string, now time.Time) (string, string) {
 	t, ok := parseTime(created)

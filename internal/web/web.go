@@ -137,7 +137,7 @@ func (c *Ctx) Fail(err error) {
 		return
 	}
 	// a full page someone navigated to (a link, a bookmark) gets a real page in the layout, not a bare toast
-	isPublicPage := strings.HasPrefix(c.R.URL.Path, "/public/") || strings.HasPrefix(c.R.URL.Path, "/p/") || strings.HasPrefix(c.R.URL.Path, "/share/")
+	isPublicPage := strings.HasPrefix(c.R.URL.Path, "/public/") || strings.HasPrefix(c.R.URL.Path, "/p/") || strings.HasPrefix(c.R.URL.Path, "/share/") || strings.HasPrefix(c.R.URL.Path, "/submit/")
 	if (status == 403 || status == 404) && !c.IsHTMX() && c.R.Method == "GET" && ((c.Env != nil && c.Env.User != nil) || isPublicPage) && pageNavigation(c.R.URL.Path) {
 		title := "Not found"
 		if status == 403 {

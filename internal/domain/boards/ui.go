@@ -545,6 +545,8 @@ type SettingsData struct {
 	ProjectName      string
 	ProjectPath      string // visible ancestor path + project name (for "Move board")
 	ProjectIsPublic  bool
+	PublicInbox      PublicInboxConfig
+	SharingError     string
 	Views            []string
 	LabelRows        []LabelRow
 	GroupedLabels    []SettingsLabelGroup
@@ -621,6 +623,9 @@ func loadSettings(c *web.Ctx, boardID, section string) (*SettingsData, error) {
 		Views: []string{"kanban", "grid", "list", "calendar", "map"}}
 	if full || section == "boards_set_sharing" {
 		_ = c.Env.DB.QueryRowContext(c.Env.Ctx, `SELECT COALESCE(is_public,0) FROM projects WHERE id=?`, d.Board.ProjectID).Scan(&sd.ProjectIsPublic)
+		if cfg, lerr := loadPublicInboxConfig(c.Env.Ctx, c.Env.DB, boardID); lerr == nil {
+			sd.PublicInbox = cfg
+		}
 	}
 	if full || section == "boards_set_labels" {
 		sd.IconCategories = EnabledLabelIconCategories(c.R.Context(), c.Env.DB, d.Board.ProjectID)

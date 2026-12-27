@@ -481,6 +481,8 @@ var publicOps = map[string]string{
 	"card.share.view": "anonymous read via the share token", "board.public.get": "anonymous read via the public token",
 	"project.public.get":       "anonymous read via the public project token",
 	"project.public.board.get": "anonymous read of an included board via the public project token",
+	"board.publicInbox.get":    "anonymous metadata lookup via the secret public inbox submission token",
+	"board.publicInbox.submit": "anonymous inbox draft creation via the secret public inbox submission token",
 }
 
 // selfOps may succeed for any authenticated caller: they act on the caller's own data or return
@@ -648,6 +650,8 @@ var ownerUnverified = map[string]bool{
 	"card.place": true, "card.unplace": true,
 	// public project routes take a project public token (not the seeded board public token); tested in public_project_test.go
 	"project.public.get": true, "project.public.board.get": true,
+	// public inbox routes take a board public_inbox_token (not public_token); tested in boards/public_inbox_test.go
+	"board.publicInbox.get": true, "board.publicInbox.submit": true,
 }
 
 // Every registered web route: anonymous callers get nothing from non-public pages; no caller outside
